@@ -83,10 +83,15 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
         opt: side === 'buy',
       })
 
-      // 旧版：保存成功后立即重算持仓
-      const today = dayjs().format('YYYY-MM-DD')
+      // 保存成功后立即重算持仓。
+      //
+      // 起点必须用「这笔交易的日期」而不是今天：旧版固定传今天，
+      // 补录历史交易时 /position/compute 只从今天往后重算，那笔交易
+      // 既不会被读入（getTradesAfterDay(today)），也不会重写历史行，
+      // 结果就是「保存成功但持仓没变」，必须手动跑一次全量才生效。
+      const startDay = dayjs(form.tradeTime).format('YYYY-MM-DD')
       try {
-        await api.computePosition(today)
+        await api.computePosition(startDay)
       } catch {
         // 计算失败不阻断保存结果（旧版同样只 console.log）
       }
@@ -201,8 +206,9 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
 
       {/* 提交后会自动重算持仓，给用户一个提示 */}
       <div className="mt-2 rounded-input border border-border bg-elevated/50 px-3 py-2 text-[11.5px] leading-relaxed text-muted">
-        提交后将自动重算当日持仓（调用 <span className="num">/position/compute</span>），
-        可能需要几秒钟。
+        提交后会自动从这笔交易的日期起重算持仓（调用{' '}
+        <span className="num">/position/compute?start=</span>），可能需要几秒钟。
+        补录历史交易同样生效。
       </div>
     </Drawer>
   )
