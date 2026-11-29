@@ -346,11 +346,15 @@ function pieLegend(p: ChartPalette) {
 }
 
 /**
- * 历史持仓页：当日持仓比例分布（按市值）。
+ * 持仓比例分布饼图（按市值）。
+ *
+ * 历史持仓页用「当日持仓比例分布」，当前持仓页用「当前仓位占比」。
  */
-export function buildDayHoldPieOption(
+export function buildHoldPieOption(
   data: Array<{ name: string; value: number }>,
   p: ChartPalette,
+  title = '当日持仓比例分布',
+  subtext = '按持仓市值',
 ): EChartsOption {
   const list = data
     .filter((d) => d.value > 0)
@@ -362,8 +366,8 @@ export function buildDayHoldPieOption(
     backgroundColor: 'transparent',
     color: p.series,
     title: {
-      text: '当日持仓比例分布',
-      subtext: '按持仓市值',
+      text: title,
+      subtext,
       left: 'center',
       top: 0,
       textStyle: { color: p.text, fontSize: 12, fontWeight: 'normal' },
@@ -397,14 +401,16 @@ export function buildDayHoldPieOption(
 }
 
 /**
- * 历史持仓页：当日盈亏比例分布。
+ * 盈亏比例分布饼图。
  *
  * 饼图不能画负值，所以扇区大小取|盈亏|，颜色区分盈利（红）/亏损（绿），
  * tooltip 里显示带符号的真实金额。
  */
-export function buildDayProfitPieOption(
+export function buildProfitPieOption(
   data: Array<{ name: string; value: number }>,
   p: ChartPalette,
+  title = '当日盈亏比例分布',
+  subtext = '扇区按|盈亏|，红=盈利 绿=亏损',
 ): EChartsOption {
   // 同色系深浅区分个股：盈利统一用红色系、亏损统一用绿色系，
   // 再按大小依次降低不透明度，避免"全红一片"看不出是几只股票
@@ -434,8 +440,8 @@ export function buildDayProfitPieOption(
     animation: false,
     backgroundColor: 'transparent',
     title: {
-      text: '当日盈亏比例分布',
-      subtext: '扇区按|盈亏|，红=盈利 绿=亏损',
+      text: title,
+      subtext,
       left: 'center',
       top: 0,
       textStyle: { color: p.text, fontSize: 12, fontWeight: 'normal' },

@@ -13,6 +13,9 @@ import { PageLoading } from '@/components/PageLoading'
 import { TradeFormDrawer, type TradeSide } from '@/components/TradeFormDrawer'
 import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
 import { KLineModal } from '@/components/KLineModal'
+import { EChart } from '@/components/EChart'
+import { useChartTheme } from '@/lib/colors'
+import { buildHoldPieOption, buildProfitPieOption } from '@/lib/chartOptions'
 
 /** 派生字段：市值 / 盈亏金额 / 盈亏比例 / 持仓天数 */
 type Row = Position & {
@@ -84,6 +87,43 @@ export default function Current() {
     return { marketValue, profit }
   }, [rows])
 
+  // ===== 两个饼图：仓位占比 / 盈亏占比 =====
+  const palette = useChartTheme()
+
+  const holdPieData = useMemo(
+    () =>
+      rows.map((r) => ({
+        name: lookupName(codeMap, r.code) || r.code,
+        value: r.marketValue,
+      })),
+    [rows, codeMap],
+  )
+
+  const profitPieData = useMemo(
+    () =>
+      rows.map((r) => ({
+        name: lookupName(codeMap, r.code) || r.code,
+        value: r.profit,
+      })),
+    [rows, codeMap],
+  )
+
+  const holdPieOption = useMemo(
+    () => buildHoldPieOption(holdPieData, palette, '当前仓位占比', '按持仓市值'),
+    [holdPieData, palette],
+  )
+
+  const profitPieOption = useMemo(
+    () =>
+      buildProfitPieOption(
+        profitPieData,
+        palette,
+        '当前盈亏占比',
+        '扇区按|盈亏|，红=盈利 绿=亏损',
+      ),
+    [profitPieData, palette],
+  )
+
   // ===== 行内动作 =====
   const openTrade = (side: TradeSide, row?: Row) => {
     if (!row) {
@@ -112,7 +152,7 @@ export default function Current() {
       {
         key: 'name',
         title: '股票名称',
-        width: 120,
+        width: 110,
         fixed: 'left',
         render: (r) => (
           <span className="whitespace-nowrap font-medium">{lookupName(codeMap, r.code)}</span>
@@ -122,7 +162,7 @@ export default function Current() {
       {
         key: 'code',
         title: '股票代码',
-        width: 110,
+        width: 100,
         fixed: 'left',
         render: (r) => <span className="num whitespace-nowrap text-secondary">{r.code}</span>,
         rowKey: (r) => r.code,
@@ -130,7 +170,7 @@ export default function Current() {
       {
         key: 'price',
         title: '当前价格',
-        width: 110,
+        width: 100,
         numeric: true,
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.price ?? 0)}</span>,
@@ -139,7 +179,7 @@ export default function Current() {
       {
         key: 'vol',
         title: '数量',
-        width: 110,
+        width: 100,
         numeric: true,
         render: (r) => <span className="num">{r.vol}</span>,
         rowKey: (r) => r.code,
@@ -147,7 +187,7 @@ export default function Current() {
       {
         key: 'marketValue',
         title: '市值',
-        width: 140,
+        width: 130,
         numeric: true,
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.marketValue)}</span>,
@@ -156,7 +196,7 @@ export default function Current() {
       {
         key: 'currentCost',
         title: '当前成本',
-        width: 110,
+        width: 100,
         numeric: true,
         sortable: true,
         render: (r) => (
@@ -167,7 +207,7 @@ export default function Current() {
       {
         key: 'lastClearTime',
         title: '上次清仓时间',
-        width: 175,
+        width: 160,
         render: (r) => (
           <span className="num whitespace-nowrap text-secondary">
             {r.lastClearTime
@@ -180,7 +220,7 @@ export default function Current() {
       {
         key: 'buildPositionTime',
         title: '建仓时间',
-        width: 175,
+        width: 160,
         render: (r) => (
           <span className="num whitespace-nowrap text-secondary">
             {r.buildPositionTime
@@ -193,7 +233,7 @@ export default function Current() {
       {
         key: 'holdDays',
         title: '持仓时间',
-        width: 100,
+        width: 90,
         numeric: true,
         render: (r) => (
           <span className="num whitespace-nowrap">
@@ -205,7 +245,7 @@ export default function Current() {
       {
         key: 'profitRate',
         title: '当前盈亏比例',
-        width: 125,
+        width: 115,
         numeric: true,
         sortable: true,
         render: (r) => (
@@ -218,7 +258,7 @@ export default function Current() {
       {
         key: 'profit',
         title: '当前盈亏金额',
-        width: 140,
+        width: 130,
         numeric: true,
         sortable: true,
         render: (r) => (
@@ -231,7 +271,7 @@ export default function Current() {
       {
         key: 'action',
         title: '操作',
-        width: 210,
+        width: 200,
         fixed: 'right',
         headClassName: 'text-center',
         render: (r) => (
@@ -290,6 +330,18 @@ export default function Current() {
           刷新
         </Button>
       </div>
+
+      {/* 两个并排饼图：仓位占比 / 盈亏占比 */}
+      {rows.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <div className="rounded-card border border-border bg-surface p-2">
+            <EChart option={holdPieOption} height={220} />
+          </div>
+          <div className="rounded-card border border-border bg-surface p-2">
+            <EChart option={profitPieOption} height={220} />
+          </div>
+        </div>
+      )}
 
       {/* 持仓表 */}
       <div className="rounded-card border border-border bg-surface">

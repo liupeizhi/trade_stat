@@ -8,7 +8,7 @@ import { DatePicker } from '@/components/DatePicker'
 import { Card } from '@/components/ui'
 import { EChart } from '@/components/EChart'
 import { useChartTheme } from '@/lib/colors'
-import { buildDayHoldPieOption, buildDayProfitPieOption } from '@/lib/chartOptions'
+import { buildHoldPieOption, buildProfitPieOption } from '@/lib/chartOptions'
 
 /** 后端 profit/history 每条明细的字段（与 ProfitDayStat 同构，code/day 在此接口有值） */
 type DayPosition = ProfitDayStat & { code: string }
@@ -123,11 +123,11 @@ export default function Timeline() {
   )
 
   const holdPieOption = useMemo(
-    () => buildDayHoldPieOption(holdPieData, palette),
+    () => buildHoldPieOption(holdPieData, palette),
     [holdPieData, palette],
   )
   const profitPieOption = useMemo(
-    () => buildDayProfitPieOption(profitPieData, palette),
+    () => buildProfitPieOption(profitPieData, palette),
     [profitPieData, palette],
   )
 
