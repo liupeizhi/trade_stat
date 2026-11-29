@@ -1,0 +1,362 @@
+import { useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import dayjs from 'dayjs'
+import { Plus, Minus } from 'lucide-react'
+import { api, type Position } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
+import { fmtMoney } from '@/lib/format'
+import { lookupName, useCodeMap } from '@/lib/codeMap'
+import { cn } from '@/lib/cn'
+import { Table, type Column } from '@/components/Table'
+import { Button } from '@/components/ui'
+import { PageLoading } from '@/components/PageLoading'
+import { TradeFormDrawer, type TradeSide } from '@/components/TradeFormDrawer'
+import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
+import { KLineModal } from '@/components/KLineModal'
+
+/** 派生字段：市值 / 盈亏金额 / 盈亏比例 / 持仓天数 */
+type Row = Position & {
+  marketValue: number
+  profit: number
+  profitRate: number
+  holdDays: number | null
+}
+
+const EMPTY_BASE_COST = 0
+
+export default function Current() {
+  const qc = useQueryClient()
+  const codeMap = useCodeMap()
+
+  const { data: positions, isLoading } = useQuery({
+    queryKey: QK.currentPositions,
+    queryFn: api.currentPositions,
+    staleTime: 10_000,
+  })
+
+  // ===== 抽屉 / 弹窗状态 =====
+  const [tradeDrawer, setTradeDrawer] = useState<{
+    open: boolean
+    side: TradeSide
+    initial: { code?: string; vol?: number; price?: number } | null
+  }>({ open: false, side: 'buy', initial: null })
+
+  const [recordsFor, setRecordsFor] = useState<string | null>(null)
+
+  const [kline, setKline] = useState<{
+    code: string
+    start: string
+    end: string
+  } | null>(null)
+
+  // ===== 行数据 + 派生计算（口径与旧版一致）=====
+  const rows = useMemo<Row[]>(() => {
+    return (positions ?? []).map((p) => {
+      const price = typeof p.price === 'number' ? p.price : 0
+      const vol = typeof p.vol === 'number' ? p.vol : 0
+      const baseCost =
+        typeof p.currentCost === 'number'
+          ? p.currentCost
+          : typeof p.cost === 'number'
+            ? p.cost
+            : EMPTY_BASE_COST
+
+      const marketValue = price * vol
+      const profit = (price - baseCost) * vol
+      const profitRate = baseCost > 0 ? ((price - baseCost) * 100) / baseCost : 0
+      // 旧版：now.diff(buildPositionTime, 'days') + 1
+      const holdDays = p.buildPositionTime
+        ? dayjs().diff(dayjs(p.buildPositionTime), 'day') + 1
+        : null
+
+      return { ...p, marketValue, profit, profitRate, holdDays }
+    })
+  }, [positions])
+
+  // ===== 底部汇总 =====
+  const totals = useMemo(() => {
+    let marketValue = 0
+    let profit = 0
+    rows.forEach((r) => {
+      marketValue += r.marketValue
+      profit += r.profit
+    })
+    return { marketValue, profit }
+  }, [rows])
+
+  // ===== 行内动作 =====
+  const openTrade = (side: TradeSide, row?: Row) => {
+    if (!row) {
+      // 工具栏按钮：空白表单
+      setTradeDrawer({ open: true, side, initial: null })
+      return
+    }
+    // 行内按钮：预填该股票的代码/价格（卖出还带上持仓数量）
+    setTradeDrawer({
+      open: true,
+      side,
+      initial: { code: row.code, vol: row.vol, price: row.price },
+    })
+  }
+
+  const openKline = (row: Row) => {
+    const today = dayjs().format('YYYY-MM-DD')
+    const start = row.buildPositionTime
+      ? dayjs(row.buildPositionTime).format('YYYY-MM-DD')
+      : today
+    setKline({ code: row.code, start, end: today })
+  }
+
+  const columns: Column<Row>[] = useMemo(
+    () => [
+      {
+        key: 'name',
+        title: '股票名称',
+        width: 120,
+        fixed: 'left',
+        render: (r) => (
+          <span className="whitespace-nowrap font-medium">{lookupName(codeMap, r.code)}</span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'code',
+        title: '股票代码',
+        width: 110,
+        fixed: 'left',
+        render: (r) => <span className="num whitespace-nowrap text-secondary">{r.code}</span>,
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'price',
+        title: '当前价格',
+        width: 110,
+        numeric: true,
+        sortable: true,
+        render: (r) => <span className="num">{fmtMoney(r.price ?? 0)}</span>,
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'vol',
+        title: '数量',
+        width: 110,
+        numeric: true,
+        render: (r) => <span className="num">{r.vol}</span>,
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'marketValue',
+        title: '市值',
+        width: 140,
+        numeric: true,
+        sortable: true,
+        render: (r) => <span className="num">{fmtMoney(r.marketValue)}</span>,
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'currentCost',
+        title: '当前成本',
+        width: 110,
+        numeric: true,
+        sortable: true,
+        render: (r) => (
+          <span className="num">{fmtMoney(r.currentCost ?? r.cost ?? 0)}</span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'lastClearTime',
+        title: '上次清仓时间',
+        width: 175,
+        render: (r) => (
+          <span className="num whitespace-nowrap text-secondary">
+            {r.lastClearTime
+              ? dayjs(r.lastClearTime).format('YYYY-MM-DD HH:mm:ss')
+              : '首次建仓'}
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'buildPositionTime',
+        title: '建仓时间',
+        width: 175,
+        render: (r) => (
+          <span className="num whitespace-nowrap text-secondary">
+            {r.buildPositionTime
+              ? dayjs(r.buildPositionTime).format('YYYY-MM-DD HH:mm:ss')
+              : '-'}
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'holdDays',
+        title: '持仓时间',
+        width: 100,
+        numeric: true,
+        render: (r) => (
+          <span className="num whitespace-nowrap">
+            {r.holdDays != null ? `${r.holdDays}天` : '-'}
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'profitRate',
+        title: '当前盈亏比例',
+        width: 125,
+        numeric: true,
+        sortable: true,
+        render: (r) => (
+          <span className={cn('num whitespace-nowrap', r.profitRate > 0 ? 'text-bull' : r.profitRate < 0 ? 'text-bear' : 'text-muted')}>
+            {r.profitRate.toFixed(2)} %
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'profit',
+        title: '当前盈亏金额',
+        width: 140,
+        numeric: true,
+        sortable: true,
+        render: (r) => (
+          <span className={cn('num whitespace-nowrap font-medium', r.profit > 0 ? 'text-bull' : r.profit < 0 ? 'text-bear' : 'text-muted')}>
+            {fmtMoney(r.profit)}
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'action',
+        title: '操作',
+        width: 210,
+        fixed: 'right',
+        headClassName: 'text-center',
+        render: (r) => (
+          <div className="flex items-center gap-3 whitespace-nowrap">
+            <button
+              onClick={() => openTrade('buy', r)}
+              className="text-[12px] text-bull transition-colors hover:underline"
+            >
+              买入
+            </button>
+            <button
+              onClick={() => openTrade('sell', r)}
+              className="text-[12px] text-bear transition-colors hover:underline"
+            >
+              卖出
+            </button>
+            <button
+              onClick={() => setRecordsFor(r.code)}
+              className="text-[12px] text-accent transition-colors hover:underline"
+            >
+              操作记录
+            </button>
+            <button
+              onClick={() => openKline(r)}
+              className="text-[12px] text-accent transition-colors hover:underline"
+            >
+              查看K线
+            </button>
+          </div>
+        ),
+        rowKey: (r) => r.code,
+      },
+    ],
+    [codeMap],
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* 工具栏 */}
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="mr-auto text-lg font-semibold">当前持仓</h1>
+        <Button variant="primary" onClick={() => openTrade('buy')}>
+          <Plus size={13} />
+          买入
+        </Button>
+        <Button variant="primary" onClick={() => openTrade('sell')}>
+          <Minus size={13} />
+          卖出
+        </Button>
+        <Button
+          onClick={() => {
+            qc.invalidateQueries({ queryKey: QK.currentPositions })
+          }}
+          title="刷新持仓"
+        >
+          刷新
+        </Button>
+      </div>
+
+      {/* 持仓表 */}
+      <div className="rounded-card border border-border bg-surface">
+        {isLoading && rows.length === 0 ? (
+          <PageLoading />
+        ) : (
+          <Table
+            columns={columns}
+            data={rows}
+            empty="当前没有持仓"
+            page={undefined}
+            sortField={undefined}
+            sortOrder={null}
+          />
+        )}
+      </div>
+
+      {/* 底部汇总（对应旧版 footer） */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-elevated/60 px-4 py-3">
+        <div className="text-[14px]">
+          <span className="text-secondary">总市值: </span>
+          <span className="num font-semibold text-accent">{fmtMoney(totals.marketValue)}</span>
+        </div>
+        <div className="text-[14px]">
+          <span className="text-secondary">总盈亏: </span>
+          <span
+            className={cn(
+              'num font-semibold',
+              totals.profit > 0 ? 'text-bull' : totals.profit < 0 ? 'text-bear' : 'text-muted',
+            )}
+          >
+            {totals.profit > 0 ? '+' : ''}
+            {fmtMoney(totals.profit)}
+          </span>
+        </div>
+      </div>
+
+      {/* 买入 / 卖出 抽屉 */}
+      <TradeFormDrawer
+        open={tradeDrawer.open}
+        side={tradeDrawer.side}
+        initial={tradeDrawer.initial}
+        onClose={() => setTradeDrawer((s) => ({ ...s, open: false }))}
+        onSuccess={() => {
+          // 旧版：计算完成后 reload 表格
+          qc.invalidateQueries({ queryKey: QK.currentPositions })
+        }}
+      />
+
+      {/* 操作记录抽屉 */}
+      <OperationRecordsDrawer
+        open={recordsFor !== null}
+        code={recordsFor ?? ''}
+        onClose={() => setRecordsFor(null)}
+      />
+
+      {/* K线弹窗（含当前持仓周期买卖点） */}
+      {kline && (
+        <KLineModal
+          code={kline.code}
+          name={lookupName(codeMap, kline.code)}
+          start={kline.start}
+          end={kline.end}
+          pointsSource={{ type: 'current' }}
+          onClose={() => setKline(null)}
+        />
+      )}
+    </div>
+  )
+}

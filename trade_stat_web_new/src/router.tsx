@@ -1,0 +1,44 @@
+import { lazy, Suspense } from 'react'
+import { createBrowserRouter } from 'react-router-dom'
+import { Layout } from '@/components/Layout'
+import { PageLoading } from '@/components/PageLoading'
+
+// 页面全部 lazy 加载，避免首屏打包所有页面（echarts / framer-motion 等重库）
+const Dashboard = lazy(() => import('@/pages/analysis/Dashboard'))
+const Score = lazy(() => import('@/pages/analysis/Score'))
+const Backtest = lazy(() => import('@/pages/analysis/Backtest'))
+const Current = lazy(() => import('@/pages/position/Current'))
+const History = lazy(() => import('@/pages/position/History'))
+const Timeline = lazy(() => import('@/pages/position/Timeline'))
+const TradeDetails = lazy(() => import('@/pages/trade/Details'))
+const TradeUpload = lazy(() => import('@/pages/trade/Upload'))
+const Compute = lazy(() => import('@/pages/settings/Compute'))
+const NotFound = lazy(() => import('@/pages/NotFound'))
+
+function withSuspense(node: React.ReactNode) {
+  return <Suspense fallback={<PageLoading />}>{node}</Suspense>
+}
+
+/**
+ * 路由表 —— 路径与旧版 (UmiJS config/routes.js) 完全一致，不做改动，
+ * 保证书签、外部脚本、后端跳转继续可用。
+ */
+export const router = createBrowserRouter([
+  {
+    path: '/',
+    element: <Layout />,
+    children: [
+      { index: true, element: withSuspense(<Dashboard />) },
+      { path: 'analysis/dashboard', element: withSuspense(<Dashboard />) },
+      { path: 'analysis/score', element: withSuspense(<Score />) },
+      { path: 'analysis/backtest', element: withSuspense(<Backtest />) },
+      { path: 'position/current', element: withSuspense(<Current />) },
+      { path: 'position/history', element: withSuspense(<History />) },
+      { path: 'position/timeline', element: withSuspense(<Timeline />) },
+      { path: 'trade/details', element: withSuspense(<TradeDetails />) },
+      { path: 'trade/upload', element: withSuspense(<TradeUpload />) },
+      { path: 'settings/compute', element: withSuspense(<Compute />) },
+      { path: '*', element: withSuspense(<NotFound />) },
+    ],
+  },
+])

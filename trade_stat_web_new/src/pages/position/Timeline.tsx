@@ -1,0 +1,168 @@
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import dayjs, { type Dayjs } from 'dayjs'
+import { api, type ProfitDayStat } from '@/lib/api'
+import { fmtMoney, profitColorClass, profitDotClass } from '@/lib/format'
+import { lookupName, useCodeMap } from '@/lib/codeMap'
+import { DatePicker } from '@/components/DatePicker'
+import { Card } from '@/components/ui'
+
+/** 后端 profit/history 每条明细的字段（与 ProfitDayStat 同构，code/day 在此接口有值） */
+type DayPosition = ProfitDayStat & { code: string }
+
+/** 后端 profit/history 返回：{ 日期: [该日各持仓的明细, ...] } */
+type DayPositionMap = Record<string, DayPosition[]>
+
+export default function Timeline() {
+  const codeMap = useCodeMap()
+  const [selected, setSelected] = useState<Dayjs>(dayjs())
+
+  // 取最近 3 个月的每日仓位
+  const range = useMemo(() => {
+    const end = dayjs()
+    const start = end.subtract(3, 'month')
+    return { start: start.format('YYYY-MM-DD'), end: end.format('YYYY-MM-DD') }
+  }, [])
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['position-day-range', range.start, range.end],
+    queryFn: async () => {
+      const res = await api.profitHistory(range.start, range.end)
+      // 后端 profit/history 返回 { 日期: [该日各持仓明细, ...] }
+      const map: DayPositionMap = {}
+      Object.entries(res).forEach(([day, list]) => {
+        if (list?.length) {
+          map[day] = list.map((item) => ({ ...item, code: item.code ?? '' }))
+        }
+      })
+      return map
+    },
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+  })
+
+  const dayMap = data ?? {}
+
+  /**
+   * 每日盈亏合计 —— 用于日历圆点配色。
+   * 取该日所有持仓的 dayProfit 之和（当日变动），不是 profit（该股累计盈亏）。
+   */
+  const dayProfitMap = useMemo(() => {
+    const out: Record<string, number> = {}
+    Object.entries(dayMap).forEach(([day, list]) => {
+      out[day] = list.reduce((sum, p) => sum + (p.dayProfit ?? 0), 0)
+    })
+    return out
+  }, [dayMap])
+
+  const selectedPositions = useMemo(
+    () => dayMap[selected.format('YYYY-MM-DD')] ?? [],
+    [dayMap, selected],
+  )
+
+  const selectedDayProfit = useMemo(
+    () => selectedPositions.reduce((sum, p) => sum + (p.dayProfit ?? 0), 0),
+    [selectedPositions],
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      <h1 className="text-lg font-semibold">历史持仓</h1>
+
+      <div className="flex flex-wrap gap-4">
+        {/* 日历 */}
+        <div className="relative">
+          <DatePicker
+            value={selected}
+            onChange={(d) => d && setSelected(d)}
+            hideWeekend
+            dateRender={(d) => {
+              const key = d.format('YYYY-MM-DD')
+              if (!dayMap[key]?.length) return null
+              const pnl = dayProfitMap[key] ?? 0
+              // 红=盈利 / 绿=亏损 / 灰=持平（A 股语义：红涨绿跌）
+              const tone = profitDotClass(pnl)
+              return <span className={`block h-1.5 w-1.5 rounded-full ${tone}`} aria-hidden />
+            }}
+          />
+          {isLoading && (
+            <div className="absolute inset-0 flex items-center justify-center rounded-card bg-surface/60">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+            </div>
+          )}
+
+          {/* 圆点含义 */}
+          <div className="mt-2 flex items-center justify-center gap-3 text-[11px] text-muted">
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-1.5 w-1.5 rounded-full bg-bull" />
+              盈利
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-1.5 w-1.5 rounded-full bg-bear" />
+              亏损
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-1.5 w-1.5 rounded-full bg-muted" />
+              持平
+            </span>
+          </div>
+        </div>
+
+        {/* 当日明细 */}
+        <Card className="min-w-[420px] flex-1 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="text-sm font-medium">{selected.format('YYYY-MM-DD')} 持仓明细</div>
+            {selectedPositions.length > 0 && (
+              <div className="text-[12px]">
+                <span className="text-muted">当日盈亏 </span>
+                <span className={`num font-medium ${profitColorClass(selectedDayProfit)}`}>
+                  {fmtMoney(selectedDayProfit)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {selectedPositions.length === 0 ? (
+            <div className="flex h-40 items-center justify-center text-sm text-muted">
+              该日无持仓记录
+            </div>
+          ) : (
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b border-border text-[12px] text-muted">
+                  <th className="py-1.5 font-medium">股票</th>
+                  <th className="py-1.5 text-right font-medium">数量</th>
+                  <th className="py-1.5 text-right font-medium">成本</th>
+                  <th className="py-1.5 text-right font-medium">现价</th>
+                  <th className="py-1.5 text-right font-medium">市值</th>
+                  <th className="py-1.5 text-right font-medium">盈亏</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedPositions.map((p) => (
+                  <tr key={p.code} className="border-b border-border/50 last:border-0">
+                    <td className="py-2 text-[13px]">
+                      <div>{lookupName(codeMap, p.code)}</div>
+                      <div className="num text-[11px] text-muted">{p.code}</div>
+                    </td>
+                    <td className="num py-2 text-right text-[13px]">{p.vol}</td>
+                    <td className="num py-2 text-right text-[13px]">{p.cost?.toFixed(2)}</td>
+                    <td className="num py-2 text-right text-[13px]">{p.price?.toFixed(2)}</td>
+                    <td className="num py-2 text-right text-[13px]">
+                      {fmtMoney(p.vol * p.price)}
+                    </td>
+                    <td
+                      className={`num py-2 text-right text-[13px] ${profitColorClass(p.profit)}`}
+                    >
+                      {fmtMoney(p.profit)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      </div>
+    </div>
+  )
+}

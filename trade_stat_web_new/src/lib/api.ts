@@ -1,0 +1,488 @@
+/**
+ * 后端 API 客户端 — 全项目统一入口
+ *
+ * 后端是 Spring Boot，响应信封固定为：
+ *   { code: 0, message: null, data: T, total?: string|number, pageNo?: number }
+ *
+ * 本模块负责：解包信封 / 超时控制 / 错误提示 / 分页 total 归一化。
+ * 业务代码拿到的直接是 data 本体。
+ */
+import { toast } from '@/components/Toast'
+
+const BASE = '/api'
+
+/** 后端统一响应信封 */
+export interface ApiEnvelope<T> {
+  code: number
+  message: string | null
+  data: T
+  /** ⚠️ PageResponse.total 是 String，实际返回 "4517" 而非数字 */
+  total?: string | number
+  pageNo?: number
+}
+
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/**
+ * 把浏览器 fetch 抛出的裸网络错误翻译成可操作的提示。
+ * Chrome "Failed to fetch" / Safari "network error" / "Load failed" 文案不同。
+ */
+export function friendlyNetworkError(message: string | undefined | null): string {
+  if (!message) return '网络连接异常'
+  if (/failed to fetch|network error|load failed|networkerror/i.test(message)) {
+    return '网络连接中断，请检查后端服务是否可用'
+  }
+  return message
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+/** 同步计算型接口（持仓计算等）合法耗时远超轮询类接口，放宽超时 */
+const COMPUTE_REQUEST_TIMEOUT_MS = 300_000
+
+export interface RequestOptions extends RequestInit {
+  /** 为 true 时不弹错误 toast（由调用方自行汇总提示） */
+  quiet?: boolean
+  /** 请求超时毫秒数；null 关闭 */
+  timeoutMs?: number | null
+}
+
+/** 请求并返回原始信封 */
+async function requestEnvelope<T>(path: string, init?: RequestOptions): Promise<ApiEnvelope<T>> {
+  const { quiet, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, ...fetchInit } = init ?? {}
+  const isFormData = fetchInit.body instanceof FormData
+  const headers: Record<string, string> = {}
+  if (!isFormData) headers['Content-Type'] = 'application/json'
+  // 合并调用方传入的 headers（而非整体覆盖）
+  Object.assign(headers, fetchInit.headers as Record<string, string> | undefined)
+
+  // 自带 signal 的调用方自行控制中止；其余走默认超时
+  const ctl = timeoutMs == null || fetchInit.signal ? undefined : new AbortController()
+  const timeoutSeconds = Math.round((timeoutMs ?? 0) / 1000)
+  const timer =
+    ctl && timeoutMs != null ? window.setTimeout(() => ctl.abort(), timeoutMs) : undefined
+
+  let res: Response
+  try {
+    res = await fetch(`${BASE}/${path.replace(/^\//, '')}`, {
+      ...fetchInit,
+      headers,
+      ...(ctl ? { signal: ctl.signal } : {}),
+    })
+  } catch (err) {
+    if (ctl && err instanceof DOMException && err.name === 'AbortError') {
+      const msg = `请求超时（${timeoutSeconds}s）· ${path.split('?')[0]}`
+      if (!quiet) toast(msg, 'error')
+      throw new ApiError(msg, 0)
+    }
+    const msg = friendlyNetworkError(err instanceof Error ? err.message : String(err))
+    if (!quiet) toast(msg, 'error')
+    throw new ApiError(msg, 0)
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer)
+  }
+
+  if (!res.ok) {
+    const msg = `请求失败（${res.status}）· ${path.split('?')[0]}`
+    if (!quiet) toast(msg, 'error')
+    throw new ApiError(msg, res.status)
+  }
+
+  let env: ApiEnvelope<T>
+  try {
+    env = (await res.json()) as ApiEnvelope<T>
+  } catch {
+    const msg = `响应解析失败 · ${path.split('?')[0]}`
+    if (!quiet) toast(msg, 'error')
+    throw new ApiError(msg, res.status)
+  }
+
+  // code !== 0 视为业务失败（如 GlobalExceptionHandler 返回 code=5 服务器内部错误）
+  if (env.code !== 0) {
+    const msg = env.message || `业务错误（code=${env.code}）`
+    if (!quiet) toast(msg, 'error')
+    throw new ApiError(msg, res.status)
+  }
+
+  return env
+}
+
+/** 请求并解包 data */
+export async function request<T>(path: string, init?: RequestOptions): Promise<T> {
+  const env = await requestEnvelope<T>(path, init)
+  return env.data
+}
+
+/** 分页接口：额外返回归一化为数字的 total */
+export async function requestPaged<T>(
+  path: string,
+  init?: RequestOptions,
+): Promise<{ data: T[]; total: number }> {
+  const env = await requestEnvelope<T[]>(path, init)
+  return { data: env.data ?? [], total: Number(env.total ?? 0) }
+}
+
+// ===== 类型定义 =====
+
+export interface TradeDetail {
+  id: string
+  userId: string | null
+  tradeTime: string
+  /** true=买入 false=卖出 */
+  opt: boolean
+  price: number
+  code: string
+  vol: number
+  /** 买入可能为 null（无印花税） */
+  commission: number | null
+  tax: number | null
+  day: string
+  month: string
+  year: string
+  brokerId: string | null
+  createdTime: string | null
+  updatedTime: string | null
+  transFee: number | null
+  term: string | null
+  rowKey: string | null
+}
+
+export interface StockInfo {
+  id: number
+  code: string
+  name: string
+  spelling: string
+  market: string
+  type: string
+}
+
+export interface Position {
+  id: string
+  code: string
+  vol: number
+  cost: number
+  price: number
+  createdTime: string | null
+  updatedTime: string | null
+  lastClearTime: string | null
+  /** 后端直接返回的当前成本（已含手续费摊薄） */
+  currentCost?: number
+  /** 该期建仓时间 */
+  buildPositionTime?: string | null
+  name?: string | null
+}
+
+export interface HistoryPosition {
+  code: string
+  name?: string | null
+  openTime: string
+  closeTime: string | null
+  holdDays: number
+  expend: number
+  income: number
+  count: number
+  profit: number
+  profitRate: number
+  details?: TradeDetail[]
+}
+
+export interface DashboardData {
+  totalProfit: number
+  currentProfit: number
+  historyProfit: number
+  marketValue: number
+  tradeCount: number
+  capitalFlow: number
+  weekProfit: number
+  weekTradeCount: number
+  weekCapitalFlow: number
+  monthProfit: number
+  monthTradeCount: number
+  monthCapitalFlow: number
+  winRate?: number
+  /** 各股票资金流水 { code|'其他': 金额 } */
+  capitalFlows: Record<string, number>
+  /** 各股票利润 { code: 利润 } */
+  profitRanks: Record<string, number>
+  /** 各股票交易次数 ⚠️ 后端值为字符串（如 "424"） */
+  tradeCounts: Record<string, string>
+  /** 各股票持股时长（天） { code: 天数 } */
+  holdTimes: Record<string, number>
+}
+
+export interface ProfitDayStat {
+  expend: number
+  income: number
+  price: number
+  profit: number
+  dayProfit: number
+  dayProfitRate: number
+  sumProfit: number
+  profitRate: number
+  cost: number
+  vol: number
+  /** 持仓明细接口会带这三个字段 */
+  day?: string | null
+  code?: string | null
+  date?: string | null
+}
+
+export interface TradeScoreStats {
+  /** 以下字段仅在查询单笔评分时有值；get_stats 返回聚合统计时为 null */
+  tradeId: string | null
+  code: string | null
+  tradeTime: string | null
+  opt: number | null
+  totalScore: number | null
+  dimensionScores: Record<string, number> | null
+  scoreDescription: string | null
+  profitRate: number | null
+  holdDays: number | null
+  /** 聚合统计字段 */
+  avgScore: number | null
+  highScore: number | null
+  lowScore: number | null
+  scoreCount: number | null
+  scoreDistribution: Record<string, number> | null
+}
+
+export interface StockQuotation {
+  id: string
+  day: string
+  high: number
+  low: number
+  open: number
+  close: number
+  code: string
+  lastClose: number | null
+  offsetValue: number | null
+  offsetRate: number | null
+  turnoverRate: number | null
+  turnover: number | null
+  turnoverValue: number | null
+}
+
+export interface TradePoint {
+  day: string
+  vol: number
+  price: number
+  /** B=买 S=卖 T=做T C=清仓 */
+  name: string
+  tradeDetails: TradeDetail[]
+}
+
+/** 交易计算进度（对应后端 ComputeProgress） */
+export interface ComputeProgress {
+  taskId: string | null
+  mode: 'ALL' | 'FROM' | null
+  startDay: string | null
+  status: 'IDLE' | 'RUNNING' | 'SUCCESS' | 'FAILED'
+  phase: string | null
+  totalCodes: number
+  doneCodes: number
+  percent: number
+  currentCode: string | null
+  startTime: number
+  endTime: number
+  costMs: number
+  positionDayRows: number
+  historyRows: number
+  tradeUpdates: number
+  message: string | null
+  error: string | null
+  logs: string[]
+}
+
+export interface BacktestStrategy {
+  name: string
+  description: string
+  params: Array<{
+    name: string
+    description: string
+    defaultValue: string
+    type: string
+    options: string[] | null
+  }>
+}
+
+// ===== API 方法 =====
+
+/**
+ * 排序字段名映射。
+ *
+ * ⚠️ 后端 raw_query 的 field 参数直接拼进 SQL 的 ORDER BY，传 camelCase 会报
+ *    「服务器内部错误」（列不存在）。必须转成数据库列名。
+ */
+const SORT_FIELD_MAP: Record<string, string> = {
+  tradeTime: 'trade_time',
+  transFee: 'trans_fee',
+  createdTime: 'created_time',
+  updatedTime: 'updated_time',
+  code: 'code',
+  opt: 'opt',
+  price: 'price',
+  vol: 'vol',
+  commission: 'commission',
+  tax: 'tax',
+}
+
+function toSortField(field: string | undefined): string | undefined {
+  if (!field) return undefined
+  return SORT_FIELD_MAP[field] ?? field
+}
+
+export const api = {
+  // 仪表盘
+  dashboard: () => request<DashboardData>('dashboard'),
+
+  // 股票信息
+  stockInfo: () => request<StockInfo[]>('stockInfo'),
+  historyStocks: () => request<StockInfo[]>('historyStocks'),
+  /**
+   * 标的搜索（服务端分层匹配：代码前缀 > 拼音首字母前缀 > 名称前缀 > 包含）
+   * @param q     关键字
+   * @param limit 返回上限，默认 20
+   * @param types 类型过滤，如 "GP-A,GP-A-KCB,ETF"；不传则不过滤
+   */
+  suggestStocks: (q: string, limit = 20, types?: string) => {
+    const qs = new URLSearchParams({ q, limit: String(limit) })
+    if (types) qs.append('types', types)
+    return request<StockInfo[]>(`suggestStocks?${qs.toString()}`, { quiet: true })
+  },
+
+  // 持仓
+  currentPositions: () => request<Position[]>('position/current_positions'),
+
+  historyPositions: (params: {
+    pageSize: number
+    pageNo: number
+    order?: string
+    field?: string
+    code?: string
+  }) => {
+    // ⚠️ 该接口的 field/order 走 query params，body 只放 code
+    //    （与旧版前端一致；field 用 camelCase，后端自行映射）
+    const qs = new URLSearchParams({
+      pageSize: String(params.pageSize),
+      pageNo: String(params.pageNo),
+    })
+    if (params.order) qs.append('order', params.order)
+    if (params.field) qs.append('field', params.field)
+    return requestPaged<HistoryPosition>(`position/stock_history_positions?${qs.toString()}`, {
+      method: 'POST',
+      body: JSON.stringify({ code: params.code }),
+    })
+  },
+
+  dayPosition: (day: string) =>
+    request<Record<string, unknown> | null>('position/day_position', {
+      method: 'POST',
+      body: JSON.stringify({ day }),
+    }),
+
+  computePosition: (start: string) =>
+    request<null>(`position/compute?start=${start}`, {
+      timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS,
+    }),
+
+  // 新增交易记录（买入/卖出）
+  createTrade: (payload: {
+    code: string
+    tradeTime: string
+    vol: number
+    price: number
+    commission?: number
+    tax?: number
+    opt: boolean
+  }) =>
+    request<number>('trade_details', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // 交易明细
+  tradeDetails: (params: {
+    results: number
+    page: number
+    pageSize: number
+    pageNo: number
+    code?: string
+    opt?: string
+    clear?: string
+    startTime?: string
+    endTime?: string
+    order?: string
+    field?: string
+  }) => {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') {
+        qs.append(k, k === 'field' ? (toSortField(String(v)) ?? String(v)) : String(v))
+      }
+    })
+    return requestPaged<TradeDetail>(`trade_details/raw_query?${qs.toString()}`)
+  },
+
+  tradePoints: (code: string, start: string, end: string, term: string) =>
+    request<TradePoint[]>(
+      `trade_details/trade_points?code=${code}&start=${start}&end=${end}&term=${term}`,
+    ),
+
+  currentTradePoints: (code: string) =>
+    request<TradePoint[]>(`trade_details/trade_points/current?code=${code}`),
+
+  /**
+   * 上传交易记录。
+   * 不再指定券商：后端 AutoDetectParser 按表头自动识别列，
+   * 并校验文件是否包含必要列（成交日期/成交时间/证券代码/操作/成交数量/成交价格/手续费/印花税）。
+   */
+  uploadRecords: (file: File) => {
+    const form = new FormData()
+    form.append('recordFile', file)
+    return request<TradeDetail[]>('trade_details/upload_records', {
+      method: 'POST',
+      body: form,
+      timeoutMs: 120_000,
+    })
+  },
+
+  // 盈亏
+  // ⚠️ 两个接口结构不同：
+  //    profit/stats  → { 日期: 单个统计对象 }
+  //    profit/history→ { 日期: 该日各持仓的数组 }
+  profitStats: (period: string) => request<Record<string, ProfitDayStat>>(`profit/stats?period=${period}`),
+  profitHistory: (start: string, end: string) =>
+    request<Record<string, ProfitDayStat[]>>(`profit/history?start=${start}&end=${end}`),
+
+  // 评分
+  tradeScoreStats: () => request<TradeScoreStats>('trade_score/get_stats'),
+
+  // 交易计算（异步任务）
+  /** 提交计算任务：mode=all 全量（/position/computeAll）；mode=from 从 startDay 起（/position/compute?start=） */
+  computeAsync: (mode: 'all' | 'from', startDay?: string) => {
+    const qs = new URLSearchParams({ mode })
+    if (startDay) qs.append('startDay', startDay)
+    return request<ComputeProgress>(`position/compute/async?${qs.toString()}`, {
+      method: 'POST',
+      quiet: true,
+      timeoutMs: 30_000,
+    })
+  },
+  /** 查询计算进度 */
+  computeProgress: () =>
+    request<ComputeProgress>('position/compute/progress', { quiet: true, timeoutMs: 10_000 }),
+
+  // 回测
+  backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
+
+  // 行情
+  kline: (code: string, start: string, end: string) =>
+    request<StockQuotation[]>(`quota/kline/day?code=${code}&start=${start}&end=${end}`),
+}

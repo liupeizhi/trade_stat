@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>TradeStat</title>
+    <script>
+      // 首屏前预设主题，避免闪烁 (FOUC)
+      (function () {
+        try {
+          var t = localStorage.getItem('tf-theme');
+          document.documentElement.classList.toggle('dark', t !== 'light');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+
+        // 应用用户自定义主题（字号/文字颜色/强调色）
+        try {
+          var raw = localStorage.getItem('tf-theme-custom');
+          if (!raw) return;
+          var c = JSON.parse(raw) || {};
+
+          if (typeof c.fontScale === 'number' && isFinite(c.fontScale)) {
+            document.documentElement.style.setProperty('--font-scale', String(c.fontScale));
+          }
+
+          // 十六进制 → "H S% L%"（index.css 的变量是无 hsl() 包裹的三元组）
+          function toHsl(hex) {
+            var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+            if (!m) return null;
+            var n = parseInt(m[1], 16);
+            var r = ((n >> 16) & 255) / 255,
+              g = ((n >> 8) & 255) / 255,
+              b = (n & 255) / 255;
+            var max = Math.max(r, g, b),
+              min = Math.min(r, g, b);
+            var l = (max + min) / 2,
+              h = 0,
+              s = 0;
+            if (max !== min) {
+              var d = max - min;
+              s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+              if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+              else if (max === g) h = ((b - r) / d + 2) / 6;
+              else h = ((r - g) / d + 4) / 6;
+            }
+            return Math.round(h * 360) + ' ' + Math.round(s * 100) + '% ' + Math.round(l * 100) + '%';
+          }
+
+          var textHsl = c.textColor ? toHsl(c.textColor) : null;
+          if (textHsl) document.documentElement.style.setProperty('--fg-primary', textHsl);
+
+          var accentHsl = c.accentColor ? toHsl(c.accentColor) : null;
+          if (accentHsl) document.documentElement.style.setProperty('--accent', accentHsl);
+        } catch (e) {
+          /* 忽略：损坏的本地配置不影响启动 */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,209 @@
+import { useEffect, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import dayjs from 'dayjs'
+import { api } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
+import { toast } from '@/components/Toast'
+import { Drawer } from '@/components/Drawer'
+import { Button } from '@/components/ui'
+import { Field, NumberInput, DateTimeInput } from '@/components/form'
+import { StockSearch } from '@/components/StockSearch'
+
+export type TradeSide = 'buy' | 'sell'
+
+export interface TradeFormDrawerProps {
+  open: boolean
+  side: TradeSide
+  /** 预填值（点行内「买入/卖出」时带入） */
+  initial?: {
+    code?: string
+    vol?: number
+    price?: number
+  } | null
+  onClose: () => void
+  /** 提交成功并完成持仓计算后回调（用于刷新列表） */
+  onSuccess?: () => void
+}
+
+const EMPTY = {
+  code: '',
+  tradeTime: '',
+  vol: 10,
+  price: 0,
+  commission: 0,
+  tax: 0,
+}
+
+/**
+ * 买入 / 卖出表单抽屉。
+ *
+ * 与旧版行为一致：
+ * 1. 校验：股票、时间必填；数量 > 0；价格 > 0
+ * 2. POST /trade_details
+ * 3. 成功后自动调 GET /position/compute?start=今天 重算持仓
+ * 4. 关闭抽屉并刷新列表
+ *
+ * 注意：旧版调完 compute 后只 reload 表格；这里额外 invalidate 相关查询，
+ * 保证总市值/总盈亏等派生数据也同步更新。
+ */
+export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: TradeFormDrawerProps) {
+  const qc = useQueryClient()
+
+  const [form, setForm] = useState({ ...EMPTY, opt: side === 'buy' })
+
+  // 打开时重置/预填表单
+  useEffect(() => {
+    if (!open) return
+    setForm({
+      ...EMPTY,
+      opt: side === 'buy',
+      code: initial?.code ?? '',
+      // 旧版点行内按钮时用「当前时间」，点工具栏按钮时为空
+      tradeTime: initial ? dayjs().format('YYYY-MM-DD HH:mm:ss') : '',
+      vol: initial ? (side === 'sell' ? (initial.vol ?? 10) : 10) : 10,
+      price: initial?.price ?? 0,
+    })
+  }, [open, side, initial])
+
+  const submit = useMutation({
+    mutationFn: async () => {
+      // ===== 校验（与旧版一致）=====
+      if (!form.code) throw new Error('请选择一只股票')
+      if (!form.tradeTime) throw new Error('请选择交易时间')
+      if (!form.vol || form.vol <= 0) throw new Error('交易数量不能小于1')
+      if (!form.price || form.price <= 0) throw new Error('交易价格不合法')
+
+      await api.createTrade({
+        code: form.code,
+        tradeTime: form.tradeTime,
+        vol: form.vol,
+        price: form.price,
+        commission: form.commission ?? 0,
+        tax: form.tax ?? 0,
+        opt: side === 'buy',
+      })
+
+      // 旧版：保存成功后立即重算持仓
+      const today = dayjs().format('YYYY-MM-DD')
+      try {
+        await api.computePosition(today)
+      } catch {
+        // 计算失败不阻断保存结果（旧版同样只 console.log）
+      }
+    },
+    onSuccess: () => {
+      toast(side === 'buy' ? '保存成功' : '卖出成功', 'success')
+      // 刷新持仓列表与仪表盘派生数据
+      qc.invalidateQueries({ queryKey: QK.currentPositions })
+      qc.invalidateQueries({ queryKey: QK.dashboard })
+      qc.invalidateQueries({ queryKey: ['trade-details'] })
+      onSuccess?.()
+      onClose()
+    },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+
+  const title = side === 'buy' ? '买入股票' : '卖出股票'
+
+  return (
+    <Drawer
+      open={open}
+      title={title}
+      onClose={onClose}
+      width={720}
+      footer={
+        <div className="flex items-center gap-2">
+          <Button
+            variant="primary"
+            disabled={submit.isPending}
+            onClick={() => submit.mutate()}
+          >
+            {submit.isPending ? '提交中…' : title.replace('股票', '')}
+          </Button>
+          <Button onClick={onClose} disabled={submit.isPending}>
+            取消
+          </Button>
+        </div>
+      }
+    >
+      {/* 股票选择（服务端分层搜索：代码前缀 > 拼音 > 名称前缀 > 包含） */}
+      <Field label="股票名称" required>
+        <StockSearch
+          value={form.code}
+          onChange={(code) => setForm((f) => ({ ...f, code }))}
+          types="GP-A,GP-A-KCB,GP-B,ETF"
+          placeholder="输入代码、名称或拼音首字母"
+        />
+      </Field>
+
+      {/* 交易时间 */}
+      <Field label={side === 'buy' ? '买入时间' : '卖出时间'} required>
+        <DateTimeInput
+          value={form.tradeTime}
+          onChange={(v) => setForm((f) => ({ ...f, tradeTime: v }))}
+          className="w-[260px]"
+        />
+      </Field>
+
+      {/* 数量 */}
+      <Field label="数量" required>
+        <NumberInput
+          value={form.vol}
+          onChange={(v) => setForm((f) => ({ ...f, vol: v ?? 0 }))}
+          min={1}
+          max={1_000_000_000}
+          step={1}
+          addonBefore="+"
+          addonAfter="股"
+          className="w-[220px]"
+        />
+      </Field>
+
+      {/* 价格 */}
+      <Field label="价格" required>
+        <NumberInput
+          value={form.price}
+          onChange={(v) => setForm((f) => ({ ...f, price: v ?? 0 }))}
+          min={0.01}
+          max={1_000_000_000}
+          step={0.01}
+          addonBefore="+"
+          addonAfter="¥"
+          className="w-[220px]"
+        />
+      </Field>
+
+      {/* 手续费 */}
+      <Field label="手续费">
+        <NumberInput
+          value={form.commission}
+          onChange={(v) => setForm((f) => ({ ...f, commission: v ?? 0 }))}
+          min={0}
+          step={0.01}
+          addonBefore="+"
+          addonAfter="¥"
+          className="w-[220px]"
+        />
+      </Field>
+
+      {/* 税费 */}
+      <Field label="税费">
+        <NumberInput
+          value={form.tax}
+          onChange={(v) => setForm((f) => ({ ...f, tax: v ?? 0 }))}
+          min={0}
+          step={0.01}
+          addonBefore="+"
+          addonAfter="¥"
+          className="w-[220px]"
+        />
+      </Field>
+
+      {/* 提交后会自动重算持仓，给用户一个提示 */}
+      <div className="mt-2 rounded-input border border-border bg-elevated/50 px-3 py-2 text-[11.5px] leading-relaxed text-muted">
+        提交后将自动重算当日持仓（调用 <span className="num">/position/compute</span>），
+        可能需要几秒钟。
+      </div>
+    </Drawer>
+  )
+}
