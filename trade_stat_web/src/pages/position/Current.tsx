@@ -205,6 +205,32 @@ export default function Current() {
         rowKey: (r) => r.code,
       },
       {
+        key: 'profitRate',
+        title: '当前盈亏比例',
+        width: 115,
+        numeric: true,
+        sortable: true,
+        render: (r) => (
+          <span className={cn('num whitespace-nowrap', r.profitRate > 0 ? 'text-bull' : r.profitRate < 0 ? 'text-bear' : 'text-muted')}>
+            {r.profitRate.toFixed(2)} %
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'profit',
+        title: '当前盈亏金额',
+        width: 130,
+        numeric: true,
+        sortable: true,
+        render: (r) => (
+          <span className={cn('num whitespace-nowrap font-medium', r.profit > 0 ? 'text-bull' : r.profit < 0 ? 'text-bear' : 'text-muted')}>
+            {fmtMoney(r.profit)}
+          </span>
+        ),
+        rowKey: (r) => r.code,
+      },
+      {
         key: 'lastClearTime',
         title: '上次清仓时间',
         width: 160,
@@ -238,32 +264,6 @@ export default function Current() {
         render: (r) => (
           <span className="num whitespace-nowrap">
             {r.holdDays != null ? `${r.holdDays}天` : '-'}
-          </span>
-        ),
-        rowKey: (r) => r.code,
-      },
-      {
-        key: 'profitRate',
-        title: '当前盈亏比例',
-        width: 115,
-        numeric: true,
-        sortable: true,
-        render: (r) => (
-          <span className={cn('num whitespace-nowrap', r.profitRate > 0 ? 'text-bull' : r.profitRate < 0 ? 'text-bear' : 'text-muted')}>
-            {r.profitRate.toFixed(2)} %
-          </span>
-        ),
-        rowKey: (r) => r.code,
-      },
-      {
-        key: 'profit',
-        title: '当前盈亏金额',
-        width: 130,
-        numeric: true,
-        sortable: true,
-        render: (r) => (
-          <span className={cn('num whitespace-nowrap font-medium', r.profit > 0 ? 'text-bull' : r.profit < 0 ? 'text-bear' : 'text-muted')}>
-            {fmtMoney(r.profit)}
           </span>
         ),
         rowKey: (r) => r.code,

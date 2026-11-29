@@ -1,40 +1,28 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Dependencies
+node_modules/
 
-# dependencies
-**/node_modules
-# roadhog-api-doc ignore
-/src/utils/request-temp.js
-_roadhog-api-doc
+# Build
+dist/
+.vite/
 
-# production
-/dist
-/.vscode
+# Test
+coverage/
 
-# misc
-.DS_Store
-npm-debug.log*
-yarn-error.log
-
-/coverage
-.idea
-yarn.lock
-package-lock.json
-*bak
-.vscode
-
-# visual studio code
-.history
+# Logs
 *.log
-functions/*
-.temp/**
 
-# umi
-.umi
-.umi-production
+# OS
+.DS_Store
 
-# screenshot
-screenshot
-.firebase
-.eslintcache
+# IDE
+.idea/
+.vscode/
+*.iml
 
-build
+# Env
+.env
+.env.local
+.env.*.local
+
+# Temp
+*.tsbuildinfo

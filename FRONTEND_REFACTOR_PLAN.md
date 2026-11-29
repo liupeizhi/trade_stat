@@ -1,5 +1,7 @@
 # TradeStat 前端改架构实施方案
 
+> **迁移已全部完成（2026-11-29）**：旧版 `trade_stat_web` 已删除，`trade_stat_web/` 即为新前端（Vite + React18），Docker 端口 18889。本文档保留作为历史记录。
+
 > 配套文档：`FRONTEND_REFACTOR_REPORT.md`（调研与对比）
 > 本文回答：**具体怎么落地**——每一步改什么、产出什么、怎么验收、怎么回滚
 

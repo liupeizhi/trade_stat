@@ -1,5 +1,7 @@
 # TradeStat 前端重构整改报告
 
+> **迁移已全部完成（2026-11-29）**：旧版 `trade_stat_web` 已删除，`trade_stat_web/` 即为新前端（Vite + React18），Docker 端口 18889。本文档保留作为历史记录。
+
 > 调研对象：`tick-stock-panel/frontend`（参考项目）
 > 整改对象：`TradeStat/trade_stat_web`
 > 日期：2026-11-29
