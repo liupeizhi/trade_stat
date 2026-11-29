@@ -325,3 +325,163 @@ export function buildHoldRankOption(
     ],
   }
 }
+
+/** 数值保留两位小数（饼图 tooltip 用） */
+function round2(v: number): number {
+  return Math.round(v * 100) / 100
+}
+
+/** 饼图通用图例（右侧竖排、可滚动） */
+function pieLegend(p: ChartPalette) {
+  return {
+    type: 'scroll' as const,
+    orient: 'vertical' as const,
+    right: 4,
+    top: 40,
+    bottom: 16,
+    itemWidth: 9,
+    itemHeight: 9,
+    textStyle: { color: p.text, fontSize: 10 },
+  }
+}
+
+/**
+ * 历史持仓页：当日持仓比例分布（按市值）。
+ */
+export function buildDayHoldPieOption(
+  data: Array<{ name: string; value: number }>,
+  p: ChartPalette,
+): EChartsOption {
+  const list = data
+    .filter((d) => d.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .map((d) => ({ name: d.name, value: round2(d.value) }))
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    color: p.series,
+    title: {
+      text: '当日持仓比例分布',
+      subtext: '按持仓市值',
+      left: 'center',
+      top: 0,
+      textStyle: { color: p.text, fontSize: 12, fontWeight: 'normal' },
+      subtextStyle: { color: p.text, fontSize: 10 },
+    },
+    tooltip: {
+      trigger: 'item',
+      formatter: (params: unknown) => {
+        const q = params as { name: string; value: number; percent: number }
+        return `${q.name}<br/>¥${q.value.toFixed(2)}（${q.percent}%）`
+      },
+      ...baseTooltip(p),
+    },
+    legend: pieLegend(p),
+    series: [
+      {
+        name: '持仓市值',
+        type: 'pie',
+        radius: '58%',
+        center: ['34%', '58%'],
+        data: list,
+        itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
+        label: { color: p.text, fontSize: 9, formatter: '{d}%' },
+        labelLine: { length: 6, length2: 6, lineStyle: { color: p.axis } },
+        emphasis: {
+          itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.4)' },
+        },
+      },
+    ],
+  }
+}
+
+/**
+ * 历史持仓页：当日盈亏比例分布。
+ *
+ * 饼图不能画负值，所以扇区大小取|盈亏|，颜色区分盈利（红）/亏损（绿），
+ * tooltip 里显示带符号的真实金额。
+ */
+export function buildDayProfitPieOption(
+  data: Array<{ name: string; value: number }>,
+  p: ChartPalette,
+): EChartsOption {
+  // 同色系深浅区分个股：盈利统一用红色系、亏损统一用绿色系，
+  // 再按大小依次降低不透明度，避免"全红一片"看不出是几只股票
+  const INDEX_OPACITY = [1, 0.78, 0.6, 0.46, 0.36, 0.28]
+  let upIdx = 0
+  let downIdx = 0
+  const list = data
+    .filter((d) => Math.abs(d.value) > 0.005)
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+    .map((d) => {
+      const isUp = d.value >= 0
+      const idx = isUp ? upIdx++ : downIdx++
+      return {
+        name: d.name,
+        value: round2(Math.abs(d.value)),
+        signed: round2(d.value),
+        itemStyle: {
+          color: isUp ? p.up : p.down,
+          opacity: INDEX_OPACITY[Math.min(idx, INDEX_OPACITY.length - 1)],
+          borderColor: 'transparent',
+          borderWidth: 2,
+        },
+      }
+    })
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    title: {
+      text: '当日盈亏比例分布',
+      subtext: '扇区按|盈亏|，红=盈利 绿=亏损',
+      left: 'center',
+      top: 0,
+      textStyle: { color: p.text, fontSize: 12, fontWeight: 'normal' },
+      subtextStyle: { color: p.text, fontSize: 10 },
+    },
+    tooltip: {
+      trigger: 'item',
+      formatter: (params: unknown) => {
+        const q = params as {
+          name: string
+          value: number
+          percent: number
+          data?: { signed?: number }
+        }
+        const signed = q.data?.signed ?? q.value
+        return `${q.name}<br/>${signed >= 0 ? '+' : ''}${signed.toFixed(2)} 元（${q.percent}%）`
+      },
+      ...baseTooltip(p),
+    },
+    legend: {
+      ...pieLegend(p),
+      // 图例颜色必须跟扇区一致（ECharts 默认按调色板取色，会把亏损股显示成红色），
+      // 顺便把带符号金额标在图例上，一眼能看出每只股票盈/亏多少
+      data: list.map((d) => ({ name: d.name, itemStyle: { color: d.itemStyle.color } })),
+      formatter: (name: string) => {
+        const item = list.find((d) => d.name === name)
+        const v = item?.signed ?? 0
+        const abs = Math.abs(v)
+        const amount = abs >= 10000 ? `${(abs / 10000).toFixed(2)}万` : abs.toFixed(0)
+        return `${name} ${v >= 0 ? '+' : '-'}${amount}`
+      },
+    },
+    series: [
+      {
+        name: '当日盈亏',
+        type: 'pie',
+        radius: '56%',
+        center: ['28%', '58%'],
+        data: list,
+        itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
+        label: { color: p.text, fontSize: 9, formatter: '{d}%' },
+        labelLine: { length: 6, length2: 6, lineStyle: { color: p.axis } },
+        emphasis: {
+          itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.4)' },
+        },
+      },
+    ],
+  }
+}

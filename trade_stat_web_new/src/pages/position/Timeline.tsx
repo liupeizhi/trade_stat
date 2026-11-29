@@ -6,6 +6,9 @@ import { fmtMoney, profitColorClass, profitDotClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { DatePicker } from '@/components/DatePicker'
 import { Card } from '@/components/ui'
+import { EChart } from '@/components/EChart'
+import { useChartTheme } from '@/lib/colors'
+import { buildDayHoldPieOption, buildDayProfitPieOption } from '@/lib/chartOptions'
 
 /** 后端 profit/history 每条明细的字段（与 ProfitDayStat 同构，code/day 在此接口有值） */
 type DayPosition = ProfitDayStat & { code: string }
@@ -63,6 +66,37 @@ export default function Timeline() {
   const selectedDayProfit = useMemo(
     () => selectedPositions.reduce((sum, p) => sum + (p.dayProfit ?? 0), 0),
     [selectedPositions],
+  )
+
+  const palette = useChartTheme()
+
+  /** 当日持仓比例分布：按市值 */
+  const holdPieData = useMemo(
+    () =>
+      selectedPositions.map((p) => ({
+        name: lookupName(codeMap, p.code) || p.code,
+        value: (p.vol ?? 0) * (p.price ?? 0),
+      })),
+    [selectedPositions, codeMap],
+  )
+
+  /** 当日盈亏比例分布：按当日盈亏 */
+  const profitPieData = useMemo(
+    () =>
+      selectedPositions.map((p) => ({
+        name: lookupName(codeMap, p.code) || p.code,
+        value: p.dayProfit ?? 0,
+      })),
+    [selectedPositions, codeMap],
+  )
+
+  const holdPieOption = useMemo(
+    () => buildDayHoldPieOption(holdPieData, palette),
+    [holdPieData, palette],
+  )
+  const profitPieOption = useMemo(
+    () => buildDayProfitPieOption(profitPieData, palette),
+    [profitPieData, palette],
   )
 
   return (
@@ -127,6 +161,18 @@ export default function Timeline() {
               该日无持仓记录
             </div>
           ) : (
+            <>
+              {/* 两个并排饼图：持仓比例 / 盈亏比例 */}
+              <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
+                <div className="rounded-input border border-border bg-base/40 p-2">
+                  <EChart option={holdPieOption} height={200} />
+                </div>
+                <div className="rounded-input border border-border bg-base/40 p-2">
+                  <EChart option={profitPieOption} height={200} />
+                </div>
+              </div>
+
+              <div className="max-h-[520px] overflow-y-auto">
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-border text-[12px] text-muted">
@@ -135,7 +181,8 @@ export default function Timeline() {
                   <th className="py-1.5 text-right font-medium">成本</th>
                   <th className="py-1.5 text-right font-medium">现价</th>
                   <th className="py-1.5 text-right font-medium">市值</th>
-                  <th className="py-1.5 text-right font-medium">盈亏</th>
+                  <th className="py-1.5 text-right font-medium">当日盈亏</th>
+                  <th className="py-1.5 text-right font-medium">累计盈亏</th>
                 </tr>
               </thead>
               <tbody>
@@ -152,6 +199,11 @@ export default function Timeline() {
                       {fmtMoney(p.vol * p.price)}
                     </td>
                     <td
+                      className={`num py-2 text-right text-[13px] ${profitColorClass(p.dayProfit)}`}
+                    >
+                      {fmtMoney(p.dayProfit)}
+                    </td>
+                    <td
                       className={`num py-2 text-right text-[13px] ${profitColorClass(p.profit)}`}
                     >
                       {fmtMoney(p.profit)}
@@ -160,6 +212,8 @@ export default function Timeline() {
                 ))}
               </tbody>
             </table>
+              </div>
+            </>
           )}
         </Card>
       </div>
