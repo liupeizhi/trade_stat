@@ -481,4 +481,115 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
         return 0;
     }
 
+    @Override
+    public List<TradePoint> getTradePointForCurrentPosition(String code) {
+        log.info("getTradePointForCurrentPosition called with code: {}", code);
+        StockPosition stockPosition = stockPositionMapper.getByCode(code);
+        if (stockPosition == null) {
+            log.info("StockPosition is null for code: {}", code);
+            return new ArrayList<>();
+        }
+
+        // Get all trade details and compute buildPositionTime
+        List<TradeDetail> allTradeDetails = tradeDetailMapper.getByCode(code);
+        if (allTradeDetails == null || allTradeDetails.isEmpty()) {
+            log.info("No trade details for code: {}", code);
+            return new ArrayList<>();
+        }
+
+        // Compute buildPositionTime: earliest trade time where term is null (first build position)
+        Date buildPositionTime = null;
+        for (TradeDetail detail : allTradeDetails) {
+            if (detail.getTerm() == null) {
+                if (buildPositionTime == null || detail.getTradeTime().before(buildPositionTime)) {
+                    buildPositionTime = detail.getTradeTime();
+                }
+            }
+        }
+
+        if (buildPositionTime == null) {
+            log.info("buildPositionTime is null for code: {}", code);
+            return new ArrayList<>();
+        }
+
+        String buildDate = DateUtils.parseDateToStr(buildPositionTime, DateUtils.DATE_FORMAT_YYYY_MM_DD);
+        log.info("buildDate: {}", buildDate);
+
+        // Filter by day >= buildDate
+        List<TradeDetail> tradeDetails = new ArrayList<>();
+        for (TradeDetail td : allTradeDetails) {
+            if (td.getDay() != null && td.getDay().compareTo(buildDate) >= 0) {
+                tradeDetails.add(td);
+            }
+        }
+        log.info("tradeDetails after filter: {}", tradeDetails.size());
+
+        List<TradePoint> tradePoints = new ArrayList<>();
+        Map<String, List<TradeDetail>> tradeDetailMap = new TreeMap<>();
+
+        for (TradeDetail td : tradeDetails) {
+            if (tradeDetailMap.containsKey(td.getDay())) {
+                tradeDetailMap.get(td.getDay()).add(td);
+            } else {
+                List<TradeDetail> tradeDetails1 = new ArrayList<>();
+                tradeDetails1.add(td);
+                tradeDetailMap.put(td.getDay(), tradeDetails1);
+            }
+        }
+
+        int runningPosition = 0;
+        for (Map.Entry<String, List<TradeDetail>> entry : tradeDetailMap.entrySet()) {
+            String day = entry.getKey();
+            List<TradeDetail> details = entry.getValue();
+
+            TradePoint tradePoint = new TradePoint();
+            tradePoint.setDay(day);
+            tradePoint.setPrice(details.get(0).getPrice().doubleValue());
+
+            for (TradeDetail td : details) {
+                if (td.getOpt()) {
+                    runningPosition += td.getVol();
+                } else {
+                    runningPosition -= td.getVol();
+                }
+            }
+
+            if (runningPosition == 0) {
+                tradePoint.setName("C");
+            } else {
+                if (details.size() > 1) {
+                    Boolean opt = null;
+                    for (TradeDetail t : details) {
+                        if (opt == null) {
+                            opt = t.getOpt();
+                        }
+                        if (!t.getOpt().equals(opt)) {
+                            tradePoint.setName("T");
+                            break;
+                        }
+                    }
+                    if (!StringUtils.hasLength(tradePoint.getName())) {
+                        if (opt != null && opt) {
+                            tradePoint.setName("B");
+                        } else {
+                            tradePoint.setName("S");
+                        }
+                    }
+                } else {
+                    if (details.get(0).getOpt()) {
+                        tradePoint.setName("B");
+                    } else {
+                        tradePoint.setName("S");
+                    }
+                }
+            }
+            tradePoint.setTradeDetails(details);
+            tradePoint.setVol(runningPosition);
+            tradePoints.add(tradePoint);
+        }
+
+        log.info("Returning tradePoints size: {}", tradePoints.size());
+        return tradePoints;
+    }
+
 }

@@ -19,6 +19,7 @@ class Kline extends Component {
     };
     this.chart = null;
     this.clickGraph = this.clickGraph.bind(this)
+    this.fetchPointsForCurrent = this.fetchPointsForCurrent.bind(this)
 
   }
 
@@ -136,11 +137,8 @@ class Kline extends Component {
       source: data
     },
     legend: {
-      data: ['日K', 'MA5', 'MA10', 'MA20', 'MA30']
-    },
-    title: {
-      text: this.props.title,
-      left: 0
+      data: ['日K', 'MA5', 'MA10', 'MA20', 'MA30'],
+      show: false
     },
     tooltip: {
       trigger: 'axis',
@@ -419,16 +417,20 @@ class Kline extends Component {
         // 监听屏幕缩放，重新绘制 echart 图表
         // window.addEventListener('resize', throttle(this.resize, 100));
 
-        this.fetchPoints();
+        this.fetchPoints(params);
 
 
       })
   };
 
 
-  fetchPoints = () => {
+  fetchPoints = (params) => {
 
-    fetch(`${API_BASE_URL}trade_details/trade_points?code=${this.props.code}&start=${this.props.start}&end=${this.props.end}&term=${this.props.term}`)
+    let url = this.props.pointsType === 'current'
+      ? `${API_BASE_URL}trade_details/trade_points/current?code=${params.code}`
+      : `${API_BASE_URL}trade_details/trade_points?code=${params.code}&start=${params.start}&end=${params.end}&term=${params.term}`;
+
+    fetch(url)
       .then(res => res.json())
       .then(data => {
         let mdd = [];
@@ -467,9 +469,64 @@ class Kline extends Component {
         }
 
         this.options.series[0]['markPoint']['data'] = mdd;
-        // 将传入的配置(包含数据)注入
+        // 将传入的配置(包含数据)注入，使用 notMerge=true 完全替换
+        this.setOption(this.options, { notMerge: true });
 
-        this.setOption(this.options);
+
+        this.chart.on('click', this.clickGraph);
+
+
+        // 监听屏幕缩放，重新绘制 echart 图表
+        // window.addEventListener('resize', throttle(this.resize, 100));
+
+      });
+
+  };
+
+
+  fetchPointsForCurrent = (params) => {
+
+    fetch(`${API_BASE_URL}trade_details/trade_points/current?code=${params.code}`)
+      .then(res => res.json())
+      .then(data => {
+        let mdd = [];
+        for (let tp in data.data) {
+          let md = {}
+          md['details'] = data.data[tp]['tradeDetails']
+          md['vol'] = data.data[tp]['vol']
+
+          md['name'] = data.data[tp]['name']
+          md['value'] = data.data[tp]['name']
+
+          md['coord'] = []
+          md['coord'].push(data.data[tp]['day'])
+          md['coord'].push(data.data[tp]['price'])
+          md['itemStyle'] = {};
+          md['label'] = {};
+          md['label']['fontWeight'] = "bold";
+          if (md['value'] === 'B') {
+            md['itemStyle']['color'] = this.upColor
+            md['itemStyle']['borderWidth'] = 2
+            md['itemStyle']['borderWidth'] = this.upBorderColor
+          }
+          if (md['value'] === 'S') {
+            md['itemStyle']['color'] = this.downColor
+            md['itemStyle']['borderWidth'] = 2
+            md['itemStyle']['borderWidth'] = this.downBorderColor
+          }
+          if (md['value'] === 'T') {
+            md['itemStyle']['color'] = this.tColor
+          }
+          if (md['value'] === 'C') {
+            md['itemStyle']['color'] = this.clearColor
+          }
+
+          mdd.push(md);
+        }
+
+        this.options.series[0]['markPoint']['data'] = mdd;
+        // 将传入的配置(包含数据)注入，使用 notMerge=true 完全替换
+        this.setOption(this.options, { notMerge: true });
 
 
         this.chart.on('click', this.clickGraph);

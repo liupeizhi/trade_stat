@@ -36,3 +36,11 @@ Thumbs.db
 .src/.umi/
 .umi/
 .umi-production/
+
+# 本地代码分析工具产物
+.codegraph/
+graphify-out/
+codegraph-full.json
+
+# 本地数据库备份（含个人交易数据，不入库）
+trade_stat_api/trade_files/*.sql

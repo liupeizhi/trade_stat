@@ -5,24 +5,6 @@ import { useRequest } from 'umi';
 import { fakeChartData } from './service';
 import ProfitCard from './components/ProfitCard';
 import DistCard from "./components/DistCard";
-import { API_BASE_URL } from '@/utils/apiConfig';
-
-// 初始化股票代码映射表
-if (!sessionStorage.getItem("codeMap")) {
-  fetch(`${API_BASE_URL}stockInfo`)
-    .then(res => res.json())
-    .then(data => {
-      const codeMap = {};
-      data.data.forEach(d => {
-        codeMap[d['code']] = d;
-      });
-      sessionStorage.setItem("codeMap", JSON.stringify(codeMap));
-    })
-    .catch(err => {
-      console.error('Failed to load stock info:', err);
-    });
-}
-
 
 const Analysis = () => {
   const { loading, data } = useRequest(fakeChartData);

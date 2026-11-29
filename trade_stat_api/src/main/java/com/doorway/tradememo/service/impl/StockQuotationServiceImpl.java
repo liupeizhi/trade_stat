@@ -10,6 +10,7 @@ import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.service.IStockInfoService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import com.doorway.tradememo.utils.DateUtils;
+import com.doorway.tradememo.utils.EastMoneyHttpUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.DateUtil;
 import org.springframework.beans.BeanUtils;
@@ -106,8 +107,11 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
 
             log.info("远程获取除权数据：" + urlPath);
 
-            String conditionJson = HttpUtil.get(urlPath);
-            JSONObject object = JSONObject.parseObject(conditionJson);
+            JSONObject object = EastMoneyHttpUtil.getJson(urlPath);
+            if (object == null) {
+                log.error("获取除权数据失败：东方财富接口无有效响应, code=" + code);
+                return result;
+            }
             if (object.containsKey("data") && object.getJSONObject("data") != null && object.getJSONObject("data").containsKey("records")) {
                 JSONArray records = object.getJSONObject("data").getJSONArray("records");
                 for (Object record : records) {
@@ -139,11 +143,12 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
     @Override
     public List<String> getTradeDays() {
         List<String> days = new ArrayList<>();
-        String raw = "http://push2his.eastmoney.com/api/qt/stock/kline/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&beg=0&end="+DateUtils.parseDateToStr(new Date(), DateUtils.DATE_FORMAT_YYYYMMDD)+"&ut=fa5fd1943c7b386f172d6893dbfba10b&rtntype=6&secid=1.000001&klt=101&fqt=1&cb=jsonp1655635169785";
-        String conditionJson = HttpUtil.get(raw);
-        conditionJson = conditionJson.substring("jsonp1655635169785".length()+1,conditionJson.length()-2);
-        JSONObject object = JSONObject.parseObject(conditionJson);
-
+        String raw = "http://push2his.eastmoney.com/api/qt/stock/kline/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&beg=0&end="+DateUtils.parseDateToStr(new Date(), DateUtils.DATE_FORMAT_YYYYMMDD)+"&ut=fa5fd1943c7b386f172d6893dbfba10b&rtntype=6&secid=1.000001&klt=101&fqt=1&cb="+EastMoneyHttpUtil.KLINE_CB;
+        JSONObject object = EastMoneyHttpUtil.getJson(raw);
+        if (object == null) {
+            log.error("获取交易日历失败：东方财富接口无有效响应");
+            return days;
+        }
 
         if (object.containsKey("data") && object.getJSONObject("data")!=null&&object.getJSONObject("data").containsKey("klines")) {
             JSONArray klines = object.getJSONObject("data").getJSONArray("klines");
@@ -159,33 +164,58 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
 
     @Override
     public Double getLatestPrice(String code){
-        if(PRICE_MAP.containsKey(code)){
-            return PRICE_MAP.get(code);
-        }else {
-            StockInfo stockInfo = stockInfoService.getStockInfo(code);
-            if (stockInfo == null) {
-                return 0.0;
-            }
-
-            code = stockInfo.getMarket().equals("sz") ? "0." + code : "1." + code;
-
-            String rurl = "http://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&ut=fa5fd1943c7b386f172d6893dbfba10b&secid=" + code + "&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&iscca=0";
-            String conditionJson = HttpUtil.get(rurl);
-//        log.info(code+","+conditionJson);
-            JSONObject object = JSONObject.parseObject(conditionJson);
-            if (object != null && object.containsKey("data") && object.getJSONObject("data") != null && object.getJSONObject("data").containsKey("trends")) {
-                JSONArray jsonArray = object.getJSONObject("data").getJSONArray("trends");
-                if (jsonArray == null || jsonArray.isEmpty()) {
-                    log.warn("获取最新价格失败，trends为空：code={}", code);
-                    return 0.0;
-                }
-                String latest = (String) jsonArray.get(jsonArray.size() - 1);
-                PRICE_MAP.put(code,Double.parseDouble(latest.split(",")[2]));
-                return Double.parseDouble(latest.split(",")[2]);
-            }
-
+        StockInfo stockInfo = stockInfoService.getStockInfo(code);
+        if (stockInfo == null) {
             return 0.0;
         }
+
+        String secid = stockInfo.getMarket().equals("sz") ? "0." + code : "1." + code;
+
+        String rurl = "http://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&ut=fa5fd1943c7b386f172d6893dbfba10b&secid=" + secid + "&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&iscca=0";
+        JSONObject object = EastMoneyHttpUtil.getJson(rurl);
+        if (object != null && object.containsKey("data") && object.getJSONObject("data") != null && object.getJSONObject("data").containsKey("trends")) {
+            JSONArray jsonArray = object.getJSONObject("data").getJSONArray("trends");
+            if (jsonArray == null || jsonArray.isEmpty()) {
+                log.warn("获取最新价格失败，trends为空，尝试获取前一天收盘价：code={}", code);
+                return getPreviousDayClosePrice(code);
+            }
+            String latest = (String) jsonArray.get(jsonArray.size() - 1);
+            String priceStr = latest.split(",")[2];
+            try {
+                return Double.parseDouble(priceStr);
+            } catch (NumberFormatException e) {
+                log.warn("解析最新价格失败：{}，code={}", priceStr, code);
+                return getPreviousDayClosePrice(code);
+            }
+        }
+
+        log.warn("获取最新价格失败，API返回为空，尝试获取前一天收盘价：code={}", code);
+        return getPreviousDayClosePrice(code);
+    }
+
+    private Double getPreviousDayClosePrice(String code) {
+        int maxRetries = 10;
+        String day = DateUtils.parseDateToStr(new Date(), DateUtils.DATE_FORMAT_YYYY_MM_DD);
+
+        for (int i = 0; i < maxRetries; i++) {
+            day = DateUtils.preDay(day);
+            try {
+                List<StockQuotation> klines = syncQuotations(code, day, day, 1);
+                if (klines != null && !klines.isEmpty()) {
+                    StockQuotation lastKline = klines.get(klines.size() - 1);
+                    double closePrice = lastKline.getClose().doubleValue();
+                    if (closePrice > 0) {
+                        log.info("使用前{}个交易日的收盘价：{}，code={}", i + 1, closePrice, code);
+                        return closePrice;
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("获取{}收盘价失败，继续尝试：code={}", day, code);
+            }
+        }
+
+        log.error("无法获取有效收盘价，前向查找{}天均失败：code={}", maxRetries, code);
+        return 0.0;
     }
 
 
@@ -195,7 +225,7 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
         List<StockQuotation> stockQuotations = new ArrayList<>();
 
 
-        String raw = "http://push2his.eastmoney.com/api/qt/stock/kline/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&beg={0}&end={1}&ut=fa5fd1943c7b386f172d6893dbfba10b&rtntype=6&secid={2}&klt=101&fqt="+fqt+"&cb=jsonp1655635169785";
+        String raw = "http://push2his.eastmoney.com/api/qt/stock/kline/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&beg={0}&end={1}&ut=fa5fd1943c7b386f172d6893dbfba10b&rtntype=6&secid={2}&klt=101&fqt="+fqt+"&cb="+EastMoneyHttpUtil.KLINE_CB;
 
         StockInfo stockInfo = stockInfoService.getStockInfo(code);
         if(stockInfo==null){
@@ -213,10 +243,11 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
 
         log.info("远程获取K线数据："+urlPath);
 
-        String conditionJson = HttpUtil.get(urlPath);
-        conditionJson = conditionJson.substring("jsonp1655635169785".length()+1,conditionJson.length()-2);
-        JSONObject object = JSONObject.parseObject(conditionJson);
-
+        JSONObject object = EastMoneyHttpUtil.getJson(urlPath);
+        if (object == null) {
+            log.error("获取K线数据失败：东方财富接口无有效响应, code=" + code + ",st=" + start + ",end=" + end);
+            return stockQuotations;
+        }
 
         if (object.containsKey("data") && object.getJSONObject("data")!=null&&object.getJSONObject("data").containsKey("klines")) {
             JSONArray klines = object.getJSONObject("data").getJSONArray("klines");
@@ -294,9 +325,11 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
         end = DateUtils.parseDateToStr(DateUtils.parseStrToDate(end, DATE_FORMAT_YYYY_MM_DD), DateUtils.DATE_FORMAT_YYYYMMDD);
         Object[] arr = {start, end, code};
         String urlPath = "http://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&ut=fa5fd1943c7b386f172d6893dbfba10b&secid=1.600588&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0&iscca=0";
-        String conditionJson = HttpUtil.get(urlPath);
-
-
-        log.info(conditionJson.substring("jsonp1648970963130".length() + 1, conditionJson.length() - 2));
+        JSONObject object = EastMoneyHttpUtil.getJson(urlPath);
+        if (object == null) {
+            log.error("获取分时数据失败：东方财富接口无有效响应");
+            return;
+        }
+        log.info(object.toJSONString());
     }
 }

@@ -9,11 +9,16 @@ const columns = [
   {
     title: '股票名称', dataIndex: 'name', key: 'name',
     render: (text, record) => {
-      var codeMap = JSON.parse(sessionStorage.getItem('codeMap'));
-      if (codeMap[record.code]) {
-        return codeMap[record.code]['name']
+      var codeMap = {};
+      try {
+        var codeMapStr = sessionStorage.getItem('codeMap');
+        if (codeMapStr) {
+          codeMap = JSON.parse(codeMapStr);
+        }
+      } catch (e) {
+        console.error('Failed to parse codeMap:', e);
       }
-
+      return codeMap[record.code]?.name || record.code;
     },
   },
   { title: '股票代码', dataIndex: 'code', key: 'code' },
@@ -34,17 +39,17 @@ const columns = [
 
   {
     title: '佣金', dataIndex: 'commission', key: 'commission', render: (text) => {
-      return '¥ ' + text.toFixed(2)
+      return '¥ ' + (text ?? 0).toFixed(2)
     }, sorter: true,
   },
   {
     title: '交易税', dataIndex: 'tax', key: 'tax', render: (text) => {
-      return '¥ ' + text.toFixed(2)
+      return '¥ ' + (text ?? 0).toFixed(2)
     }, sorter: true,
   },
   {
     title: '过户费', dataIndex: 'transFee', key: 'transFee', render: (text) => {
-      return '¥ ' + text.toFixed(2)
+      return '¥ ' + (text ?? 0).toFixed(2)
     }, sorter: true,
   },
 

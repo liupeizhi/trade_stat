@@ -58,7 +58,11 @@
 
     <select id="getStockPeriodProfits" resultType="java.util.Map" parameterType="java.lang.String">
         SELECT
-        ${period} time,
+        CASE #{period}
+            WHEN 'day' THEN day
+            WHEN 'month' THEN DATE_FORMAT(day, '%Y-%m')
+            WHEN 'year' THEN DATE_FORMAT(day, '%Y')
+        END time,
         sum(day_profit) profit
         FROM
         stock_position_day
@@ -75,24 +79,27 @@
             </if>
 
             <if test="start != null and period == 'month'">
-                and month >= #{start,jdbcType=VARCHAR}
+                and DATE_FORMAT(day, '%Y-%m') >= #{start,jdbcType=VARCHAR}
             </if>
             <if test="end != null and period == 'month'">
-                and month &lt;= #{end,jdbcType=VARCHAR}
+                and DATE_FORMAT(day, '%Y-%m') &lt;= #{end,jdbcType=VARCHAR}
             </if>
 
             <if test="start != null and period == 'year'">
-                and year >= #{start,jdbcType=VARCHAR}
+                and DATE_FORMAT(day, '%Y') >= #{start,jdbcType=VARCHAR}
             </if>
             <if test="end != null and period == 'year'">
-                and year &lt;= #{end,jdbcType=VARCHAR}
+                and DATE_FORMAT(day, '%Y') &lt;= #{end,jdbcType=VARCHAR}
             </if>
         </where>
         GROUP BY
-        ${period}
+        CASE #{period}
+            WHEN 'day' THEN day
+            WHEN 'month' THEN DATE_FORMAT(day, '%Y-%m')
+            WHEN 'year' THEN DATE_FORMAT(day, '%Y')
+        END
         ORDER BY
-        ${period}
-        asc
+        time asc
 
     </select>
 

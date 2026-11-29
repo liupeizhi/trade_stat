@@ -378,17 +378,19 @@ class TimeLine extends React.Component {
       <>
         <style>
           {`
-            /* 隐藏周六和周日列 */
-            .ant-picker-calendar-date-panel table thead tr th:nth-child(7),
-            .ant-picker-calendar-date-panel table thead tr th:nth-child(1),
-            .ant-picker-calendar-date-panel table tbody tr td:nth-child(7),
-            .ant-picker-calendar-date-panel table tbody tr td:nth-child(1) {
+            /* 隐藏周六和周日列
+               antd v4 的日期面板类名是 .ant-picker-date-panel，
+               不是 .ant-picker-calendar-date-panel（后者在 v3 才是） */
+            .ant-picker-calendar .ant-picker-date-panel table thead tr th:nth-child(6),
+            .ant-picker-calendar .ant-picker-date-panel table thead tr th:nth-child(7),
+            .ant-picker-calendar .ant-picker-date-panel table tbody tr td:nth-child(6),
+            .ant-picker-calendar .ant-picker-date-panel table tbody tr td:nth-child(7) {
               display: none;
             }
-            /* 调整剩余列的宽度 */
-            .ant-picker-calendar-date-panel table thead tr th,
-            .ant-picker-calendar-date-panel table tbody tr td {
-              width: 20%; /* 5列，每列20% */
+            /* 剩余5个交易日平分宽度 */
+            .ant-picker-calendar .ant-picker-date-panel table thead tr th,
+            .ant-picker-calendar .ant-picker-date-panel table tbody tr td {
+              width: 20%;
             }
           `}
         </style>

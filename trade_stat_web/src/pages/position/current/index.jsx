@@ -1,4 +1,4 @@
-import {Button, DatePicker, Drawer, Form, InputNumber, message, Select, Space} from 'antd';
+import {Button, DatePicker, Drawer, Form, InputNumber, message, Modal, Select, Space} from 'antd';
 import ProTable from '@ant-design/pro-table';
 import umiRequest from 'umi-request';
 import React, {useRef, useState, useEffect} from 'react';
@@ -6,6 +6,7 @@ import {PageContainer} from '@ant-design/pro-layout';
 import { API_BASE_URL } from '@/utils/apiConfig';
 import moment from 'moment';
 import qs from 'qs';
+import Kline from "@/pages/trade/kline/components/kline";
 
 // 添加全局样式以确保表格不换行
 const TableStyle = () => {
@@ -329,6 +330,33 @@ const Monitor = () => {
     setVisible(true);
   }
 
+  // 选中当前持仓的股票查看K线图
+  function selectStockForKline(record) {
+    var codeMap = {};
+    try {
+      const codeMapStr = sessionStorage.getItem('codeMap');
+      if (codeMapStr) {
+        codeMap = JSON.parse(codeMapStr);
+      }
+    } catch (e) {
+      console.error('Failed to parse codeMap:', e);
+    }
+    const name = codeMap[record.code]?.name || record.code;
+    const today = moment().format('YYYY-MM-DD');
+    const buildTime = record.buildPositionTime || today;
+    const startDate = buildTime.substr(0, 10);
+    const title = name + ' - 当前持仓周期买卖点';
+    setKlineTitle(title);
+    setKlineCode(record.code);
+    setKlineStart(startDate);
+    setKlineEnd(today);
+    setKlineVisible(true);
+    // 调用K线组件获取数据
+    if (myRef.current) {
+      myRef.current.fetchData({ code: record.code, term: startDate, start: startDate, end: today });
+    }
+  }
+
   // 重置买入表单
   function resetBuyForm() {
     setBuyState({
@@ -588,6 +616,7 @@ const Monitor = () => {
           <a onClick={() => selectStockForBuy(record)}>买入</a>
           <a onClick={() => selectStockForSell(record)}>卖 出</a>
           <a onClick={() => showOperationRecord(record)}>操作记录</a>
+          <a onClick={() => selectStockForKline(record)}>查看K线</a>
         </Space>
       ),
     },
@@ -618,6 +647,14 @@ const Monitor = () => {
   const onSellClose = () => {
     setSellVisible(false);
   };
+
+  // K线图弹窗状态
+  const [klineVisible, setKlineVisible] = useState(false);
+  const [klineTitle, setKlineTitle] = useState('');
+  const [klineCode, setKlineCode] = useState('');
+  const [klineStart, setKlineStart] = useState('');
+  const [klineEnd, setKlineEnd] = useState('');
+  const myRef = useRef();
 
   const tailLayout = {
     wrapperCol: {offset: 8, span: 16},
@@ -760,7 +797,7 @@ const Monitor = () => {
           }}
           pagination={false}
           search={false}
-          scroll={{ x: 1500 }}
+          scroll={{ x: 2000 }}
           toolbar={{
             actions: [
               <Button key="buy" type="primary" onClick={resetBuyForm}>
@@ -781,8 +818,8 @@ const Monitor = () => {
                     总市值: <span style={{ color: '#1890ff' }}>¥ {safeMarketValue.toFixed(2)}</span>
                   </div>
                   <div>
-                    总盈亏: <span style={{ color: safeProfit >= 0 ? '#52c41a' : '#ff4d4f' }}>
-                      {safeProfit >= 0 ? '+' : ''}¥ {safeProfit.toFixed(2)}
+                    总盈亏: <span style={{ color: safeProfit > 0 ? '#ff4d4f' : safeProfit < 0 ? '#52c41a' : '#999999' }}>
+                      {safeProfit > 0 ? '+' : ''}¥ {safeProfit.toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -1002,6 +1039,17 @@ const Monitor = () => {
         />
       </Drawer>
 
+      {/* K线图弹窗 */}
+      <Modal
+        title={klineTitle}
+        open={klineVisible}
+        onCancel={() => setKlineVisible(false)}
+        footer={null}
+        width={1200}
+        bodyStyle={{padding: 0}}
+      >
+        <Kline ref={myRef} width={"100%"} height={"500px"} title={klineTitle} markPoint={{}} code={klineCode} start={klineStart} end={klineEnd} term={klineStart} pointsType="current"></Kline>
+      </Modal>
 
     </>
 

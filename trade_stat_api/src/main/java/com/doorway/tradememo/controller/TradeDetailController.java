@@ -62,7 +62,7 @@ public class TradeDetailController {
 
 
 
-    /**
+/**
      * 获取某只股票的操作点
      * @param code
      * @return
@@ -72,6 +72,18 @@ public class TradeDetailController {
     public CommonResponse<List<TradePoint>> getTradePoint(@RequestParam("code") String code, @RequestParam(value = "term",required = false) String term) {
         return new CommonResponse<>(tradeDetailService.getTradePointByTerm(code,term));
     }
+
+    /**
+     * 获取当前持仓股票的操作点（从建仓时间开始）
+     * @param code
+     * @return
+     */
+    @ApiOperation(value="获取当前持仓股票的操作点")
+    @GetMapping("/trade_points/current")
+    public CommonResponse<List<TradePoint>> getTradePointForCurrentPosition(@RequestParam("code") String code) {
+        return new CommonResponse<>(tradeDetailService.getTradePointForCurrentPosition(code));
+    }
+
 
 
 

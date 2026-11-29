@@ -91,6 +91,13 @@ public interface ITradeDetailService {
      */
     List<TradePoint> getTradePointByTerm(String code, String term);
 
+    /**
+     * 计算当前持仓股票的交易点（从建仓时间开始）
+     * @param code
+     * @return
+     */
+    List<TradePoint> getTradePointForCurrentPosition(String code);
+
 
 
 

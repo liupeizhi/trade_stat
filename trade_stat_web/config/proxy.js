@@ -9,7 +9,10 @@
 export default {
   dev: {
     '/api': {
-      target: 'http://localhost:8080/',
+      // 本地开发时可通过 API_PROXY_TARGET 指定后端地址：
+      //   API_PROXY_TARGET=http://localhost:18890 npm run start:dev
+      // 默认指向本机 8080（IDEA 直接运行后端时的默认端口）
+      target: process.env.API_PROXY_TARGET || 'http://localhost:8080/',
       changeOrigin: true,
       pathRewrite: {
         '^/api': ''
