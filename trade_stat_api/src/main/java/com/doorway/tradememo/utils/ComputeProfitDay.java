@@ -56,6 +56,43 @@ public class ComputeProfitDay {
         Map<String, StockQuotation> stringStockQuotationMap = new HashMap<>();
         stockQuotations.forEach(s -> stringStockQuotationMap.put(s.getDay(), s));
 
+        // 交易落在「没有行情」的日期时，行情侧无法估值。早期实现是遇到当天没有行情就 continue，
+        // 那一天的交易被**静默丢弃**，随后卖出就会超过持仓 → 出现负持仓 + 假亏损
+        // （001225 因此算出 -49,066，按成交金额手工核算是 -81）。
+        // 这类交易顺延到之后第一个有行情的交易日，保证一笔交易都不会凭空消失。
+        List<TradeDetail> shiftedTrades = new ArrayList<>();
+        if (!stringStockQuotationMap.isEmpty()) {
+            List<String> quoteDays = new ArrayList<>(stringStockQuotationMap.keySet());
+            Collections.sort(quoteDays);
+            Map<String, List<TradeDetail>> fixedDayTrades = new TreeMap<>();
+            boolean shifted = false;
+            for (Map.Entry<String, List<TradeDetail>> entry : dayTrades.entrySet()) {
+                String actualDay = entry.getKey();
+                String targetDay = actualDay;
+                if (!stringStockQuotationMap.containsKey(actualDay)) {
+                    targetDay = quoteDays.get(quoteDays.size() - 1);
+                    for (String qd : quoteDays) {
+                        if (qd.compareTo(actualDay) >= 0) {
+                            targetDay = qd;
+                            break;
+                        }
+                    }
+                    shifted = true;
+                    shiftedTrades.addAll(entry.getValue());
+                    log.warn("股票代码：{}，{} 没有行情（可能早于上市日），该日 {} 笔交易顺延到 {}",
+                            code, actualDay, entry.getValue().size(), targetDay);
+                }
+                fixedDayTrades.computeIfAbsent(targetDay, k -> new ArrayList<>()).addAll(entry.getValue());
+            }
+            if (shifted) {
+                // 原地替换（dayTrades 变量本身不能被重新赋值：上面的 lambda 捕获了它）
+                dayTrades.clear();
+                dayTrades.putAll(fixedDayTrades);
+            }
+        } else {
+            log.warn("股票代码：{}，没有任何行情数据，{} 天的交易无法计算", code, dayTrades.size());
+        }
+
         //除权除息信息，日期代表除权日，除权日前一个交易日计算除权后的结果
         Map<String, DividendInfo> dividendInfoMap = stockQuotationService.getDividendInfo(code);
 
@@ -245,6 +282,15 @@ public class ComputeProfitDay {
                 //计算每天的交易记录
                 TradeDetail td = v.get(i);
                 code = td.getCode();
+
+                // 成交价为 0 的记录无法参与成本核算：按 0 买入会凭空产生数万元收益
+                // （688343 有一条 0 元买入 500 股 + 次日 101.05 卖出，直接造出 +50,469 的假盈利）
+                if (td.getPrice() == null || td.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+                    log.error("股票代码：{}，{} 的成交价为 {}，该笔交易无法核算，已跳过（请检查导入数据）",
+                            code, td.getTradeTime(), td.getPrice());
+                    errors.add(td);
+                    continue;
+                }
                 terms.add(td);
                 if (initialDay == null || initialDay.getTermOpenTime() == null) {
                     currentDayPosition.setTermOpenTime(td.getTradeTime());
@@ -441,6 +487,8 @@ public class ComputeProfitDay {
             costResp.setCurrentStockPositions(currentStockPositions);
         }
 
+        // 顺延过的交易一并放进 errors，便于上层提示"这些交易所在日期没有行情"
+        errors.addAll(shiftedTrades);
         costResp.setErrors(errors);
 
         costResp.setStockHistoryPositions(stockHistoryPositions);
