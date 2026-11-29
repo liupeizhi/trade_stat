@@ -270,6 +270,10 @@ public class ComputeProfitDay {
                     termIncome = 0;
                     termExpend = 0;
                     tradeTimes = 0;
+                    // 新一轮持仓：累计支出/收入必须一起归零，否则成本价与累计盈亏会继承上一轮
+                    // （002487 因此把成本显示成 20.38，而本轮真实买入均价是 23.96）
+                    expend = 0;
+                    income = 0;
                     initialDay.setTermOpenTime(null);
                     currentDayPosition.setClear(false);
                 }
@@ -334,19 +338,26 @@ public class ComputeProfitDay {
 
                     log.info("时间:{},买入:{}，数量:{},价格:{},收入:{},支出：{},平均成本：{}，持股数量：{}", td.getTradeTime(), td.getCode(), td.getVol(), td.getPrice().doubleValue(), income, expend, cost, vol);
                 } else {
-                    vol -= td.getVol();
-                    //减仓量超过持仓数量
-                    if (vol < 0) {
-                        log.error("出现不合法的交易链，最终持仓为负数（循环中）");
+                    // 卖出量超过持仓（账本缺买入记录）时按「全部清仓」处理：
+                    // 若放任 vol 变负，后续每天的盈亏都会被算成离谱的数字
+                    // （300498 因此出现单日 -22,420，301065 出现单日 +35,840）
+                    int sellVol = Math.min(td.getVol(), vol);
+                    if (sellVol < td.getVol()) {
+                        log.warn("股票代码：{}，{} 卖出 {} 股但只持有 {} 股，按全部卖出处理（请核对导入数据）",
+                                code, day, td.getVol(), vol);
                         errors.add(td);
-                        break;
                     }
+                    if (sellVol == 0) {
+                        // 本来就没有持仓，这笔卖出忽略（不再生成 0 股的"清仓"记录）
+                        continue;
+                    }
+                    vol -= sellVol;
 
-                    income += td.getVol() * td.getPrice().doubleValue();
+                    income += sellVol * td.getPrice().doubleValue();
 
-                    dayIncome += td.getVol() * td.getPrice().doubleValue();
+                    dayIncome += sellVol * td.getPrice().doubleValue();
 
-                    termIncome += td.getVol() * td.getPrice().doubleValue();
+                    termIncome += sellVol * td.getPrice().doubleValue();
 
                     if (td.getCommission() != null) {
                         expend += td.getCommission().doubleValue();
@@ -395,9 +406,15 @@ public class ComputeProfitDay {
             currentDayPosition.setVol(vol);
 
 
+            boolean hadPosition = initialDay != null && initialDay.getVol() != null && initialDay.getVol() > 0;
             if (vol > 0) {
                 dayProfit = (close - dayCost) * vol;
                 totalProfit = (close - cost) * vol;
+            } else if (!hadPosition && dayIncome == 0) {
+                // 当天没有持仓、也没有成交：不该生成清仓记录（此前会产生 0 股的假清仓）
+                dayProfit = 0;
+                totalProfit = 0;
+                continue;
             } else {
                 //清仓了
                 dayProfit = dayIncome - dayExpend;
