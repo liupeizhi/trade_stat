@@ -29,6 +29,15 @@ public interface StockInfoMapper extends BaseMapper<StockInfo, String> {
     @Select("select * from stock_info where market in ('sh','sz') and type in('GP-A','QDII-ETF','ETF','GP-A-KCB') and code = #{code}")
     StockInfo getByCode(String code);
 
+    /** 同步用：更新名称/拼音/状态（ST 变更、更名） */
+    int updateNameAndStatus(StockInfo stockInfo);
+
+    /** 同步用：批量标记为疑似退市 */
+    int markDelisted(List<Integer> ids);
+
+    /** 同步用：批量恢复为正常 */
+    int markNormal(List<Integer> ids);
+
     @Select({"<script>",
             " SELECT ",
             " * ",

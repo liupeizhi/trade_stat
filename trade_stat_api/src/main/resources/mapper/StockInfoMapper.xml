@@ -8,10 +8,11 @@
         <result column="spelling" property="spelling" jdbcType="VARCHAR" />
         <result column="market" property="market" jdbcType="VARCHAR" />
         <result column="type" property="type" jdbcType="VARCHAR" />
+        <result column="status" property="status" jdbcType="TINYINT" />
     </resultMap>
     
     <sql id="Base_Column_List" >
-        id, code, name, spelling, market, type
+        id, code, name, spelling, market, type, status
     </sql>
     
     <select id="getById" resultMap="BaseResultMap" parameterType="java.lang.Integer" >
@@ -33,6 +34,33 @@
             #{market,jdbcType=VARCHAR}, #{type,jdbcType=VARCHAR})
     </insert>
     
+    <!-- 同步用：按 id 更新名称/拼音/状态（ST 变更、更名、退市标记） -->
+    <update id="updateNameAndStatus" parameterType="com.doorway.tradememo.domain.StockInfo" >
+        update stock_info
+        set name = #{name,jdbcType=VARCHAR},
+            spelling = #{spelling,jdbcType=VARCHAR},
+            status = #{status,jdbcType=TINYINT}
+        where id = #{id,jdbcType=INTEGER}
+    </update>
+
+    <!-- 同步用：批量标记退市（快照中已不存在） -->
+    <update id="markDelisted" >
+        update stock_info set status = 0
+        where id in
+        <foreach collection="list" item="item" open="(" separator="," close=")" >
+            #{item}
+        </foreach>
+    </update>
+
+    <!-- 同步用：恢复为正常（之前误标退市又出现了） -->
+    <update id="markNormal" >
+        update stock_info set status = 1
+        where id in
+        <foreach collection="list" item="item" open="(" separator="," close=")" >
+            #{item}
+        </foreach>
+    </update>
+
     <update id="modifySelective" parameterType="com.doorway.tradememo.domain.StockInfo" >
         update stock_info
         <set >

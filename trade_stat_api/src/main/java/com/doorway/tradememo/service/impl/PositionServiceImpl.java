@@ -1,5 +1,7 @@
 package com.doorway.tradememo.service.impl;
 
+import com.doorway.tradememo.compute.ComputeProgress;
+import com.doorway.tradememo.compute.ComputeProgressListener;
 import com.doorway.tradememo.domain.StockHistoryPosition;
 import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.domain.StockPositionDay;
@@ -23,6 +25,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
@@ -54,6 +57,9 @@ public class PositionServiceImpl implements IPositionService {
 
     @Autowired
     private IStockQuotationService quotation;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
 
     @SuppressWarnings("null")
@@ -163,11 +169,46 @@ public class PositionServiceImpl implements IPositionService {
 
     @Override
     public void computeAllDayPosition() {
-        stockPositionDayMapper.deleteAll();
-        stockPositionMapper.deleteAll();
-        stockHistoryPositionMapper.deleteAll();
-        CostResp costResp = ComputeProfitDay.computeStockProfitDays(tradeDetailMapper.getAllTrades(), quotation);
-        saveData(costResp);
+        computeAllDayPosition(ComputeProgressListener.NOOP, null);
+    }
+
+    /**
+     * 全量计算（带进度回调）。
+     *
+     * 关键改动（阶段一）：
+     *   1. **先计算、后清表**：计算阶段纯内存运算，期间旧数据仍可正常读取；
+     *   2. 「清表 + 写入」包在同一个事务里，失败自动回滚，杜绝数据丢失；
+     *   3. 计算耗时很长（十几分钟），不放在事务内，避免长时间持锁。
+     */
+    @Override
+    public void computeAllDayPosition(ComputeProgressListener listener, ComputeProgress progress) {
+        ComputeProgressListener l = listener == null ? ComputeProgressListener.NOOP : listener;
+
+        if (progress != null) {
+            progress.setPhase("读取交易记录");
+        }
+        List<TradeDetail> allTrades = tradeDetailMapper.getAllTrades();
+
+        if (progress != null) {
+            progress.addLog("读取交易记录 " + (allTrades == null ? 0 : allTrades.size()) + " 条");
+        }
+        if (CollectionUtils.isEmpty(allTrades)) {
+            throw new IllegalStateException("没有任何交易记录，无法计算");
+        }
+
+        // ① 事务外：纯计算
+        CostResp costResp = ComputeProfitDay.computeStockProfitDays(allTrades, quotation, l);
+
+        // ② 事务内：原子替换（先删后写，失败回滚）
+        if (progress != null) {
+            progress.setPhase("写入数据库");
+        }
+        transactionTemplate.executeWithoutResult(status -> {
+            stockPositionDayMapper.deleteAll();
+            stockPositionMapper.deleteAll();
+            stockHistoryPositionMapper.deleteAll();
+            saveData(costResp, progress);
+        });
     }
 
     @Override
@@ -187,7 +228,14 @@ public class PositionServiceImpl implements IPositionService {
 
     }
 
+    /** 单批写入行数：避免单条 INSERT 过大（全量约 32 万行 → 单条 SQL 可达 60MB，超过 max_allowed_packet） */
+    private static final int SAVE_BATCH_SIZE = 500;
+
     private void saveData(CostResp costResp) {
+        saveData(costResp, null);
+    }
+
+    private void saveData(CostResp costResp, ComputeProgress progress) {
         List<TradeDetail> tradeDetails = costResp.getUpdates();
         List<StockPosition> stockPositions = costResp.getCurrentStockPositions();
 
@@ -220,14 +268,28 @@ public class PositionServiceImpl implements IPositionService {
         }
 
         if (!org.springframework.util.CollectionUtils.isEmpty(stockHistoryPositions)) {
-            stockHistoryPositionMapper.saveBatch(stockHistoryPositions);
+            for (int i = 0; i < stockHistoryPositions.size(); i += SAVE_BATCH_SIZE) {
+                stockHistoryPositionMapper.saveBatch(
+                        stockHistoryPositions.subList(i, Math.min(stockHistoryPositions.size(), i + SAVE_BATCH_SIZE)));
+            }
         }
         if (!CollectionUtils.isEmpty(stockPositionDayMap)) {
             List<StockPositionDay> all = new ArrayList<>();
             for (String day : stockPositionDayMap.keySet()) {
                 all.addAll(stockPositionDayMap.get(day));
             }
-            stockPositionDayMapper.saveBatch(new ArrayList<>(all));
+            // 分批写入：全量时约 32 万行，一次性拼 SQL 会达 60MB，逼近 max_allowed_packet(64MB)
+            for (int i = 0; i < all.size(); i += SAVE_BATCH_SIZE) {
+                stockPositionDayMapper.saveBatch(
+                        new ArrayList<>(all.subList(i, Math.min(all.size(), i + SAVE_BATCH_SIZE))));
+            }
+            if (progress != null) {
+                progress.setPositionDayRows(progress.getPositionDayRows() + all.size());
+            }
+        }
+        if (progress != null) {
+            progress.setHistoryRows(progress.getHistoryRows() + stockHistoryPositions.size());
+            progress.setTradeUpdates(progress.getTradeUpdates() + tradeDetails.size());
         }
     }
 
@@ -259,6 +321,16 @@ public class PositionServiceImpl implements IPositionService {
 
     @Override
     public void computeDayPosition(String startDay) {
+        computeDayPosition(startDay, ComputeProgressListener.NOOP, null);
+    }
+
+    /** 增量计算（从 startDay 起，含当天）+ 进度回调 */
+    @Override
+    public void computeDayPosition(String startDay, ComputeProgressListener listener, ComputeProgress progress) {
+        ComputeProgressListener l = listener == null ? ComputeProgressListener.NOOP : listener;
+        if (progress != null) {
+            progress.setPhase("读取交易记录");
+        }
         Map<String, List<TradeDetail>> stockPositionDays = new HashMap<>();
         List<TradeDetail> tradeDetails = null;
         if (StringUtils.hasLength(startDay)) {
@@ -279,12 +351,32 @@ public class PositionServiceImpl implements IPositionService {
 
 
             String maxDay = stockPositionDayMapper.getMaxDayBeforeDay(DateUtils.preDay(startDay));
+            int total = codes.size();
+            int done = 0;
             for (String code : codes) {
+                l.onCodeStart(done, total, code);
+                if (progress != null) {
+                    progress.setTotalCodes(total);
+                    progress.setDoneCodes(done);
+                    progress.setCurrentCode(code);
+                    progress.setPercent(total == 0 ? 0 : (int) (done * 100L / total));
+                    progress.setPhase("计算持仓");
+                }
 
                 CostResp costResp = ComputeProfitDay.computeStockProfitDays(code, startDay, null, stockPositionDayMapper.getByDayAndCodeEqual(maxDay, code), stockPositionDays.get(code), quotation);
-                stockPositionDayMapper.deleteAfterDayByCode(code, startDay);
-                stockHistoryPositionMapper.deleteAfterDayByCode(code, startDay);
-                saveData(costResp);
+
+                // 每只股票的「删除旧数据 + 写入新数据」放在同一个事务里，失败只影响这一只
+                transactionTemplate.executeWithoutResult(st ->
+                        {
+                            stockPositionDayMapper.deleteAfterDayByCode(code, startDay);
+                            stockHistoryPositionMapper.deleteAfterDayByCode(code, startDay);
+                            saveData(costResp, progress);
+                        });
+                done++;
+            }
+            if (progress != null) {
+                progress.setPercent(100);
+                progress.setDoneCodes(total);
             }
         }
     }

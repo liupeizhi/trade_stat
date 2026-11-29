@@ -29,11 +29,20 @@ public interface IPositionService {
 
     void computeAllDayPosition();
 
+    /** 全量计算（异步任务用，带进度回调） */
+    void computeAllDayPosition(com.doorway.tradememo.compute.ComputeProgressListener listener,
+                               com.doorway.tradememo.compute.ComputeProgress progress);
+
     List<TradeDetail> computeAllDayPositions(List<String> codes);
 
     void computeCodePosition(String code, String startDay);
 
     void computeDayPosition(String startDay);
+
+    /** 增量计算（异步任务用，带进度回调） */
+    void computeDayPosition(String startDay,
+                            com.doorway.tradememo.compute.ComputeProgressListener listener,
+                            com.doorway.tradememo.compute.ComputeProgress progress);
 
     /**
      * 某日历史仓位

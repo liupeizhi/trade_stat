@@ -43,4 +43,5 @@ graphify-out/
 codegraph-full.json
 
 # 本地数据库备份（含个人交易数据，不入库）
+trade_stat_api/trade_files/**/*.sql
 trade_stat_api/trade_files/*.sql

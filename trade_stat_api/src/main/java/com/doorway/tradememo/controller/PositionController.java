@@ -3,6 +3,8 @@ package com.doorway.tradememo.controller;
 import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.domain.StockPositionDay;
 import com.doorway.tradememo.req.StockHistoryPositionQO;
+import com.doorway.tradememo.compute.ComputeProgress;
+import com.doorway.tradememo.compute.ComputeTaskManager;
 import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.resp.PageResponse;
 import com.doorway.tradememo.service.IPositionService;
@@ -26,6 +28,9 @@ import java.util.List;
 public class PositionController {
     @Autowired
     private IPositionService positionService;
+
+    @Autowired
+    private ComputeTaskManager computeTaskManager;
 
     /**
      * 查询当前仓位
@@ -122,5 +127,46 @@ public class PositionController {
     public CommonResponse computeStockPositionDay() {
         positionService.computeAllDayPosition();
         return new CommonResponse();
+    }
+
+    // ==================== 异步计算（供「系统设置 → 交易计算」页面使用）====================
+
+    /**
+     * 提交计算任务。立即返回，前端轮询 /position/compute/progress 查看进度。
+     *
+     * @param mode     all=全量（等价 /position/computeAll）；from=从 startDay 起（等价 /position/compute?start=）
+     * @param startDay mode=from 时必填，格式 yyyy-MM-dd（含当天）
+     */
+    @ApiOperation(value = "提交交易计算任务（异步）")
+    @PostMapping("/compute/async")
+    public CommonResponse<ComputeProgress> submitCompute(
+            @RequestParam(value = "mode", defaultValue = "all") String mode,
+            @RequestParam(value = "startDay", required = false) String startDay) {
+
+        if (computeTaskManager.isRunning()) {
+            CommonResponse<ComputeProgress> resp = new CommonResponse<>(computeTaskManager.getProgress());
+            resp.setCode(2);
+            resp.setMessage("已有计算任务在执行，请等待完成");
+            return resp;
+        }
+
+        boolean from = "from".equalsIgnoreCase(mode);
+        if (from && !StringUtils.hasLength(startDay)) {
+            CommonResponse<ComputeProgress> resp = new CommonResponse<>(null);
+            resp.setCode(2);
+            resp.setMessage("按日期计算时必须提供 startDay");
+            return resp;
+        }
+        ComputeProgress p = computeTaskManager.submit(
+                from ? ComputeProgress.Mode.FROM : ComputeProgress.Mode.ALL,
+                from ? startDay : null);
+        return new CommonResponse<>(p);
+    }
+
+    /** 查询当前/最近一次计算任务进度 */
+    @ApiOperation(value = "查询交易计算进度")
+    @GetMapping("/compute/progress")
+    public CommonResponse<ComputeProgress> computeProgress() {
+        return new CommonResponse<>(computeTaskManager.getProgress());
     }
 }

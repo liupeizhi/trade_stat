@@ -82,7 +82,7 @@ public class ComputeProfitDay {
             if (j < seDays.size() - 1) {
                 nextDay = seDays.get(j + 1);
             }
-            log.info("处理" + day + "日数据");
+            log.debug("处理" + day + "日数据");
 
             StockPositionDay currentDayPosition = new StockPositionDay();
 
@@ -454,6 +454,16 @@ public class ComputeProfitDay {
     }
 
     public static CostResp computeStockProfitDays(List<TradeDetail> tds, IStockQuotationService stockQuotationService) {
+        return computeStockProfitDays(tds, stockQuotationService, null);
+    }
+
+    /**
+     * 带进度回调的版本：每只股票开始计算前回调一次，用于前端展示进度。
+     *
+     * @param listener 可为 null
+     */
+    public static CostResp computeStockProfitDays(List<TradeDetail> tds, IStockQuotationService stockQuotationService,
+                                                  com.doorway.tradememo.compute.ComputeProgressListener listener) {
         CostResp resp = new CostResp();
         Map<String, List<TradeDetail>> dayTrades = new TreeMap<>();
         tds.forEach(td -> {
@@ -466,8 +476,24 @@ public class ComputeProfitDay {
             }
         });
 
+        int total = dayTrades.size();
+        int done = 0;
         for (String code : dayTrades.keySet()) {
+            if (listener != null) {
+                listener.onCodeStart(done, total, code);
+            }
             CostResp res = computeStockProfitDays(code, null, null, null, dayTrades.get(code), stockQuotationService);
+            done++;
+            // 批量重算时给行情源留点间隔：连续 199 次全量拉取容易被东方财富限流，
+            // 触发降级后又可能拿到次优数据。120ms × 199 ≈ 24s，可接受。
+            if (done < total) {
+                try {
+                    Thread.sleep(120);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
             resp.getCurrentStockPositions().addAll(res.getCurrentStockPositions());
             resp.getErrors().addAll(res.getErrors());
             resp.getStockHistoryPositions().addAll(res.getStockHistoryPositions());

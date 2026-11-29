@@ -83,6 +83,19 @@ public interface TradeDetailMapper extends BaseMapper<TradeDetail, String> {
     @Select("select * from trade_detail where row_key=#{rowKey}")
     TradeDetail findByKey(@Param("rowKey") String rowKey);
 
+    /**
+     * 按「内容」判断交易是否已存在（code + 成交时间 + 方向）。
+     *
+     * 早期版本的 row_key 由 code + Date.toString() + opt 拼接，Excel 里带前导制表符的代码
+     * 会生成形如 "\t002298Mon Jan 12 ..." 的键，同一个文件重新上传时键不一致，
+     * 幂等失效，导致同一笔交易被插入两次（2026-11-29 就有 151 组重复）。
+     * 这里改为按内容查重，不再依赖 row_key 的格式。
+     */
+    @Select("select * from trade_detail where code=#{code} and trade_time=#{tradeTime} and opt=#{opt} limit 1")
+    TradeDetail findByContent(@Param("code") String code,
+                              @Param("tradeTime") Date tradeTime,
+                              @Param("opt") Boolean opt);
+
     @Select("<script>"
             + "SELECT * FROM trade_detail WHERE row_key IN "
             + "<foreach item='item' index='index' collection='rowKeys' open='(' separator=',' close=')'>"

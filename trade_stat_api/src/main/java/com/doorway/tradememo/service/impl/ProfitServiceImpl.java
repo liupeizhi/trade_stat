@@ -2,6 +2,8 @@ package com.doorway.tradememo.service.impl;
 
 import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.domain.StockPositionDay;
+import com.doorway.tradememo.domain.StockQuotation;
+import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.mapper.StockPositionDayMapper;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.service.IProfitService;
@@ -11,6 +13,7 @@ import com.doorway.tradememo.vo.ProfitVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 
 import java.util.*;
 
@@ -28,6 +31,8 @@ public class ProfitServiceImpl implements IProfitService {
     private StockPositionMapper stockPositionMapper;
     @Autowired
     IStockQuotationService stockQuotationService;
+    @Autowired
+    StockConditionMapper stockConditionMapper;
 
 
     @Override
@@ -112,43 +117,106 @@ public class ProfitServiceImpl implements IProfitService {
 
         List<StockPositionDay> maps = stockPositionDayMapper.getBetweenDay(start, end, code);
         Map<String, List<ProfitVO>> profits = new TreeMap<>();
-        List<String> days = stockQuotationService.getTradeDays();
+        if (CollectionUtils.isEmpty(maps)) {
+            return profits;
+        }
+
+        // 交易日历：O(1) 查找（原来是 List.contains，逐行线性扫描上千个日期）
+        Set<String> tradeDays = new HashSet<>(stockQuotationService.getTradeDays());
+        // 日历拉取失败时不能把全部数据当成「非交易日」过滤掉，退化为「只过滤周末」
+        boolean hasCalendar = !tradeDays.isEmpty();
+        if (!hasCalendar) {
+            log.warn("交易日历不可用，降级为仅过滤周六/周日");
+        }
+
+        // 停牌判断所需的行情：一次性批量查库，避免逐行远程请求
+        // （原实现对每个 dayProfit==0 的行都调 getStockQuotationAtDay，
+        //   而 stock_condition 为空时会退化成逐行远程爬取，这是接口慢到 18~47s 的主因）
+        Set<String> quoted = loadQuotedKeys(maps);
+
         for (StockPositionDay m : maps) {
-//            if (stockQuotationService.getStockQuotationAtDay(code,m.getDay())==null) {
-//                continue;
-//            }
-            if(!days.contains(m.getDay())){
-                log.info("非交易日，略过："+m.getDay());
+            if (hasCalendar) {
+                if (!tradeDays.contains(m.getDay())) {
+                    continue;
+                }
+            } else if (isWeekend(m.getDay())) {
+                // 日历不可用时至少剔除周末，避免时间线出现非交易日
                 continue;
             }
-            if(m.getDayProfit().equals(0)&&stockQuotationService.getStockQuotationAtDay(m.getCode(),m.getDay())==null){
-                log.info("停牌，略过："+m.getDay()+"，"+m.getCode());
+            // 仅当库里确有行情数据时才做停牌过滤；没有行情表数据则保留该行
+            if (!quoted.isEmpty()
+                    && m.getDayProfit() != null
+                    && m.getDayProfit().signum() == 0
+                    && !quoted.contains(m.getCode() + "|" + m.getDay())) {
                 continue;
             }
 
             ProfitVO vo = new ProfitVO();
             vo.setDay(m.getDay());
             vo.setCode(m.getCode());
+            double costValue = m.getAvgCost().doubleValue() * m.getVol();
             vo.setDayProfit(m.getDayProfit().doubleValue());
-            vo.setDayProfitRate(m.getDayProfit().doubleValue() / (m.getAvgCost().doubleValue() * m.getVol()));
+            vo.setDayProfitRate(costValue == 0 ? 0 : m.getDayProfit().doubleValue() / costValue);
 
             vo.setProfit(m.getTotalProfit().doubleValue());
-            vo.setProfitRate(m.getTotalProfit().doubleValue() / (m.getAvgCost().doubleValue() * m.getVol()));
+            vo.setProfitRate(costValue == 0 ? 0 : m.getTotalProfit().doubleValue() / costValue);
 
             vo.setPrice(m.getClosePrice().doubleValue());
             vo.setCost(m.getAvgCost().doubleValue());
             vo.setVol(m.getVol());
 
-            if (profits.containsKey(m.getDay())) {
-                profits.get(m.getDay()).add(vo);
-            } else {
-                List<ProfitVO> vos = new ArrayList<>();
-                vos.add(vo);
-                profits.put(m.getDay(), vos);
-            }
+            profits.computeIfAbsent(m.getDay(), k -> new ArrayList<>()).add(vo);
         }
         return profits;
     }
 
+    /**
+     * 批量取出这批持仓行涉及的所有行情记录，用于判断「停牌」。
+     * 只查库不远程，且整批一次查询；无数据时返回空集合，调用方据此跳过停牌过滤。
+     */
+    private Set<String> loadQuotedKeys(List<StockPositionDay> rows) {
+        Set<String> codes = new HashSet<>();
+        String minDay = null;
+        String maxDay = null;
+        for (StockPositionDay r : rows) {
+            if (r.getCode() != null) {
+                codes.add(r.getCode());
+            }
+            if (r.getDay() != null) {
+                if (minDay == null || r.getDay().compareTo(minDay) < 0) {
+                    minDay = r.getDay();
+                }
+                if (maxDay == null || r.getDay().compareTo(maxDay) > 0) {
+                    maxDay = r.getDay();
+                }
+            }
+        }
+        if (codes.isEmpty() || minDay == null) {
+            return new HashSet<>();
+        }
+        List<StockQuotation> quotations = stockConditionMapper.getByCodesAndRange(codes, minDay, maxDay);
+        Set<String> keys = new HashSet<>();
+        if (!CollectionUtils.isEmpty(quotations)) {
+            for (StockQuotation q : quotations) {
+                keys.add(q.getCode() + "|" + q.getDay());
+            }
+        }
+        return keys;
+    }
 
+
+
+    /** 判断是否周末（yyyy-MM-dd）。用于交易日历不可用时的降级过滤。 */
+    private boolean isWeekend(String day) {
+        if (day == null || day.length() < 10) {
+            return false;
+        }
+        try {
+            java.time.LocalDate d = java.time.LocalDate.parse(day.substring(0, 10));
+            java.time.DayOfWeek w = d.getDayOfWeek();
+            return w == java.time.DayOfWeek.SATURDAY || w == java.time.DayOfWeek.SUNDAY;
+        } catch (Exception e) {
+            return false;
+        }
+    }
 }

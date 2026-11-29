@@ -56,6 +56,12 @@ public class DateUtils {
     public static final String DATE_FORMAT_YYYY_MM_DD = "yyyy-MM-dd";
 
     /**
+     * 日期格式，年月日时分秒，例如：20260112133008
+     * （用于交易去重键，稳定且可直接排序）
+     */
+    public static final String DATE_FORMAT_YYYYMMDDHHMMSS = "yyyyMMddHHmmss";
+
+    /**
      * 日期格式，年月日，例如：2016.10.05
      */
     public static final String DATE_FORMAT_POINTYYYYMMDD = "yyyy.MM.dd";

@@ -41,16 +41,29 @@ public class TradeDetailController {
     @PostMapping("")
     public CommonResponse<Integer> createTradeDetail(@RequestBody TradeDetail tradeDetail){
 
-        tradeDetail.setCode(tradeDetail.getCode().substring(0, 6));
+        // 只做「去空白 + 去掉 .SH/.SZ 之类的后缀」，补零由 service 层的 normalizeCode 统一处理。
+        // 早期这里用 substring(0,6)，"\t002298" 会被截成 "\t00229"（产生 00229 这类脏代码）。
+        String code = tradeDetail.getCode();
+        if (code != null) {
+            code = code.replaceAll("[\\s\\u00A0\\uFEFF]", "");
+            int dot = code.indexOf('.');
+            if (dot > 0) {
+                code = code.substring(0, dot);
+            }
+            tradeDetail.setCode(code);
+        }
 
         return new CommonResponse<Integer>(tradeDetailService.save(tradeDetail));
     }
     @ApiOperation(value="批量上传交易记录")
     @PostMapping("/upload_records")
-    public CommonResponse<List<TradeDetail>> uploadFile(@RequestParam("recordFile") MultipartFile file, @RequestParam("broker") String broker) throws IOException {
+    public CommonResponse<List<TradeDetail>> uploadFile(
+            @RequestParam("recordFile") MultipartFile file,
+            @RequestParam(value = "broker", required = false, defaultValue = "auto") String broker) throws IOException {
 
         File rfile = new File(Objects.requireNonNull(file.getOriginalFilename()));
 
+        // broker 缺省为 auto：按表头自动识别列，不依赖券商与列顺序
         IReportParser fileParser = SpringContextUtil.getApplicationContext().getBean(broker, IReportParser.class);
 
         FileUtils.copyInputStreamToFile(file.getInputStream(), rfile);

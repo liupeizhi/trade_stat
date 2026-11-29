@@ -63,7 +63,9 @@ CREATE TABLE `stock_condition` (
   `turnover_value` decimal(24,4) DEFAULT NULL COMMENT '成交金额',
   `created_time` datetime DEFAULT NULL COMMENT '创建时间',
   `updated_time` datetime DEFAULT NULL COMMENT '更新时间',
-  PRIMARY KEY (`id`)
+  `fqt` tinyint NOT NULL DEFAULT '0' COMMENT '复权类型 0=不复权 1=前复权 2=后复权',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_code_day_fqt` (`code`,`day`,`fqt`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
 
 DROP TABLE IF EXISTS `stock_history_position`;
@@ -94,7 +96,9 @@ CREATE TABLE `stock_info` (
   `spelling` varchar(32) DEFAULT NULL COMMENT '拼写方式',
   `market` varchar(16) DEFAULT NULL COMMENT '所属市场',
   `type` varchar(32) DEFAULT NULL COMMENT '证券类型',
-  PRIMARY KEY (`id`)
+  `status` tinyint NOT NULL DEFAULT '1' COMMENT '1=正常 0=疑似退市（同步时未出现在最新快照）',
+  PRIMARY KEY (`id`),
+  KEY `idx_code_market` (`code`,`market`)
 ) ENGINE=InnoDB AUTO_INCREMENT=23547 DEFAULT CHARSET=utf8;
 
 DROP TABLE IF EXISTS `stock_position`;

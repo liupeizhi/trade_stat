@@ -35,6 +35,9 @@ public class StockInfo implements Serializable {
     //
     /** type : **/
     private String type;
+    // 状态：1=正常交易，0=疑似退市（同步时未在最新快照中出现）
+    /** status : 1=正常 0=疑似退市 **/
+    private Integer status;
 
     @Override
     public String toString() {
@@ -49,6 +52,7 @@ public class StockInfo implements Serializable {
         sb.append(", spelling=").append(spelling);
         sb.append(", market=").append(market);
         sb.append(", type=").append(type);
+        sb.append(", status=").append(status);
         sb.append("]");
         return sb.toString();
     }

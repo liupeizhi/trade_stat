@@ -37,11 +37,20 @@ public interface IStockInfoService {
     List<StockInfo> getStockInfos(List<String> codes);
 
     /**
-     * 模糊查询股票信息
-     * @param codeName
+     * 模糊查询股票信息（默认 20 条，不过滤类型）
+     * @param codeName 关键字：代码 / 名称 / 拼音首字母
      * @return
      */
     List<StockInfo> suggestStock(String codeName);
+
+    /**
+     * 分层模糊查询：代码前缀 > 拼音首字母前缀 > 名称前缀 > 包含匹配
+     *
+     * @param keyword 关键字
+     * @param limit   返回上限（1~50）
+     * @param types   类型过滤，逗号分隔（如 "GP-A,GP-A-KCB,ETF,ZS"）；为空不过滤
+     */
+    List<StockInfo> suggestStock(String keyword, int limit, String types);
 
     /**
      * 获取某天新发行的股票

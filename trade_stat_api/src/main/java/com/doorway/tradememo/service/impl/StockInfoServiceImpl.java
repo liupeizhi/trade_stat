@@ -26,8 +26,13 @@ import org.springframework.util.CollectionUtils;
 import java.io.IOException;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service("stockInfo")
 @Slf4j
@@ -68,28 +73,136 @@ public class StockInfoServiceImpl implements IStockInfoService {
 
     @Override
     public List<StockInfo> suggestStock(String codeName) {
+        return suggestStock(codeName, 20, null);
+    }
 
-        if (LocalCache.STOCK_KEYWORD_CACHE.size() == 0) {
-            List<StockInfo> stockInfos = stockInfoMapper.getAll();
-            stockInfos.forEach(s -> {
-                LocalCache.STOCK_KEYWORD_CACHE.put(s.getCode() + s.getName() + s.getSpelling(), s);
-            });
+    /**
+     * 按关键字搜索标的 —— 分层匹配，参考 tick-stock-panel 的实现思路。
+     *
+     * 匹配优先级（高分在前）：
+     *   1. 代码前缀      0022   → 002275 / 002298
+     *   2. 拼音首字母前缀 payh   → 平安银行
+     *   3. 名称前缀      平安   → 平安银行
+     *   4. 包含匹配      银行   → 平安银行 / 招商银行 ...
+     *
+     * 分层的意义：直接 contains 会让「0022」先命中 300022（吉峰科技，因为代码里含 0022），
+     * 而真正以 0022 开头的票排在后面。前缀优先能显著提升相关性。
+     *
+     * @param keyword 关键字（代码 / 名称 / 拼音首字母）
+     * @param limit   返回条数上限（1~50）
+     * @param types   可选的类型过滤，逗号分隔（如 "GP-A,GP-A-KCB,ETF"）；为空则不过滤
+     */
+    @Override
+    public List<StockInfo> suggestStock(String keyword, int limit, String types) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return new ArrayList<>();
         }
-        List<StockInfo> stockInfos = new ArrayList<>();
-        int i = 0;
-        for (StockInfo stockInfo : LocalCache.STOCK_KEYWORD_CACHE.asMap().values()) {
-            if (stockInfo.getSpelling().contains(codeName)
-                    || stockInfo.getName().contains(codeName)
-                    || stockInfo.getCode().contains(codeName)) {
-                stockInfos.add(stockInfo);
-                i++;
-                if (i > 10) {
-                    break;
-                }
+        int max = Math.min(50, Math.max(1, limit));
+        String kw = keyword.trim();
+        String kwUpper = kw.toUpperCase();
+        String kwLower = kw.toLowerCase();
+        // 纯 ASCII 字母才走拼音匹配（中文/代码输入跳过，省开销）
+        boolean pinyinQuery = kw.matches("[A-Za-z]+");
+
+        Set<String> typeFilter = null;
+        if (types != null && !types.trim().isEmpty()) {
+            typeFilter = Arrays.stream(types.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .collect(Collectors.toSet());
+        }
+
+        ensureKeywordCache();
+        Collection<StockInfo> all = LocalCache.STOCK_KEYWORD_CACHE.asMap().values();
+
+        // 分桶收集，最后按优先级拼接
+        List<StockInfo> codePrefix = new ArrayList<>();
+        List<StockInfo> pinyinPrefix = new ArrayList<>();
+        List<StockInfo> namePrefix = new ArrayList<>();
+        List<StockInfo> contains = new ArrayList<>();
+
+        for (StockInfo s : all) {
+            if (typeFilter != null && !typeFilter.contains(s.getType())) {
+                continue;
+            }
+            String code = s.getCode() == null ? "" : s.getCode();
+            String name = s.getName() == null ? "" : s.getName();
+            String spelling = s.getSpelling() == null ? "" : s.getSpelling().toLowerCase();
+
+            if (code.startsWith(kw)) {
+                codePrefix.add(s);
+            } else if (pinyinQuery && spelling.startsWith(kwLower)) {
+                pinyinPrefix.add(s);
+            } else if (name.startsWith(kw)) {
+                namePrefix.add(s);
+            } else if (code.contains(kw) || name.contains(kw) || spelling.contains(kwLower)) {
+                contains.add(s);
             }
         }
 
-        return stockInfos;
+        // 同一层内：股票类优先（GP-A/GP-A-KCB/GP-B），其次按代码排序，保证结果稳定
+        Comparator<StockInfo> byRelevance = Comparator
+                .comparingInt((StockInfo s) -> stockTypeRank(s.getType()))
+                .thenComparing(s -> s.getCode() == null ? "" : s.getCode());
+
+        codePrefix.sort(byRelevance);
+        pinyinPrefix.sort(byRelevance);
+        namePrefix.sort(byRelevance);
+        contains.sort(byRelevance);
+
+        List<StockInfo> result = new ArrayList<>(max);
+        for (List<StockInfo> bucket : Arrays.asList(codePrefix, pinyinPrefix, namePrefix, contains)) {
+            for (StockInfo s : bucket) {
+                if (result.size() >= max) {
+                    return result;
+                }
+                result.add(s);
+            }
+        }
+        return result;
+    }
+
+    /** 类型相关度：股票 > ETF/指数 > 其他基金债券 */
+    private int stockTypeRank(String type) {
+        if (type == null) {
+            return 9;
+        }
+        switch (type) {
+            case "GP-A":
+            case "GP-A-KCB":
+                return 0;
+            case "GP-B":
+                return 1;
+            case "ETF":
+            case "ZS":
+                return 2;
+            default:
+                return 5;
+        }
+    }
+
+    /**
+     * 懒加载关键字缓存。
+     *
+     * ⚠️ stock_info 的 code **不唯一**（000001 同时是上证指数、平安银行、以及一只基金），
+     * 必须用 code|type|name 组合键，否则同代码的不同标的会互相覆盖（实测会丢 1766 条）。
+     */
+    private void ensureKeywordCache() {
+        if (LocalCache.STOCK_KEYWORD_CACHE.size() > 0) {
+            return;
+        }
+        synchronized (StockInfoServiceImpl.class) {
+            if (LocalCache.STOCK_KEYWORD_CACHE.size() > 0) {
+                return;
+            }
+            List<StockInfo> stockInfos = stockInfoMapper.getAll();
+            stockInfos.forEach(s -> LocalCache.STOCK_KEYWORD_CACHE.put(cacheKey(s), s));
+            log.info("标的搜索缓存已加载 {} 条", LocalCache.STOCK_KEYWORD_CACHE.size());
+        }
+    }
+
+    private String cacheKey(StockInfo s) {
+        return s.getCode() + "|" + s.getType() + "|" + s.getName();
     }
 
     @Override

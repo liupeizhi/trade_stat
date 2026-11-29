@@ -10,6 +10,7 @@ import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.service.IStockInfoService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import com.doorway.tradememo.utils.DateUtils;
+import com.doorway.tradememo.quotation.QuotationChainService;
 import com.doorway.tradememo.utils.EastMoneyHttpUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.DateUtil;
@@ -40,9 +41,37 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
     @Autowired
     private IStockInfoService stockInfoService;
 
+    @Autowired
+    private QuotationChainService quotationChainService;
+
     private static Map<String,Map<String, DividendInfo>> DVID_MAP = new HashMap<>();
     private static Map<String,StockQuotation> QUOTA_MAP = new HashMap<>();
     private static Map<String,Double> PRICE_MAP = new HashMap<>();
+
+    /** 交易日历缓存：变化频率极低（一天最多一次），避免每次请求都远程拉取 */
+    private static volatile List<String> TRADE_DAYS_CACHE = null;
+    private static volatile long TRADE_DAYS_CACHE_AT = 0L;
+    private static final long TRADE_DAYS_TTL_MS = 6 * 60 * 60 * 1000L; // 6 小时
+
+    /**
+     * 应用启动后在后台预热交易日历缓存。
+     *
+     * 东财接口偶尔限流，冷启动的第一次请求可能等几秒到几十秒；
+     * 这里提前拉一次，用户首次访问就是命中缓存（约 10ms）。
+     */
+    @javax.annotation.PostConstruct
+    public void warmUpTradeDays() {
+        Thread t = new Thread(() -> {
+            try {
+                List<String> days = getTradeDays();
+                log.info("交易日历预热完成，共 {} 个交易日", days.size());
+            } catch (Exception e) {
+                log.warn("交易日历预热失败（不影响启动，首次请求会重试）: {}", e.getMessage());
+            }
+        }, "trade-days-warmup");
+        t.setDaemon(true);
+        t.start();
+    }
     @Override
     public List<StockQuotation> getStockDayKlineByRange(String code, String start, String end,Integer fqt) {
 
@@ -56,35 +85,27 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
 
     @Override
     public StockQuotation getStockQuotationAtDay(String code, String day) {
-        if(QUOTA_MAP.containsKey(code+day)){
-            return QUOTA_MAP.get(code+day);
-        }else {
-            StockQuotation stockQuotation = new StockQuotation();
-            stockQuotation.setCode(code);
-            stockQuotation.setDay(day);
-            List<StockQuotation> conditions = stockConditionMapper.getByPojo(stockQuotation);
-            if (!CollectionUtils.isEmpty(conditions)) {
-                return conditions.get(0);
-            } else {
-                log.info("没有找到行情信息,远程爬取行情：" + code + ",day=" + day);
-                List<StockQuotation> stockQuotations = syncQuotations(code, day, day, 0);
-                if (!CollectionUtils.isEmpty(stockQuotations)) {
-                    conditions = stockConditionMapper.getByPojo(stockQuotation);
-                    if (!CollectionUtils.isEmpty(conditions)) {
-                        log.info("远程爬取行情成功：" + code + ",day=" + day);
-                        QUOTA_MAP.put(code+day,conditions.get(0));
-                        return conditions.get(0);
-                    }
-                    QUOTA_MAP.put(code+day,stockQuotations.get(0));
-                    log.info("远程爬取行情成功：" + code + ",day=" + day);
-                    return stockQuotations.get(0);
-                } else {
-                    log.info("远程爬取行情失败：" + code + ",day=" + day);
-                    return null;
-                }
-
-            }
+        if (QUOTA_MAP.containsKey(code + day)) {
+            return QUOTA_MAP.get(code + day);
         }
+        // 单日行情固定用不复权(fqt=0)：
+        // stock_condition 现在按 code+day+fqt 存多份，getByPojo 会匹配到任意复权类型的行
+        StockQuotation cached = stockConditionMapper.getByCodeDayFqt(code, day, 0);
+        if (cached != null) {
+            QUOTA_MAP.put(code + day, cached);
+            return cached;
+        }
+        log.info("没有找到行情信息,远程爬取行情：" + code + ",day=" + day);
+        List<StockQuotation> stockQuotations = syncQuotations(code, day, day, 0);
+        if (!CollectionUtils.isEmpty(stockQuotations)) {
+            StockQuotation hit = stockConditionMapper.getByCodeDayFqt(code, day, 0);
+            StockQuotation result = hit != null ? hit : stockQuotations.get(0);
+            QUOTA_MAP.put(code + day, result);
+            log.info("远程爬取行情成功：" + code + ",day=" + day);
+            return result;
+        }
+        log.info("远程爬取行情失败：" + code + ",day=" + day);
+        return null;
     }
 
     @Override
@@ -142,7 +163,31 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
 
     @Override
     public List<String> getTradeDays() {
-        List<String> days = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        List<String> cached = TRADE_DAYS_CACHE;
+        if (cached != null && !cached.isEmpty() && now - TRADE_DAYS_CACHE_AT < TRADE_DAYS_TTL_MS) {
+            return cached;
+        }
+
+        List<String> days = fetchTradeDaysRemote();
+        if (!days.isEmpty()) {
+            TRADE_DAYS_CACHE = days;
+            TRADE_DAYS_CACHE_AT = now;
+            log.info("交易日历已刷新，共 {} 个交易日", days.size());
+            return days;
+        }
+
+        // 远程失败：沿用旧缓存（即使已过期），避免调用方拿到空列表导致数据被全部过滤
+        if (cached != null && !cached.isEmpty()) {
+            log.warn("交易日历刷新失败，沿用 {} 条旧缓存", cached.size());
+            return cached;
+        }
+        log.error("获取交易日历失败，且无可用缓存");
+        return days;
+    }
+
+    /** 从东财拉取全量交易日历（上证指数日K的日期序列） */
+    private List<String> fetchTradeDaysRemote() {        List<String> days = new ArrayList<>();
         String raw = "http://push2his.eastmoney.com/api/qt/stock/kline/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&beg=0&end="+DateUtils.parseDateToStr(new Date(), DateUtils.DATE_FORMAT_YYYYMMDD)+"&ut=fa5fd1943c7b386f172d6893dbfba10b&rtntype=6&secid=1.000001&klt=101&fqt=1&cb="+EastMoneyHttpUtil.KLINE_CB;
         JSONObject object = EastMoneyHttpUtil.getJson(raw);
         if (object == null) {
@@ -219,95 +264,31 @@ public class StockQuotationServiceImpl implements IStockQuotationService {
     }
 
 
+    /**
+     * 取日 K 线 —— 委托给 QuotationChainService：
+     * 先查本地 stock_condition 缓存，未命中再走「东方财富 → 腾讯 → 新浪 → 同花顺」降级链，
+     * 拉到后自动落库，下次同区间直接命中缓存。
+     */
     @Override
-    public List<StockQuotation> syncQuotations(String code, String start, String end,Integer fqt) {
-
-        List<StockQuotation> stockQuotations = new ArrayList<>();
-
-
-        String raw = "http://push2his.eastmoney.com/api/qt/stock/kline/get?fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&beg={0}&end={1}&ut=fa5fd1943c7b386f172d6893dbfba10b&rtntype=6&secid={2}&klt=101&fqt="+fqt+"&cb="+EastMoneyHttpUtil.KLINE_CB;
-
+    public List<StockQuotation> syncQuotations(String code, String start, String end, Integer fqt) {
+        if (code == null || code.isEmpty()) {
+            return new ArrayList<>();
+        }
+        // 股票不存在时直接返回（保持原有行为）
         StockInfo stockInfo = stockInfoService.getStockInfo(code);
-        if(stockInfo==null){
-            return stockQuotations;
-        }else{
-            code = stockInfo.getMarket().equals("sz") ? "0." + code : "1." + code;
+        if (stockInfo == null) {
+            return new ArrayList<>();
         }
-
-        start = DateUtils.parseDateToStr(DateUtils.parseStrToDate(start, DATE_FORMAT_YYYY_MM_DD), DateUtils.DATE_FORMAT_YYYYMMDD);
-
-        end = DateUtils.parseDateToStr(DateUtils.parseStrToDate(end, DATE_FORMAT_YYYY_MM_DD), DateUtils.DATE_FORMAT_YYYYMMDD);
-
-        Object[] arr = { start,end,code};
-        String urlPath = MessageFormat.format(raw, arr);
-
-        log.info("远程获取K线数据："+urlPath);
-
-        JSONObject object = EastMoneyHttpUtil.getJson(urlPath);
-        if (object == null) {
-            log.error("获取K线数据失败：东方财富接口无有效响应, code=" + code + ",st=" + start + ",end=" + end);
-            return stockQuotations;
+        int adjust = fqt == null ? 0 : fqt;
+        try {
+            List<StockQuotation> list = quotationChainService.getKline(code, start, end, adjust);
+            log.info("获取K线 code={} {}~{} fqt={} 条数={}", code, start, end, adjust, list.size());
+            return list;
+        } catch (Exception e) {
+            log.error("获取K线失败 code=" + code + " " + start + "~" + end, e);
+            return new ArrayList<>();
         }
-
-        if (object.containsKey("data") && object.getJSONObject("data")!=null&&object.getJSONObject("data").containsKey("klines")) {
-            JSONArray klines = object.getJSONObject("data").getJSONArray("klines");
-            if (klines.size() == 0) {
-                log.info("没有找到行情信息：" + code + ",st=" + start + ",end=" + end);
-                return stockQuotations;
-            }
-
-            // 读表头,日期,股票代码,名称,收盘价,最高价,最低价,开盘价,前收盘,涨跌额,涨跌幅,换手率,成交量,成交金额,
-                for (Object k : klines) {
-                    String record = (String) k;
-                    String[] records = record.split(",");
-
-                    // 读一整行
-
-                    StockQuotation stockQuotation = new StockQuotation();
-                    stockQuotation.setId(UUID.randomUUID().toString().replaceAll("-", ""));
-                    stockQuotation.setCode(code.substring(2));
-                    stockQuotation.setClose(BigDecimal.valueOf(Double.parseDouble(records[2])));
-                    stockQuotation.setHigh(BigDecimal.valueOf(Double.parseDouble(records[3])));
-                    stockQuotation.setLow(BigDecimal.valueOf(Double.parseDouble(records[4])));
-                    stockQuotation.setOpen(BigDecimal.valueOf(Double.parseDouble(records[1])));
-
-                    stockQuotation.setOffsetValue(BigDecimal.valueOf(Double.parseDouble(records[9])));
-                    stockQuotation.setOffsetRate(BigDecimal.valueOf(Double.parseDouble(records[8])));
-                    stockQuotation.setTurnoverRate(BigDecimal.valueOf(Double.parseDouble(records[10])));
-                    stockQuotation.setTurnover(BigDecimal.valueOf(Double.parseDouble(records[5]) * 100));
-                    stockQuotation.setTurnoverValue(BigDecimal.valueOf(Double.parseDouble(records[6])));
-
-                    stockQuotation.setCreatedTime(new Date());
-                    stockQuotation.setDay(records[0]);
-
-
-
-//                    StockQuotation req = new StockQuotation();
-//                    req.setDay(stockQuotation.getDay());
-//                    req.setCode(stockQuotation.getCode());
-//                    List<StockQuotation> exists = stockConditionMapper.getByPojo(req);
-//                    if(!CollectionUtils.isEmpty(exists)){
-//                        log.info("存在相同的行情数据，不覆盖："+ stockQuotation.getCode()+","+ stockQuotation.getDay());
-//                    }else{
-                        stockQuotations.add(stockQuotation);
-//                    }
-
-                }
-
-                if (!CollectionUtils.isEmpty(stockQuotations)) {
-//                    stockConditionMapper.saveBatch(stockQuotations);
-                } else {
-                    log.info("没有找到行情信息：" + code + ",st=" + start + ",end=" + end);
-                }
-
-        }
-
-
-        return stockQuotations;
     }
-
-
-
 
 
     public static void main(String[] args) {

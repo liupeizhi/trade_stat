@@ -79,17 +79,59 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
         return tradeDetailMapper.getAllCodes();
     }
 
+    /**
+     * 代码归一化：
+     *   1. 去掉空白/控制字符（Excel 单元格里常带前导制表符）；
+     *   2. 1~4 位纯数字左补零到 6 位（券商导出常把 002905 写成 2905、000650 写成 650，
+     *      不补零会被当成另一只"股票"，既算不出行情也会污染持仓）。
+     *
+     * 5 位纯数字不补零：港股的代码就是 5 位（如 01810 小米集团），补零会变成另一只 A 股。
+     */
+    private static String normalizeCode(String code) {
+        if (code == null) {
+            return null;
+        }
+        String c = code.replaceAll("[\\s\\u00A0\\uFEFF]", "");
+        if (c.matches("\\d{1,4}")) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = c.length(); i < 6; i++) {
+                sb.append('0');
+            }
+            c = sb.append(c).toString();
+        }
+        return c;
+    }
+
+    /**
+     * 交易内容键：代码 + 成交时间（yyyyMMddHHmmss）+ 方向。
+     * 用于「同一笔交易」的判定，与 row_key 的历史格式无关。
+     */
+    private static String contentKey(String code, Date tradeTime, Boolean opt) {
+        return code + "|" + DateUtils.parseDateToStr(tradeTime, DATE_FORMAT_YYYYMMDDHHMMSS) + "|" + opt;
+    }
+
+    /**
+     * 新版 row_key：稳定、可读，不受 JVM 的语言环境影响
+     * （旧版用 Date.toString()，格式含星期/时区，重跑环境不同就会变）。
+     */
+    private static String buildRowKey(TradeDetail td) {
+        return contentKey(td.getCode(), td.getTradeTime(), td.getOpt());
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<TradeDetail> saveBatch(List<TradeDetail> tradeDetails) {
 
-        Map<String, TradeDetail> tradeDetailMap = new HashMap<>();
         if (CollectionUtils.isEmpty(tradeDetails)) {
             throw new ServiceException(ErrorCodeEnum.INVALID_PARAM);
         }
-        //本地去重
-        for (TradeDetail tradeDetail : tradeDetails) {
 
+        Map<String, TradeDetail> tradeDetailMap = new LinkedHashMap<>();
+        // 本次请求涉及的所有股票代码（用于一次性查出库内已有交易）
+        Set<String> codes = new HashSet<>();
+
+        // ① 参数校验 + 代码归一化 + 请求内去重
+        for (TradeDetail tradeDetail : tradeDetails) {
             if (tradeDetail.getOpt() == null
                     || tradeDetail.getTradeTime() == null
                     || !StringUtils.hasLength(tradeDetail.getCode())
@@ -97,35 +139,40 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
                     || tradeDetail.getPrice() == null) {
                 throw new ServiceException(ErrorCodeEnum.INVALID_PARAM);
             }
+            String code = normalizeCode(tradeDetail.getCode());
+            tradeDetail.setCode(code);
+            codes.add(code);
 
-
-            String key = tradeDetail.getCode() + tradeDetail.getTradeTime() + tradeDetail.getOpt();
+            String key = contentKey(code, tradeDetail.getTradeTime(), tradeDetail.getOpt());
             if (tradeDetailMap.containsKey(key)) {
-                log.info("请求参数中出现重复交易记录：" + key);
+                log.info("请求参数中出现重复交易记录：{}", key);
             }
             tradeDetailMap.put(key, tradeDetail);
         }
-        List<TradeDetail> exists = tradeDetailMapper.findByKeys(tradeDetailMap.keySet());
 
-        if (!CollectionUtils.isEmpty(exists)) {
-            log.info("数据库中存在重复交易记录：" + exists.size());
-            exists.forEach(e -> {
-                tradeDetailMap.remove(e.getRowKey());
-            });
+        // ② 与库内已有交易按「内容」比对（不依赖 row_key 格式，兼容历史脏键）
+        List<TradeDetail> existing = tradeDetailMapper.getByCodes(new ArrayList<>(codes));
+        if (!CollectionUtils.isEmpty(existing)) {
+            Set<String> existKeys = new HashSet<>();
+            for (TradeDetail e : existing) {
+                existKeys.add(contentKey(normalizeCode(e.getCode()), e.getTradeTime(), e.getOpt()));
+            }
+            int before = tradeDetailMap.size();
+            tradeDetailMap.keySet().removeAll(existKeys);
+            log.info("请求 {} 条，其中已在库中 {} 条，待新增 {} 条",
+                    before, before - tradeDetailMap.size(), tradeDetailMap.size());
+        } else {
+            log.info("此次请求添加：{}，实际添加：{}", tradeDetails.size(), tradeDetailMap.size());
         }
 
-        log.info("此次请求添加：" + tradeDetails.size() + ",实际添加：" + tradeDetailMap.size());
-        Set<String> codes = new HashSet<>();
-        tradeDetailMap.values().forEach(td -> {
-            String key = td.getCode() + td.getTradeTime() + td.getOpt();
-            td.setRowKey(key);
+        // ③ 补全字段后批量写入
+        for (TradeDetail td : tradeDetailMap.values()) {
+            td.setRowKey(buildRowKey(td));
             td.setCreatedTime(new Date());
             td.setDay(DateUtils.parseDateToStr(td.getTradeTime(), DATE_FORMAT_YY_MM_DD));
             td.setMonth(DateUtils.parseDateToStr(td.getTradeTime(), DATE_FORMAT_YYYY_MM));
             td.setYear(DateUtils.parseDateToStr(td.getTradeTime(), DATE_FORMAT_YYYY));
-            codes.add(td.getCode());
-
-        });
+        }
 
         if (!CollectionUtils.isEmpty(tradeDetailMap)) {
             tradeDetailMapper.saveBatch(new ArrayList<>(tradeDetailMap.values()));
@@ -158,9 +205,10 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
         Date time = t.getTradeTime();
         String id = UUID.randomUUID().toString().replaceAll("-", "");
 
-        String key = t.getCode() + t.getTradeTime() + t.getOpt();
-        TradeDetail existing = tradeDetailMapper.findByKey(key);
+        // 代码归一化并去掉代码里的空白字符（历史 Excel 里出现过前导制表符）
+        t.setCode(normalizeCode(t.getCode()));
 
+        TradeDetail existing = tradeDetailMapper.findByContent(t.getCode(), t.getTradeTime(), t.getOpt());
         if (existing != null) {
             throw new ServiceException(ErrorCodeEnum.DUPLICATE_RECORD);
         }
@@ -170,7 +218,7 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
         t.setDay(DateUtils.parseDateToStr(time, DATE_FORMAT_YY_MM_DD));
         t.setMonth(DateUtils.parseDateToStr(time, DATE_FORMAT_YYYY_MM));
         t.setYear(DateUtils.parseDateToStr(time, DATE_FORMAT_YYYY));
-        t.setRowKey(key);
+        t.setRowKey(buildRowKey(t));
         // 如果transFee为null，设置为0
         if (t.getTransFee() == null) {
             t.setTransFee(new BigDecimal(0));
