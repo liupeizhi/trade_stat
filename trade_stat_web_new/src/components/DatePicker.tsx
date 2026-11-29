@@ -14,6 +14,8 @@ export interface DatePickerProps {
   disabledDate?: (d: Dayjs) => boolean
   /** 自定义日期内容 */
   dateRender?: (d: Dayjs) => React.ReactNode
+  /** 切换月份时通知父组件（用于按可视月份懒加载数据） */
+  onPanelChange?: (month: Dayjs) => void
   className?: string
 }
 
@@ -31,6 +33,7 @@ export function DatePicker({
   hideWeekend = false,
   disabledDate,
   dateRender,
+  onPanelChange,
   className,
 }: DatePickerProps) {
   const [cursor, setCursor] = useState<Dayjs>(value ?? dayjs())
@@ -71,7 +74,11 @@ export function DatePicker({
       {/* 头部 */}
       <div className="mb-2 flex items-center justify-between">
         <button
-          onClick={() => setCursor((c) => c.subtract(1, 'month'))}
+          onClick={() => {
+            const next = cursor.subtract(1, 'month')
+            setCursor(next)
+            onPanelChange?.(next)
+          }}
           className="flex h-6 w-6 items-center justify-center rounded text-secondary hover:bg-elevated"
         >
           <ChevronLeft size={14} />
@@ -80,7 +87,11 @@ export function DatePicker({
           {cursor.format('YYYY年')} {cursor.month() + 1} 月
         </div>
         <button
-          onClick={() => setCursor((c) => c.add(1, 'month'))}
+          onClick={() => {
+            const next = cursor.add(1, 'month')
+            setCursor(next)
+            onPanelChange?.(next)
+          }}
           className="flex h-6 w-6 items-center justify-center rounded text-secondary hover:bg-elevated"
         >
           <ChevronRight size={14} />

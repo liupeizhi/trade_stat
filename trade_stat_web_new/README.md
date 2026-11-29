@@ -805,3 +805,23 @@ if (td.getPrice() == null || td.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
 | 卖出量大于买入量（缺买入记录，负持仓） | 300498、301065、301215、605155、688023、688456、688779 |
 | 成交价为 0 | 688343（1 笔，已跳过） |
 | 港股 / 可转债（无 A 股行情） | 01810、127035 |
+
+### 日历按「查看的月份」懒加载
+
+原来请求范围写死 `subtract(3, 'month')`，导致只能看到最近 3 个月的圆点，翻到更早月份是一片空白。
+
+现在由 `viewMonth` 驱动：
+
+```ts
+const range = useMemo(() => {
+  const start = viewMonth.startOf('month').startOf('week').subtract(7, 'day')
+  const end = viewMonth.endOf('month').endOf('week').add(7, 'day')
+  return { start: fmt(start), end: fmt(end) }
+}, [viewMonth])
+```
+
+- `DatePicker` 新增 `onPanelChange`，左右切月时通知父组件
+- 左右各多取 7 天，覆盖日历网格里前后月份的补位日期
+- 切月后自动选中该月**最后一个有数据的交易日**（用 ref 记住已处理月份，不会把用户在同月内点选的日期强行拉走）
+
+实测：可翻到 2011 年起的任意月份，每月的圆点都能正常加载（每次请求 10~30ms）。

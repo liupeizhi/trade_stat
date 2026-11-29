@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs, { type Dayjs } from 'dayjs'
 import { api, type ProfitDayStat } from '@/lib/api'
@@ -20,12 +20,21 @@ export default function Timeline() {
   const codeMap = useCodeMap()
   const [selected, setSelected] = useState<Dayjs>(dayjs())
 
-  // 取最近 3 个月的每日仓位
+  // 日历当前展示的月份（跟随左右切换）
+  const [viewMonth, setViewMonth] = useState<Dayjs>(dayjs())
+
+  /**
+   * 按「可视网格」取数，而不是写死最近 3 个月。
+   *
+   * 日历网格会带上前后月份补位的几天，所以左右各多取一周，
+   * 这样切到任何历史月份都能立刻显示当天的圆点。
+   * （原来固定 subtract(3,'month')，导致只能看到最近 3 个月的数据）
+   */
   const range = useMemo(() => {
-    const end = dayjs()
-    const start = end.subtract(3, 'month')
+    const start = viewMonth.startOf('month').startOf('week').subtract(7, 'day')
+    const end = viewMonth.endOf('month').endOf('week').add(7, 'day')
     return { start: start.format('YYYY-MM-DD'), end: end.format('YYYY-MM-DD') }
-  }, [])
+  }, [viewMonth])
 
   const { data, isLoading } = useQuery({
     queryKey: ['position-day-range', range.start, range.end],
@@ -57,6 +66,29 @@ export default function Timeline() {
     })
     return out
   }, [dayMap])
+
+  /** 当月有数据的交易日（升序） */
+  const monthDaysWithData = useMemo(() => {
+    const prefix = viewMonth.format('YYYY-MM')
+    return Object.keys(dayMap)
+      .filter((d) => d.startsWith(prefix) && dayMap[d]?.length)
+      .sort()
+  }, [dayMap, viewMonth])
+
+  /**
+   * 每个月自动定位到「该月最后一个有数据的交易日」。
+   *
+   * 只在"月份变化"时跳一次（用 ref 记住已处理过的月份），
+   * 这样用户在同一个月里手动点空白天不会被强行拉走。
+   */
+  const autoPickedMonth = useRef('')
+  useEffect(() => {
+    const key = viewMonth.format('YYYY-MM')
+    if (autoPickedMonth.current === key) return
+    if (!monthDaysWithData.length) return
+    autoPickedMonth.current = key
+    setSelected(dayjs(monthDaysWithData[monthDaysWithData.length - 1]))
+  }, [viewMonth, monthDaysWithData])
 
   const selectedPositions = useMemo(
     () => dayMap[selected.format('YYYY-MM-DD')] ?? [],
@@ -108,7 +140,13 @@ export default function Timeline() {
         <div className="relative">
           <DatePicker
             value={selected}
-            onChange={(d) => d && setSelected(d)}
+            onChange={(d) => {
+              if (!d) return
+              setSelected(d)
+              // 点到网格里前后月份的日期时，把可视月份一并切过去
+              if (!d.isSame(viewMonth, 'month')) setViewMonth(d.startOf('month'))
+            }}
+            onPanelChange={(m) => setViewMonth(m.startOf('month'))}
             hideWeekend
             dateRender={(d) => {
               const key = d.format('YYYY-MM-DD')
