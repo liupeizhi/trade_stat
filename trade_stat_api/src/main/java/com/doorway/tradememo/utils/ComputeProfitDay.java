@@ -105,6 +105,8 @@ public class ComputeProfitDay {
         int vol = 0;
 
         List<TradeDetail> errors = new ArrayList<>();
+        // 最后一个清仓日（用于判断「当天清仓」——当天仍要在当前持仓里显示）
+        String lastClearDay = null;
         List<StockHistoryPosition> stockHistoryPositions = new ArrayList<>();
         List<TradeDetail> updates = new ArrayList<>();
         List<TradeDetail> terms = new ArrayList<>();
@@ -455,6 +457,7 @@ public class ComputeProfitDay {
 
                 }
                 currentDayPosition.setClear(true);
+                lastClearDay = day;
                 List<String> clearCodes = new ArrayList<>();
                 clearCodes.add(code);
                 costResp.setClearCodes(clearCodes);
@@ -492,13 +495,18 @@ public class ComputeProfitDay {
 
             initialDay = currentDayPosition;
         }
-        if (vol > 0) {
+        // vol > 0：正常持仓；
+        // vol == 0 且「最后一天正是清仓日」：保留一行 vol=0，让清仓当天在当前持仓里还能看到，
+        // 次日计算时 stock_position 里的 0 股行会被清理掉
+        boolean clearedOnEndDay = vol == 0 && lastClearDay != null && lastClearDay.equals(endDay);
+        if (vol > 0 || clearedOnEndDay) {
             List<StockPosition> currentStockPositions = new ArrayList<>();
             StockPosition stockPosition = new StockPosition();
             stockPosition.setId(UUID.randomUUID().toString().replaceAll("-", ""));
             stockPosition.setVol(vol);
             stockPosition.setCode(code);
-            stockPosition.setCost(initialDay.getAvgCost());
+            stockPosition.setCost(vol > 0 && initialDay != null && initialDay.getAvgCost() != null
+                    ? initialDay.getAvgCost() : BigDecimal.ZERO);
             stockPosition.setCreatedTime(new Date());
             currentStockPositions.add(stockPosition);
             costResp.setCurrentStockPositions(currentStockPositions);

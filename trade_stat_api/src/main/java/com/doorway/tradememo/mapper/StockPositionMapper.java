@@ -37,6 +37,10 @@ public interface StockPositionMapper extends BaseMapper<StockPosition, String> {
     @Delete("delete from  stock_position where code=#{code}")
     int deleteByCode(@Param("code") String code);
 
+    /** 清理清仓后遗留的 0 股持仓行（只在计算开始时调用） */
+    @Delete("delete from stock_position where vol is null or vol <= 0")
+    int deleteZeroVol();
+
     @Select("select * from stock_position where code=#{code}")
     StockPosition getByCode(@Param("code") String code);
 

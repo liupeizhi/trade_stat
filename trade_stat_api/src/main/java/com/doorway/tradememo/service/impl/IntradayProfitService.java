@@ -311,6 +311,9 @@ public class IntradayProfitService {
             vo.getTimes().add(time);
             vo.getProfits().add(round(profit));
         }
+        for (CodeState st : states.values()) {
+            vo.getTodayProfits().put(st.code, round(st.dayProfitAt()));
+        }
         vo.setDayProfit(vo.getProfits().get(vo.getProfits().size() - 1));
 
         // 8) 盘中：用秒级快照把「当前这一刻」补上
@@ -367,6 +370,7 @@ public class IntradayProfitService {
                 st.lastPrice = s.getPrice();
             }
             profit += st.dayProfitAt();
+            vo.getTodayProfits().put(st.code, round(st.dayProfitAt()));
             if (st.curVol > 0) {
                 vo.getPrices().put(st.code, round(st.lastPrice));
             }

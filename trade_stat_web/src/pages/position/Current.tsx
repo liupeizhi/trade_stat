@@ -23,6 +23,8 @@ type Row = Position & {
   profit: number
   profitRate: number
   holdDays: number | null
+  /** 当天已清仓（vol = 0），次日会从列表消失 */
+  cleared: boolean
 }
 
 const EMPTY_BASE_COST = 0
@@ -97,17 +99,22 @@ export default function Current() {
             ? p.cost
             : EMPTY_BASE_COST
 
+      // 当天清仓（vol = 0）：市值/成本都是 0，盈亏改用「当日已实现」，
+      // 否则这一行全是 0，看不出结果
+      const cleared = vol === 0
       const marketValue = price * vol
-      const profit = (price - baseCost) * vol
-      const profitRate = baseCost > 0 ? ((price - baseCost) * 100) / baseCost : 0
+      const profit = cleared
+        ? (intraday?.todayProfits?.[p.code] ?? 0)
+        : (price - baseCost) * vol
+      const profitRate = cleared ? 0 : baseCost > 0 ? ((price - baseCost) * 100) / baseCost : 0
       // 旧版：now.diff(buildPositionTime, 'days') + 1
       const holdDays = p.buildPositionTime
         ? dayjs().diff(dayjs(p.buildPositionTime), 'day') + 1
         : null
 
-      return { ...p, price, marketValue, profit, profitRate, holdDays }
+      return { ...p, price, marketValue, profit, profitRate, holdDays, cleared }
     })
-  }, [positions, livePrices])
+  }, [positions, livePrices, intraday?.todayProfits])
 
   // ===== 表格排序（数据量小，直接本地排序）=====
   const [sort, setSort] = useState<{ field: string; order: 'ascend' | 'descend' | null }>({
@@ -146,7 +153,7 @@ export default function Current() {
     let profit = 0
     rows.forEach((r) => {
       marketValue += r.marketValue
-      profit += r.profit
+      if (!r.cleared) profit += r.profit
     })
     return { marketValue, profit }
   }, [rows])
@@ -154,7 +161,7 @@ export default function Current() {
   // ===== 两个饼图：仓位占比 / 盈亏占比 =====
   const holdPieData = useMemo(
     () =>
-      rows.map((r) => ({
+      rows.filter((r) => !r.cleared).map((r) => ({
         name: lookupName(codeMap, r.code) || r.code,
         value: r.marketValue,
       })),
@@ -163,7 +170,7 @@ export default function Current() {
 
   const profitPieData = useMemo(
     () =>
-      rows.map((r) => ({
+      rows.filter((r) => !r.cleared).map((r) => ({
         name: lookupName(codeMap, r.code) || r.code,
         value: r.profit,
       })),
@@ -217,7 +224,12 @@ export default function Current() {
         width: 110,
         fixed: 'left',
         render: (r) => (
-          <span className="whitespace-nowrap font-medium">{lookupName(codeMap, r.code)}</span>
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="font-medium">{lookupName(codeMap, r.code)}</span>
+            {r.cleared && (
+              <span className="rounded bg-elevated px-1 py-0.5 text-[10px] text-muted">已清仓</span>
+            )}
+          </span>
         ),
         rowKey: (r) => r.code,
       },
@@ -262,7 +274,7 @@ export default function Current() {
         numeric: true,
         sortable: true,
         render: (r) => (
-          <span className="num">{fmtMoney(r.currentCost ?? r.cost ?? 0)}</span>
+          <span className="num">{r.cleared ? '—' : fmtMoney(r.currentCost ?? r.cost ?? 0)}</span>
         ),
         rowKey: (r) => r.code,
       },
@@ -274,7 +286,7 @@ export default function Current() {
         sortable: true,
         render: (r) => (
           <span className={cn('num whitespace-nowrap', r.profitRate > 0 ? 'text-bull' : r.profitRate < 0 ? 'text-bear' : 'text-muted')}>
-            {r.profitRate.toFixed(2)} %
+            {r.cleared ? '—' : `${r.profitRate.toFixed(2)} %`}
           </span>
         ),
         rowKey: (r) => r.code,
@@ -338,18 +350,22 @@ export default function Current() {
         headClassName: 'text-center',
         render: (r) => (
           <div className="flex items-center gap-3 whitespace-nowrap">
-            <button
-              onClick={() => openTrade('buy', r)}
-              className="text-[12px] text-bull transition-colors hover:underline"
-            >
-              买入
-            </button>
-            <button
-              onClick={() => openTrade('sell', r)}
-              className="text-[12px] text-bear transition-colors hover:underline"
-            >
-              卖出
-            </button>
+            {!r.cleared && (
+              <>
+                <button
+                  onClick={() => openTrade('buy', r)}
+                  className="text-[12px] text-bull transition-colors hover:underline"
+                >
+                  买入
+                </button>
+                <button
+                  onClick={() => openTrade('sell', r)}
+                  className="text-[12px] text-bear transition-colors hover:underline"
+                >
+                  卖出
+                </button>
+              </>
+            )}
             <button
               onClick={() => setRecordsFor(r.code)}
               className="text-[12px] text-accent transition-colors hover:underline"

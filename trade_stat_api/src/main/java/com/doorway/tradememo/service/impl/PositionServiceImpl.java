@@ -65,10 +65,28 @@ public class PositionServiceImpl implements IPositionService {
     private StockHistoryPositionMapper historyPositionMapper;
 
 
+    /** java.util.Date -> LocalDate（按系统时区） */
+    private static java.time.LocalDate toLocalDate(Date date) {
+        return date.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+    }
+
     @SuppressWarnings("null")
     @Override
     public List<StockPosition> getCurrentPositions() {
-        List<StockPosition> stockPositions = stockPositionMapper.getAll();
+        List<StockPosition> all = stockPositionMapper.getAll();
+
+        // 清仓当天保留的 0 股行：只在「清仓日就是今天」时展示，次日自动隐藏
+        // （0 股行本身会在下一次计算时被 deleteZeroVol 清理掉）
+        List<StockPosition> stockPositions = new ArrayList<>();
+        for (StockPosition p : all) {
+            if (p.getVol() != null && p.getVol() == 0) {
+                Date close = historyPositionMapper.getLastCloseTime(p.getCode());
+                if (close == null || !toLocalDate(close).equals(java.time.LocalDate.now())) {
+                    continue;
+                }
+            }
+            stockPositions.add(p);
+        }
 
         for (StockPosition stockPosition : stockPositions) {
             Double price = quotation.getLatestPrice(stockPosition.getCode());
@@ -186,9 +204,8 @@ public class PositionServiceImpl implements IPositionService {
         if (!org.springframework.util.CollectionUtils.isEmpty(stockPositions)) {
             for (StockPosition sp : stockPositions) {
                 StockPosition exist = stockPositionMapper.getByCode(sp.getCode());
-                if(sp.getVol()>0&&costResp.getClearCodes().contains(sp.getCode())){
-                    costResp.getClearCodes().remove(sp.getCode());
-                }
+                // 本行已经落库（含当天清仓的 vol=0 行），不要再按 clearCodes 删除
+                costResp.getClearCodes().remove(sp.getCode());
                 if (exist != null) {
                     exist.setCost(sp.getCost());
                     exist.setVol(sp.getVol());
@@ -285,6 +302,9 @@ public class PositionServiceImpl implements IPositionService {
                 }
             }
 
+
+            // 先清掉之前清仓留下的 0 股行；当天清仓的股票在下面会重新写成 0 股
+            stockPositionMapper.deleteZeroVol();
 
             String maxDay = stockPositionDayMapper.getMaxDayBeforeDay(DateUtils.preDay(startDay));
             int total = codes.size();

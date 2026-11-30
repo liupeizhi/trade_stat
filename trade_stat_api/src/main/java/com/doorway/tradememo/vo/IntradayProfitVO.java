@@ -51,6 +51,12 @@ public class IntradayProfitVO {
      */
     private Map<String, Double> prices = new LinkedHashMap<>();
 
+    /**
+     * 各只股票的当日盈亏（code → 金额）。
+     * 当天清仓的股票已经不在持仓里，前端用它展示「已清仓」那一行的当日结果。
+     */
+    private Map<String, Double> todayProfits = new LinkedHashMap<>();
+
     /** 取不到分时数据的股票 */
     private List<String> missing = new ArrayList<>();
 

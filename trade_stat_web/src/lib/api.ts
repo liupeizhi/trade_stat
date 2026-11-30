@@ -292,6 +292,8 @@ export interface IntradayProfit {
   updatedAt: string
   /** 各持仓最新价（code → 价格），表格/饼图复用这份快照 */
   prices: Record<string, number>
+  /** 每只股票的当日盈亏（含当天清仓的股票） */
+  todayProfits: Record<string, number>
   missing: string[]
   positionCount: number
 }
