@@ -181,6 +181,8 @@ export interface Position {
 
 export interface HistoryPosition {
   code: string
+  /** 持仓周期标识（= 建仓日），评分接口需要 */
+  term?: string | null
   name?: string | null
   openTime: string
   closeTime: string | null
@@ -276,6 +278,35 @@ export interface TradePoint {
   /** B=买 S=卖 T=做T C=清仓 */
   name: string
   tradeDetails: TradeDetail[]
+}
+
+/**
+ * 历史清仓交易的评分（对应后端 HistoryScoreVO）。
+ *
+ * 六维：超额收益 25 / 收益率 20 / 风险控制 20 / 执行质量 15 / 绝对盈亏 10 / 成本磨损 10
+ */
+export interface HistoryScore {
+  code: string
+  term: string
+  name?: string | null
+  profit: number
+  holdDays: number
+  avgMarketValue: number
+  peakMarketValue: number
+  returnRate: number
+  benchmarkRate: number | null
+  excessReturn: number | null
+  maxDrawdown: number
+  feeTotal: number
+  feeRatio: number
+  tradesPerMonth: number
+  tradeCount: number
+  buyPercentile: number
+  sellPercentile: number
+  profitPercentile: number
+  dimensionScores: Record<string, number>
+  totalScore: number
+  scoreDescription: string
 }
 
 /** 当前持仓的当日分时盈亏（对应后端 IntradayProfitVO） */
@@ -483,6 +514,12 @@ export const api = {
 
   // 评分
   tradeScoreStats: () => request<TradeScoreStats>('trade_score/get_stats'),
+
+  // 历史清仓交易评分
+  historyScore: (code: string, term: string) =>
+    request<HistoryScore>(
+      `position/history_score?code=${encodeURIComponent(code)}&term=${encodeURIComponent(term)}`,
+    ),
 
   // 当前持仓当日分时盈亏
   intradayProfit: () =>

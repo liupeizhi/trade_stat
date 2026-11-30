@@ -5,14 +5,14 @@ import { api, type HistoryPosition, type TradeDetail } from '@/lib/api'
 import { QK, type HistoryQuery } from '@/lib/queryKeys'
 import { fmtMoney, fmtVolume } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
-import { calculateScore, hashCode } from '@/lib/tradeScore'
 import { Table, type Column } from '@/components/Table'
 import { StockSearch } from '@/components/StockSearch'
 import { Button, Badge } from '@/components/ui'
 import { PageLoading } from '@/components/PageLoading'
 import { KLineModal } from '@/components/KLineModal'
 import { ScoreModal } from '@/components/ScoreModal'
-import type { ScoreResult } from '@/lib/tradeScore'
+import type { HistoryScore } from '@/lib/api'
+import { toast } from '@/components/Toast'
 
 const PAGE_SIZE = 10
 
@@ -100,7 +100,9 @@ export default function History() {
   const [sortOrder, setSortOrder] = useState<'ascend' | 'descend' | null>('descend')
 
   const [klineTarget, setKlineTarget] = useState<HistoryPosition | null>(null)
-  const [scoreTarget, setScoreTarget] = useState<{ data: ScoreResult; name: string } | null>(null)
+  const [scoreTarget, setScoreTarget] = useState<{ data: HistoryScore; name: string } | null>(null)
+  /** 正在评分的行（code+term），用于按钮 loading 态 */
+  const [scoringKey, setScoringKey] = useState<string | null>(null)
 
   const query = useMemo<HistoryQuery>(
     () => ({
@@ -121,19 +123,33 @@ export default function History() {
 
   const rows = useMemo(() => data?.data ?? [], [data])
 
-  /** 查看评分：纯前端计算，与旧版一致 */
+  /**
+   * 查看评分：改为调后端 `/position/history_score`。
+   *
+   * 新版口径需要持仓期内逐日数据（平均市值、最大浮亏）、当日行情（买卖分位）、
+   * 费用（按 term 聚合成交）和沪深300 基准，前端算不了。
+   */
   const openScore = useCallback(
-    (r: HistoryPosition) => {
-      const result = calculateScore({
-        code: r.code,
-        tradeTime: r.closeTime || r.openTime,
-        opt: 1,
-        profitRate: r.profitRate,
-        holdDays: r.holdDays,
-      })
-      // 旧版还生成过 hashCode 作为 tradeId，这里保留同样口径（未在 UI 展示）
-      void hashCode(r.code)
-      setScoreTarget({ data: result, name: lookupName(codeMap, r.code) })
+    async (r: HistoryPosition) => {
+      const term = r.term ?? ''
+      if (!term) {
+        toast('这笔记录缺少持仓周期，无法评分', 'error')
+        return
+      }
+      const key = r.code + term
+      setScoringKey(key)
+      try {
+        const data = await api.historyScore(r.code, term)
+        if (!data) {
+          toast('评分失败：未找到该笔记录', 'error')
+          return
+        }
+        setScoreTarget({ data, name: lookupName(codeMap, r.code) })
+      } catch (e) {
+        toast((e as Error).message || '评分失败', 'error')
+      } finally {
+        setScoringKey(null)
+      }
     },
     [codeMap],
   )
@@ -247,16 +263,17 @@ export default function History() {
             </button>
             <button
               onClick={() => openScore(r)}
-              className="text-[12px] text-accent transition-colors hover:underline"
+              disabled={scoringKey === `${r.code}${r.term ?? ''}`}
+              className="text-[12px] text-accent transition-colors hover:underline disabled:opacity-50"
             >
-              查看评分
+              {scoringKey === `${r.code}${r.term ?? ''}` ? '评分中…' : '查看评分'}
             </button>
           </div>
         ),
         rowKey: (r) => `${r.code}${r.openTime}`,
       },
     ],
-    [codeMap, openScore],
+    [codeMap, openScore, scoringKey],
   )
 
   /** 选中股票即应用筛选 */

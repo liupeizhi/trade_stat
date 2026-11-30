@@ -156,5 +156,8 @@ public interface TradeDetailMapper extends BaseMapper<TradeDetail, String> {
     @Select("select * from trade_detail where term = #{term}")
     List<TradeDetail> getTradesByTerm(@Param("term") String term);
 
+    @Select("select * from trade_detail where code = #{code} and term = #{term} order by trade_time asc")
+    List<TradeDetail> getByCodeAndTerm(@Param("code") String code, @Param("term") String term);
+
 
 }

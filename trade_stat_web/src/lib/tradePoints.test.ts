@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { markFirstBuyAsOpen, sliceSinceLastClear, pointColor, POINT_LABEL } from '@/lib/tradePoints'
-import { calculateScore, hashCode, scoreTone } from '@/lib/tradeScore'
+import { scoreTone } from '@/lib/tradeScore'
 import type { TradePoint } from '@/lib/api'
 
 const pt = (day: string, name: string, price = 10, vol = 100): TradePoint => ({
@@ -76,44 +76,10 @@ describe('建仓点标记（O）', () => {
   })
 })
 
-describe('交易评分（与旧版口径一致）', () => {
-  it('全优组合拿到满分附近', () => {
-    // profitRate 0.35 → 收益40；holdDays 10 → 20；rate>0 → 时机20；|rate|>0.2 → 风险5
-    const r = calculateScore({ code: '000001', tradeTime: '2026-01-01', opt: 1, profitRate: 0.35, holdDays: 10 })
-    expect(r.dimensionScores['收益评分']).toBe(40)
-    expect(r.dimensionScores['持仓时间评分']).toBe(20)
-    expect(r.dimensionScores['时机评分']).toBe(20)
-    expect(r.dimensionScores['风险控制评分']).toBe(5)
-    expect(r.totalScore).toBe(85)
-  })
-
-  it('小幅亏损样例（历史页首行）', () => {
-    // rate -0.0498, holdDays 11
-    const r = calculateScore({
-      code: '300394',
-      tradeTime: '2026-11-23 14:43:14',
-      opt: 1,
-      profitRate: -0.0498,
-      holdDays: 11,
-    })
-    expect(r.dimensionScores['收益评分']).toBe(20)
-    expect(r.dimensionScores['持仓时间评分']).toBe(20)
-    expect(r.dimensionScores['时机评分']).toBe(15)
-    expect(r.dimensionScores['风险控制评分']).toBe(20)
-    expect(r.totalScore).toBe(75)
-    expect(r.scoreDescription).toContain('不错的交易操作')
-    expect(r.scoreDescription).toContain('建议关注收益情况')
-  })
-
-  it('总分配色阈值', () => {
+describe('评分配色阈值', () => {
+  it('总分配色', () => {
     expect(scoreTone(85)).toBe('bull')
     expect(scoreTone(70)).toBe('warning')
     expect(scoreTone(50)).toBe('bear')
-  })
-
-  it('hashCode 稳定且非负', () => {
-    expect(hashCode('002275')).toBe(hashCode('002275'))
-    expect(hashCode('002275')).toBeGreaterThanOrEqual(0)
-    expect(hashCode('002275')).not.toBe(hashCode('002276'))
   })
 })

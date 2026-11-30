@@ -54,6 +54,10 @@ public interface StockHistoryPositionMapper extends BaseMapper<StockHistoryPosit
     @Select("select max(close_time) from stock_history_position where code=#{code}")
     Date getLastCloseTime(@Param("code") String code);
 
+    /** 全部清仓记录的盈亏（用于计算「绝对盈亏」的历史分位） */
+    @Select("select profit from stock_history_position where profit is not null")
+    List<java.math.BigDecimal> getAllProfits();
+
     @Select("select * from stock_history_position where date_format(close_time,'%Y-%m-%d')<=#{day}")
     List<StockHistoryPosition> getBeforeDay(@Param("day") String day);
 

@@ -23,6 +23,8 @@ public class TradeDetailVO  {
     private BigDecimal income;
     private Integer holdDays;
     private String name;
+    /** 持仓周期标识（= 建仓日 yyyy-MM-dd），用于评分等按周期查询的场景 */
+    private String term;
     private String code;
     private Integer count;
     private Double profit;

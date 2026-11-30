@@ -8,7 +8,9 @@ import com.doorway.tradememo.compute.ComputeTaskManager;
 import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.resp.PageResponse;
 import com.doorway.tradememo.service.IPositionService;
+import com.doorway.tradememo.service.impl.HistoryScoreService;
 import com.doorway.tradememo.service.impl.IntradayProfitService;
+import com.doorway.tradememo.vo.HistoryScoreVO;
 import com.doorway.tradememo.vo.IntradayProfitVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -37,6 +39,9 @@ public class PositionController {
     @Autowired
     private IntradayProfitService intradayProfitService;
 
+    @Autowired
+    private HistoryScoreService historyScoreService;
+
     /**
      * 查询当前仓位
      *
@@ -50,6 +55,16 @@ public class PositionController {
     @GetMapping("/intraday_profit")
     public CommonResponse<IntradayProfitVO> intradayProfit() {
         return new CommonResponse<>(intradayProfitService.build());
+    }
+
+    /**
+     * 历史清仓交易的评分（新版口径：超额收益/收益率/风险/执行质量/绝对盈亏/成本）。
+     */
+    @ApiOperation(value = "历史清仓交易评分")
+    @GetMapping("/history_score")
+    public CommonResponse<HistoryScoreVO> historyScore(@RequestParam("code") String code,
+                                                       @RequestParam("term") String term) {
+        return new CommonResponse<>(historyScoreService.score(code, term));
     }
 
     @ApiOperation(value = "获取当前仓位")
