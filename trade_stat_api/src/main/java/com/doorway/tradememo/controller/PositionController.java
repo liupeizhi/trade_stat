@@ -8,6 +8,8 @@ import com.doorway.tradememo.compute.ComputeTaskManager;
 import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.resp.PageResponse;
 import com.doorway.tradememo.service.IPositionService;
+import com.doorway.tradememo.service.impl.IntradayProfitService;
+import com.doorway.tradememo.vo.IntradayProfitVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import io.swagger.annotations.ApiParam;
@@ -32,11 +34,24 @@ public class PositionController {
     @Autowired
     private ComputeTaskManager computeTaskManager;
 
+    @Autowired
+    private IntradayProfitService intradayProfitService;
+
     /**
      * 查询当前仓位
      *
      * @return
      */
+    /**
+     * 当前持仓的当日分时盈亏（分钟级）。
+     * 用于「当前持仓」页面的实时盈亏曲线：当日盈亏 = Σ(该时刻价格 − 昨收) × 持仓数量。
+     */
+    @ApiOperation(value = "当前持仓当日分时盈亏")
+    @GetMapping("/intraday_profit")
+    public CommonResponse<IntradayProfitVO> intradayProfit() {
+        return new CommonResponse<>(intradayProfitService.build());
+    }
+
     @ApiOperation(value = "获取当前仓位")
     @GetMapping("/current_positions")
     public CommonResponse<List<StockPosition>> currentPositions() {

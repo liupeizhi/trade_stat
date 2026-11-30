@@ -4,7 +4,7 @@ import dayjs from 'dayjs'
 import { Plus, Minus } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { fmtMoney } from '@/lib/format'
+import { fmtMoney, fmtMoneyComma } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { Table, type Column } from '@/components/Table'
@@ -15,7 +15,7 @@ import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
 import { KLineModal } from '@/components/KLineModal'
 import { EChart } from '@/components/EChart'
 import { useChartTheme } from '@/lib/colors'
-import { buildHoldPieOption, buildProfitPieOption } from '@/lib/chartOptions'
+import { buildHoldPieOption, buildIntradayProfitOption, buildProfitPieOption } from '@/lib/chartOptions'
 
 /** 派生字段：市值 / 盈亏金额 / 盈亏比例 / 持仓天数 */
 type Row = Position & {
@@ -87,9 +87,24 @@ export default function Current() {
     return { marketValue, profit }
   }, [rows])
 
-  // ===== 两个饼图：仓位占比 / 盈亏占比 =====
   const palette = useChartTheme()
 
+  // ===== 当日分时盈亏 =====
+  const { data: intraday } = useQuery({
+    queryKey: QK.intradayProfit,
+    queryFn: api.intradayProfit,
+    // 盘中 30 秒刷新一次；非交易时段不用轮询
+    refetchInterval: (q) => (q.state.data?.status === 'TRADING' ? 30_000 : false),
+    staleTime: 20_000,
+  })
+
+  const intradayOption = useMemo(
+    () => buildIntradayProfitOption(intraday?.times ?? [], intraday?.profits ?? [], palette),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [intraday?.times, intraday?.profits, palette],
+  )
+
+  // ===== 两个饼图：仓位占比 / 盈亏占比 =====
   const holdPieData = useMemo(
     () =>
       rows.map((r) => ({
@@ -331,6 +346,51 @@ export default function Current() {
         </Button>
       </div>
 
+      {/* 当日盈亏面板 + 分时曲线 */}
+      <div className="rounded-card border border-border bg-surface p-4">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
+            <div>
+              <div className="mb-1 flex items-center gap-2 text-[12px] text-muted">
+                当日盈亏
+                <span className="rounded bg-elevated px-1.5 py-0.5 text-[10.5px]">
+                  {intraday?.today === false ? `${intraday?.day}（上一交易日）` : '今日'}
+                </span>
+              </div>
+              <div
+                className={cn(
+                  'num text-[26px] font-semibold leading-none',
+                  (intraday?.dayProfit ?? 0) > 0
+                    ? 'text-bull'
+                    : (intraday?.dayProfit ?? 0) < 0
+                      ? 'text-bear'
+                      : 'text-muted',
+                )}
+              >
+                {(intraday?.dayProfit ?? 0) > 0 ? '+' : ''}
+                {fmtMoneyComma(intraday?.dayProfit ?? 0)}
+              </div>
+            </div>
+            <Stat label="当前盈亏" value={fmtMoneyComma(totals.profit)} tone={totals.profit} />
+            <Stat label="当前市值" value={fmtMoneyComma(totals.marketValue)} />
+          </div>
+          <div className="text-right text-[11px] text-muted">
+            <div>更新于 {intraday?.updatedAt ?? '—'}</div>
+            <div className="mt-0.5">按当前持仓测算，不含今日买卖已实现盈亏</div>
+          </div>
+        </div>
+
+        {intraday && intraday.times.length > 0 ? (
+          <EChart option={intradayOption} height={240} />
+        ) : (
+          <div className="flex h-[240px] items-center justify-center text-[12.5px] text-muted">
+            {intraday?.status === 'PRE_OPEN'
+              ? '今日尚未开盘（09:30 开始生成分时曲线）'
+              : '暂无分时数据'}
+          </div>
+        )}
+      </div>
+
       {/* 两个并排饼图：仓位占比 / 盈亏占比 */}
       {rows.length > 0 && (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -362,11 +422,11 @@ export default function Current() {
       {/* 底部汇总（对应旧版 footer） */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-elevated/60 px-4 py-3">
         <div className="text-[14px]">
-          <span className="text-secondary">总市值: </span>
+          <span className="text-secondary">当前市值: </span>
           <span className="num font-semibold text-accent">{fmtMoney(totals.marketValue)}</span>
         </div>
         <div className="text-[14px]">
-          <span className="text-secondary">总盈亏: </span>
+          <span className="text-secondary">当前盈亏: </span>
           <span
             className={cn(
               'num font-semibold',
@@ -409,6 +469,23 @@ export default function Current() {
           onClose={() => setKline(null)}
         />
       )}
+    </div>
+  )
+}
+
+/** 面板里的小指标 */
+function Stat({ label, value, tone }: { label: string; value: string; tone?: number }) {
+  return (
+    <div>
+      <div className="mb-1 text-[12px] text-muted">{label}</div>
+      <div
+        className={cn(
+          'num text-[15px] font-medium leading-none',
+          tone == null ? 'text-foreground' : tone > 0 ? 'text-bull' : tone < 0 ? 'text-bear' : 'text-muted',
+        )}
+      >
+        {value}
+      </div>
     </div>
   )
 }

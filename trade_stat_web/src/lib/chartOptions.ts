@@ -491,3 +491,96 @@ export function buildProfitPieOption(
     ],
   }
 }
+
+
+/** 坐标轴用的紧凑金额：1.2万 / 3,500 */
+function compactMoney(v: number): string {
+  const abs = Math.abs(v)
+  if (abs >= 1e8) return (v / 1e8).toFixed(2) + '亿'
+  if (abs >= 1e4) return (v / 1e4).toFixed(1) + '万'
+  return String(Math.round(v))
+}
+
+/**
+ * 当前持仓：当日盈亏分时曲线。
+ *
+ * X 轴是交易时段（09:30-11:30 / 13:00-15:00），Y 轴是相对昨收的盈亏金额。
+ * 线色随最新盈亏切换（A 股语义：红=盈利 绿=亏损）。
+ */
+export function buildIntradayProfitOption(
+  times: string[],
+  values: number[],
+  p: ChartPalette,
+): EChartsOption {
+  const latest = values.length ? values[values.length - 1] : 0
+  const color = latest >= 0 ? p.up : p.down
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    grid: { left: 70, right: 20, top: 16, bottom: 36 },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: p.axis } },
+      formatter: (params: unknown) => {
+        const arr = params as Array<{ axisValue: string; value: number }>
+        if (!arr || !arr.length) return ''
+        const it = arr[0]
+        const v = it.value ?? 0
+        return `${it.axisValue}<br/>当日盈亏 ${v >= 0 ? '+' : ''}${v.toFixed(2)}`
+      },
+      ...baseTooltip(p),
+    },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: times,
+      ...axisCommon(p),
+      splitLine: { show: false },
+      // 241 个分钟点全标会糊成一片：约每 30 分钟标一个（≈8 个刻度）
+      axisLabel: {
+        color: p.text,
+        fontSize: 10,
+        interval: Math.max(0, Math.floor(times.length / 8)),
+      },
+    },
+    yAxis: {
+      type: 'value',
+      scale: true,
+      ...axisCommon(p),
+      axisLine: { show: false },
+      axisLabel: { color: p.text, fontSize: 10, formatter: compactMoney },
+    },
+    series: [
+      {
+        name: '当日盈亏',
+        type: 'line',
+        data: values,
+        showSymbol: false,
+        smooth: false,
+        lineStyle: { color, width: 1.6 },
+        itemStyle: { color },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: latest >= 0 ? 'rgba(240,68,56,0.28)' : 'rgba(18,183,106,0.28)' },
+              { offset: 1, color: 'rgba(0,0,0,0)' },
+            ],
+          },
+        },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          label: { show: false },
+          lineStyle: { color: p.axis, type: 'dashed', width: 1 },
+          data: [{ yAxis: 0 }],
+        },
+      },
+    ],
+  }
+}

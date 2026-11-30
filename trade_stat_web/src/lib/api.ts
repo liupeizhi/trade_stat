@@ -278,6 +278,22 @@ export interface TradePoint {
   tradeDetails: TradeDetail[]
 }
 
+/** 当前持仓的当日分时盈亏（对应后端 IntradayProfitVO） */
+export interface IntradayProfit {
+  day: string
+  today: boolean
+  status: 'PRE_OPEN' | 'TRADING' | 'BREAK' | 'CLOSED' | 'NO_DATA'
+  times: string[]
+  profits: number[]
+  dayProfit: number
+  currentProfit: number
+  currentMarketValue: number
+  prevCloseProfit: number
+  updatedAt: string
+  missing: string[]
+  positionCount: number
+}
+
 /** 交易计算进度（对应后端 ComputeProgress） */
 export interface ComputeProgress {
   taskId: string | null
@@ -463,6 +479,10 @@ export const api = {
 
   // 评分
   tradeScoreStats: () => request<TradeScoreStats>('trade_score/get_stats'),
+
+  // 当前持仓当日分时盈亏
+  intradayProfit: () =>
+    request<IntradayProfit>('position/intraday_profit', { quiet: true, timeoutMs: 30_000 }),
 
   // 交易计算（异步任务）
   /** 提交计算任务：mode=all 全量（/position/computeAll）；mode=from 从 startDay 起（/position/compute?start=） */
