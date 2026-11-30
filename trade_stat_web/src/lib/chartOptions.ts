@@ -539,6 +539,80 @@ export function buildIntradayProfitOption(
   times.forEach((t, i) => byTime.set(t, values[i] ?? 0))
   const data: Array<number | null> = SESSION_TIMES.map((t) => (byTime.has(t) ? byTime.get(t)! : null))
 
+  // 已经出现过的最高 / 最低点（跳过 null，即开盘前和「现在之后」的位置）
+  let maxIdx = -1
+  let minIdx = -1
+  let maxV = Number.NEGATIVE_INFINITY
+  let minV = Number.POSITIVE_INFINITY
+  data.forEach((v, i) => {
+    if (v == null) return
+    if (v > maxV) {
+      maxV = v
+      maxIdx = i
+    }
+    if (v < minV) {
+      minV = v
+      minIdx = i
+    }
+  })
+
+  const signedCompact = (v: number) => `${v >= 0 ? '+' : '-'}${compactMoney(Math.abs(v))}`
+
+  type MarkPointItem = {
+    name: string
+    coord: [number, number]
+    value: number
+    itemStyle: { color: string }
+    label: {
+      show: boolean
+      position: 'top' | 'bottom' | 'left' | 'right'
+      distance: number
+      color: string
+      fontSize: number
+      formatter: string
+    }
+  }
+  // 标签朝内放：贴近左右边界时改成左右方向，避免被坐标轴裁掉
+  const labelPos = (idx: number, want: 'top' | 'bottom'): 'top' | 'bottom' | 'left' | 'right' => {
+    if (idx <= 3) return 'right'
+    if (idx >= SESSION_TIMES.length - 4) return 'left'
+    return want
+  }
+
+  const markPoints: MarkPointItem[] = []
+  if (maxIdx >= 0) {
+    markPoints.push({
+      name: '最高',
+      coord: [maxIdx, maxV],
+      value: maxV,
+      itemStyle: { color: p.up },
+      label: {
+        show: true,
+        position: labelPos(maxIdx, 'top'),
+        distance: 6,
+        color: p.up,
+        fontSize: 10,
+        formatter: `最高 ${SESSION_TIMES[maxIdx]} ${signedCompact(maxV)}`,
+      },
+    })
+  }
+  if (minIdx >= 0 && minIdx !== maxIdx) {
+    markPoints.push({
+      name: '最低',
+      coord: [minIdx, minV],
+      value: minV,
+      itemStyle: { color: p.down },
+      label: {
+        show: true,
+        position: labelPos(minIdx, 'bottom'),
+        distance: 6,
+        color: p.down,
+        fontSize: 10,
+        formatter: `最低 ${SESSION_TIMES[minIdx]} ${signedCompact(minV)}`,
+      },
+    })
+  }
+
   return {
     animation: false,
     backgroundColor: 'transparent',
@@ -599,6 +673,12 @@ export function buildIntradayProfitOption(
               { offset: 1, color: 'rgba(0,0,0,0)' },
             ],
           },
+        },
+        markPoint: {
+          silent: true,
+          symbol: 'circle',
+          symbolSize: 7,
+          data: markPoints,
         },
         markLine: {
           silent: true,
