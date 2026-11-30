@@ -1,8 +1,10 @@
 package com.doorway.tradememo.service.impl;
 
 import com.doorway.tradememo.domain.TradeDetail;
+import com.doorway.tradememo.mapper.StockHistoryPositionMapper;
 import com.doorway.tradememo.service.ITradeScoreService;
 import com.doorway.tradememo.vo.TradeScoreVO;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -15,6 +17,9 @@ import java.util.*;
  */
 @Service
 public class TradeScoreServiceImpl implements ITradeScoreService {
+
+    @Autowired
+    private StockHistoryPositionMapper historyPositionMapper;
 
     @Override
     public TradeScoreVO getTradeScore(Long tradeId) {
@@ -61,24 +66,49 @@ public class TradeScoreServiceImpl implements ITradeScoreService {
         return result;
     }
 
+    /**
+     * 评分统计：直接读 stock_history_position.score（由 ScoreBatchService 写入）。
+     *
+     * 旧实现返回的是写死的假数据（平均 75 / 最高 95 / 120 笔），
+     * 页面上永远不变，看起来像"数据没刷新"。
+     */
     @Override
     public TradeScoreVO getScoreStats() {
         TradeScoreVO stats = new TradeScoreVO();
-        stats.setAvgScore(75);
-        stats.setHighScore(95);
-        stats.setLowScore(40);
-        stats.setScoreCount(120);
-        
-        // 评分分布
-        Map<String, Integer> distribution = new HashMap<>();
-        distribution.put("90-100", 15);
-        distribution.put("80-89", 30);
-        distribution.put("70-79", 45);
-        distribution.put("60-69", 20);
-        distribution.put("0-59", 10);
+
+        Map<String, Object> summary = historyPositionMapper.getScoreSummary();
+        int count = summary == null ? 0 : toInt(summary.get("cnt"));
+        stats.setScoreCount(count);
+        if (count > 0) {
+            stats.setAvgScore(summary.get("avgScore") == null ? 0
+                    : (int) Math.round(((Number) summary.get("avgScore")).doubleValue()));
+            stats.setHighScore(toInt(summary.get("highScore")));
+            stats.setLowScore(toInt(summary.get("lowScore")));
+        } else {
+            stats.setAvgScore(0);
+            stats.setHighScore(0);
+            stats.setLowScore(0);
+        }
+
+        Map<String, Integer> distribution = new LinkedHashMap<>();
+        Map<String, Object> buckets = historyMapperBuckets();
+        distribution.put("90-100", toInt(buckets.get("b90")));
+        distribution.put("80-89", toInt(buckets.get("b80")));
+        distribution.put("70-79", toInt(buckets.get("b70")));
+        distribution.put("60-69", toInt(buckets.get("b60")));
+        distribution.put("0-59", toInt(buckets.get("b0")));
         stats.setScoreDistribution(distribution);
-        
+
         return stats;
+    }
+
+    private Map<String, Object> historyMapperBuckets() {
+        Map<String, Object> m = historyPositionMapper.getScoreBuckets();
+        return m == null ? new HashMap<>() : m;
+    }
+
+    private static int toInt(Object v) {
+        return v == null ? 0 : ((Number) v).intValue();
     }
 
     /**

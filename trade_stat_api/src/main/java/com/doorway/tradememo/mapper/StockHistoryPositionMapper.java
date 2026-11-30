@@ -77,6 +77,21 @@ public interface StockHistoryPositionMapper extends BaseMapper<StockHistoryPosit
     @Select("select * from stock_history_position order by close_time desc")
     List<StockHistoryPosition> getAllForScore();
 
+    /** 评分概览（平均/最高/最低/已评分数） */
+    @Select("select count(*) as cnt, avg(score) as avgScore, max(score) as highScore, min(score) as lowScore "
+            + "from stock_history_position where score is not null")
+    java.util.Map<String, Object> getScoreSummary();
+
+    /** 评分区间分布 */
+    @Select("select "
+            + "sum(case when score >= 90 then 1 else 0 end) as b90, "
+            + "sum(case when score >= 80 and score < 90 then 1 else 0 end) as b80, "
+            + "sum(case when score >= 70 and score < 80 then 1 else 0 end) as b70, "
+            + "sum(case when score >= 60 and score < 70 then 1 else 0 end) as b60, "
+            + "sum(case when score < 60 then 1 else 0 end) as b0 "
+            + "from stock_history_position where score is not null")
+    java.util.Map<String, Object> getScoreBuckets();
+
     /** 全部清仓记录的盈亏（用于计算「绝对盈亏」的历史分位） */
     @Select("select profit from stock_history_position where profit is not null")
     List<java.math.BigDecimal> getAllProfits();

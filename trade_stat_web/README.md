@@ -490,6 +490,23 @@ const sortedRows = useMemo(() => {
 `(累计支出 − 累计收入) ÷ 剩余股数` 计算会被放大到几千块（002410 出现过成本 2505 vs 股价 10.6），
 算出 -99.6% 的假回撤。改成「持仓浮亏 ÷ 峰值市值」后，002410 是 **-36.3%**，与 -23.5% 的收益率相互印证。
 
+#### 分析 → 交易评分页读真实数据
+
+旧实现 `TradeScoreServiceImpl.getScoreStats()` 返回的是**写死的假数据**
+（平均 75 / 最高 95 / 最低 40 / 120 笔），页面上永远不变，看起来像"没刷新"。
+
+现在改为直接聚合 `stock_history_position.score`：
+
+```sql
+select count(*) cnt, avg(score) avgScore, max(score) highScore, min(score) lowScore
+from stock_history_position where score is not null
+-- 分布：90-100 / 80-89 / 70-79 / 60-69 / 0-59
+```
+
+实测：平均 63、最高 89、最低 12、共 421 笔（与库内一致）。
+
+评分完成或单笔重算后，会 `invalidateQueries(['score-stats'])` 让该页自动刷新。
+
 #### 什么时候算、算完存哪
 
 评分**落库**到 `stock_history_position`（`score` / `score_detail` / `score_version` / `scored_at`），

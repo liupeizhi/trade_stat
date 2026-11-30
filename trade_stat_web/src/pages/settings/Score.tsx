@@ -57,6 +57,8 @@ export default function ScoreSettings() {
     if (prevStatus.current === 'RUNNING' && progress?.status === 'SUCCESS') {
       qc.invalidateQueries({ queryKey: ['history-positions'] })
       qc.invalidateQueries({ queryKey: ['position-history'] })
+      // 分析 → 交易评分页读的是同一批 score 的聚合统计
+      qc.invalidateQueries({ queryKey: QK.scoreStats })
       toast('评分完成', 'success')
     }
     if (prevStatus.current === 'RUNNING' && progress?.status === 'FAILED') {

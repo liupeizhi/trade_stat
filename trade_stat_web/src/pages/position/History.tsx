@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { api, type HistoryPosition, type TradeDetail } from '@/lib/api'
 import { QK, type HistoryQuery } from '@/lib/queryKeys'
@@ -116,6 +116,8 @@ export default function History() {
     }),
     [pageSize, page, sortOrder, sortField, code],
   )
+
+  const qc = useQueryClient()
 
   const { data, isLoading } = useQuery({
     queryKey: QK.historyPositions(query),
@@ -388,6 +390,10 @@ export default function History() {
         <ScoreModal
           data={scoreTarget.data}
           name={scoreTarget.name}
+          onUpdated={(next) => {
+            setScoreTarget((prev) => (prev ? { ...prev, data: next } : prev))
+            qc.invalidateQueries({ queryKey: ['history-positions'] })
+          }}
           onClose={() => setScoreTarget(null)}
         />
       )}
