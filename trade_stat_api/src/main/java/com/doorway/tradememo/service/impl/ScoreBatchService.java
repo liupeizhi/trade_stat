@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ScoreBatchService {
 
     /** 评分口径版本：模型变更时改这个值，旧分会被识别为「过期」并重算 */
-    public static final String VERSION = "v2";
+    public static final String VERSION = "v3";
 
     private static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss");
 

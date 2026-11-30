@@ -129,7 +129,7 @@ export default function ScoreSettings() {
             {MODES.find((m) => m.key === mode)?.desc}
             <br />
             口径：超额收益 25 / 收益率 20 / 风险控制 20 / 执行质量 15 / 绝对盈亏 10 / 成本磨损 10，
-            持仓时间不参与评分。
+            持仓时间不参与评分。收益率与最大浮亏均以「峰值持仓市值」为分母。
           </div>
 
           <div className="flex items-center gap-3">
@@ -194,7 +194,7 @@ export default function ScoreSettings() {
             <Metric label="耗时" value={progress?.costMs ? `${(progress.costMs / 1000).toFixed(1)}s` : '—'} />
             <Metric label="结果" value={progress?.message ?? '—'} />
             <Metric label="任务号" value={progress?.taskId ?? '—'} />
-            <Metric label="评分口径" value="v2" />
+            <Metric label="评分口径" value="v3" />
           </div>
 
           {progress?.status === 'FAILED' && progress.error && (

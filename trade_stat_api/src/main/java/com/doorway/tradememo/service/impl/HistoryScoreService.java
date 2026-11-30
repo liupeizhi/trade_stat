@@ -81,27 +81,40 @@ public class HistoryScoreService {
 
         double sumMv = 0;
         double peakMv = 0;
-        double maxDrawdown = 0;
         for (StockPositionDay d : inTerm) {
             double close = d.getClosePrice() == null ? 0 : d.getClosePrice().doubleValue();
             double mv = close * d.getVol();
             sumMv += mv;
             peakMv = Math.max(peakMv, mv);
-            if (d.getAvgCost() != null && d.getAvgCost().doubleValue() > 0) {
-                double cost = d.getAvgCost().doubleValue();
-                double r = (close - cost) / cost;
+        }
+        double avgMv = inTerm.isEmpty() ? 0 : sumMv / inTerm.size();
+
+        // 最大浮亏：按「持仓浮亏 ÷ 峰值市值」计算，而不是 (收盘价 − 成本)/成本。
+        // 后者在「清仓前只剩 100 股」这类日子里会失真：成本按 (累计支出−累计收入)/剩余股数 算，
+        // 剩余股数很小的时候成本会被放大到几千块（002410 曾出现 2505 的成本 vs 10.6 的股价，
+        // 算出 -99.6% 的假回撤）。
+        double maxDrawdown = 0;
+        if (peakMv > 0) {
+            for (StockPositionDay d : inTerm) {
+                if (d.getAvgCost() == null) {
+                    continue;
+                }
+                double close = d.getClosePrice() == null ? 0 : d.getClosePrice().doubleValue();
+                double unrealized = (close - d.getAvgCost().doubleValue()) * d.getVol();
+                double r = unrealized / peakMv;
                 if (r < maxDrawdown) {
-                    maxDrawdown = r;
+                    maxDrawdown = Math.max(-1.0, r);
                 }
             }
         }
-        double avgMv = inTerm.isEmpty() ? 0 : sumMv / inTerm.size();
         vo.setAvgMarketValue(round(avgMv));
         vo.setPeakMarketValue(round(peakMv));
         vo.setMaxDrawdown(round(maxDrawdown));
 
-        // 收益率：盈亏 ÷ 平均每日持仓市值（截断到 [-100%, +200%]，避免持仓规模骤变时出现 -183% 这种数）
-        double rawReturn = avgMv > 0 ? vo.getProfit() / avgMv : 0;
+        // 收益率：盈亏 ÷ 峰值持仓市值。
+        // 不用「平均每日市值」：持仓规模前后差异大时，平均会被大量小额日摊薄，
+        // 出现 -183% 这种不可读的结果（002127）；峰值更接近"这笔交易最多占用过多少钱"。
+        double rawReturn = peakMv > 0 ? vo.getProfit() / peakMv : 0;
         double returnRate = Math.max(-1.0, Math.min(2.0, rawReturn));
         vo.setReturnRate(round(returnRate));
 

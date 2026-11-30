@@ -133,7 +133,7 @@ export function ScoreModal({ data, name, onClose }: ScoreModalProps) {
           <div className="mb-3 text-[12px] text-muted">指标明细</div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[12px] lg:grid-cols-3">
             <Metric
-              label="收益率（÷平均市值）"
+              label="收益率（÷峰值市值）"
               value={pct(data.returnRate)}
               tone={data.returnRate}
             />
