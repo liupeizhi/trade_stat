@@ -747,6 +747,33 @@ trade_stat_web:
 
 前端每 1 秒轮询一次，任务结束自动停止；同一时间只允许一个任务（计算会整表重建，并发会互相破坏）。
 
+### 每日自动计算：收盘后 15:10
+
+```java
+@Scheduled(cron = "0 10 15 * * MON-FRI")   // A 股 15:00 收盘，留 10 分钟等收盘价落地
+public void computeTodayPosition() {
+    if (!isTradingDay(today)) return;       // 周末/节假日跳过，避免生成 0 盈亏的空行
+    positionService.computeDayPosition(today);
+}
+```
+
+**为什么改**：旧版本是「每天 00:10 计算昨天」，导致
+
+| 问题 | 现象 |
+|---|---|
+| 当天数据要等第二天凌晨才入库 | 分析总览的总收益/本周/本月/趋势图**永远停在 T-1**，白天看不到当天涨跌 |
+| 00:10 计算今天时行情还没出 | 生成一行 `day_profit = 0`、收盘价沿用上一交易日的**空行**，污染趋势图 |
+
+改成收盘后计算当天后：
+
+```
+15:10 ── computeDayPosition(今天) ──► stock_position_day 写入当天行
+                                      ├─ 分析总览：总收益/本周/本月/趋势图 当天即更新
+                                      └─ 历史持仓日历：当天圆点当天就有
+```
+
+非交易日由交易日历（`IStockQuotationService.getTradeDays()`）判断并跳过；日历取不到时按交易日处理，宁可多算一次也不漏算。
+
 ### 阶段一：数据安全改造（`computeAllDayPosition`）
 
 | # | 改动 | 解决的问题 |
