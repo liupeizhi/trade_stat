@@ -52,41 +52,6 @@ export default function Current() {
     end: string
   } | null>(null)
 
-  // ===== 行数据 + 派生计算（口径与旧版一致）=====
-  const rows = useMemo<Row[]>(() => {
-    return (positions ?? []).map((p) => {
-      const price = typeof p.price === 'number' ? p.price : 0
-      const vol = typeof p.vol === 'number' ? p.vol : 0
-      const baseCost =
-        typeof p.currentCost === 'number'
-          ? p.currentCost
-          : typeof p.cost === 'number'
-            ? p.cost
-            : EMPTY_BASE_COST
-
-      const marketValue = price * vol
-      const profit = (price - baseCost) * vol
-      const profitRate = baseCost > 0 ? ((price - baseCost) * 100) / baseCost : 0
-      // 旧版：now.diff(buildPositionTime, 'days') + 1
-      const holdDays = p.buildPositionTime
-        ? dayjs().diff(dayjs(p.buildPositionTime), 'day') + 1
-        : null
-
-      return { ...p, marketValue, profit, profitRate, holdDays }
-    })
-  }, [positions])
-
-  // ===== 底部汇总 =====
-  const totals = useMemo(() => {
-    let marketValue = 0
-    let profit = 0
-    rows.forEach((r) => {
-      marketValue += r.marketValue
-      profit += r.profit
-    })
-    return { marketValue, profit }
-  }, [rows])
-
   const palette = useChartTheme()
 
   // ===== 当日分时盈亏 =====
@@ -109,6 +74,51 @@ export default function Current() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [intraday?.times, intraday?.profits, palette],
   )
+
+  // ===== 行数据 + 派生计算（口径与旧版一致）=====
+  // 分时接口顺带返回了各持仓最新价（腾讯批量快照），这里优先用它，
+  // 这样曲线刷新时表格与饼图同步刷新，且不需要额外请求持仓接口
+  const livePrices = intraday?.prices
+
+  const rows = useMemo<Row[]>(() => {
+    return (positions ?? []).map((p) => {
+      const live = livePrices?.[p.code]
+      const price =
+        typeof live === 'number' && live > 0
+          ? live
+          : typeof p.price === 'number'
+            ? p.price
+            : 0
+      const vol = typeof p.vol === 'number' ? p.vol : 0
+      const baseCost =
+        typeof p.currentCost === 'number'
+          ? p.currentCost
+          : typeof p.cost === 'number'
+            ? p.cost
+            : EMPTY_BASE_COST
+
+      const marketValue = price * vol
+      const profit = (price - baseCost) * vol
+      const profitRate = baseCost > 0 ? ((price - baseCost) * 100) / baseCost : 0
+      // 旧版：now.diff(buildPositionTime, 'days') + 1
+      const holdDays = p.buildPositionTime
+        ? dayjs().diff(dayjs(p.buildPositionTime), 'day') + 1
+        : null
+
+      return { ...p, price, marketValue, profit, profitRate, holdDays }
+    })
+  }, [positions, livePrices])
+
+  // ===== 底部汇总 =====
+  const totals = useMemo(() => {
+    let marketValue = 0
+    let profit = 0
+    rows.forEach((r) => {
+      marketValue += r.marketValue
+      profit += r.profit
+    })
+    return { marketValue, profit }
+  }, [rows])
 
   // ===== 两个饼图：仓位占比 / 盈亏占比 =====
   const holdPieData = useMemo(

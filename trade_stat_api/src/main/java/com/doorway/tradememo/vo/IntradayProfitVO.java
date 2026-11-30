@@ -3,7 +3,9 @@ package com.doorway.tradememo.vo;
 import lombok.Data;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 当前持仓的当日分时盈亏（供「当前持仓」页面画曲线）。
@@ -40,6 +42,14 @@ public class IntradayProfitVO {
 
     /** 数据更新时间 HH:mm:ss */
     private String updatedAt;
+
+    /**
+     * 各持仓最新价（code → 价格）。
+     *
+     * 前端表格/饼图直接复用这份快照，实现「分时刷新 → 表格和饼图同步刷新」，
+     * 不需要再单独请求持仓接口（那份价格来自按代码逐个拉取的分钟线，最多滞后 1 分钟）。
+     */
+    private Map<String, Double> prices = new LinkedHashMap<>();
 
     /** 取不到分时数据的股票 */
     private List<String> missing = new ArrayList<>();

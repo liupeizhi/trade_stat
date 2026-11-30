@@ -146,6 +146,7 @@ public class IntradayProfitService {
             currentValue += latest * vol;
             currentProfit += (latest - cost) * vol;
             prevCloseProfit += (preClose - cost) * vol;
+            vo.getPrices().put(p.getCode(), round(latest));
         }
 
         // 取到的分时可能来自上一交易日（未开盘/休市）
@@ -269,6 +270,7 @@ public class IntradayProfitService {
             profit += (price - preClose) * vol;
             curProfit += (price - cost) * vol;
             curValue += price * vol;
+            vo.getPrices().put(p.getCode(), round(price));
         }
 
         if (sameMinute) {

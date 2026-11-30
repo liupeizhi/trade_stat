@@ -290,6 +290,8 @@ export interface IntradayProfit {
   currentMarketValue: number
   prevCloseProfit: number
   updatedAt: string
+  /** 各持仓最新价（code → 价格），表格/饼图复用这份快照 */
+  prices: Record<string, number>
   missing: string[]
   positionCount: number
 }
