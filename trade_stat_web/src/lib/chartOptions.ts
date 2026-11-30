@@ -32,6 +32,11 @@ function baseTooltip(p: ChartPalette) {
   }
 }
 
+/** 金额展示：两位小数 + 千分位（累计收益趋势用） */
+function money2(v: number): string {
+  return v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
 /** 1. 累计收益趋势（折线 + 渐变面积） */
 export function buildProfitTrendOption(days: string[], values: number[], p: ChartPalette): EChartsOption {
   return {
@@ -42,8 +47,16 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
       left: 'center',
       textStyle: { color: p.text, fontSize: 13, fontWeight: 'normal' },
     },
-    tooltip: { trigger: 'axis', ...baseTooltip(p) },
-    grid: { left: 64, right: 24, top: 44, bottom: 64 },
+    tooltip: {
+      trigger: 'axis',
+      formatter: (params: unknown) => {
+        const arr = params as Array<{ axisValue: string; value: number }>
+        if (!arr || !arr.length) return ''
+        return `${arr[0].axisValue}<br/>累计收益 ${money2(arr[0].value ?? 0)}`
+      },
+      ...baseTooltip(p),
+    },
+    grid: { left: 96, right: 24, top: 44, bottom: 64 },
     xAxis: {
       type: 'category',
       boundaryGap: false,
@@ -55,6 +68,8 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
       type: 'value',
       ...axisCommon(p),
       axisLine: { show: false },
+      // 坐标轴刻度统一保留两位小数
+      axisLabel: { color: p.text, fontSize: 11, formatter: money2 },
     },
     dataZoom: [
       { type: 'inside', start: 90, end: 100 },
