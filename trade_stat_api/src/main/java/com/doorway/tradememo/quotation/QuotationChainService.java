@@ -58,6 +58,15 @@ public class QuotationChainService {
         if (code == null || start == null || end == null) {
             return new ArrayList<>();
         }
+
+        String today = LocalDate.now().toString();
+        if (end.compareTo(today) >= 0) {
+            // 请求区间含「今天」：今天的日 K 是盘中实时变化的，
+            // 缓存里可能只是早上某个时点的快照（曾导致收盘计算用的还是 09:39 的价格）。
+            // 所以历史段走缓存、今天这段必须回源刷新。
+            return getKlineIncludingToday(code, start, end, fqt, today);
+        }
+
         // 1) 先看本地缓存
         List<StockQuotation> cached = stockConditionMapper.getByStartEndFqt(code, start, end, fqt);
 
@@ -85,6 +94,47 @@ public class QuotationChainService {
         }
         log.error("[行情] 所有数据源均失败且无缓存 code={} {}~{} fqt={}", code, start, end, fqt);
         return new ArrayList<>();
+    }
+
+    /**
+     * 请求区间包含今天的场景：历史段信缓存，今天这段每次回源。
+     */
+    private List<StockQuotation> getKlineIncludingToday(String code, String start, String end, int fqt, String today) {
+        String yesterday = LocalDate.parse(today).minusDays(1).toString();
+        List<StockQuotation> fallback = new ArrayList<>();
+
+        // ① 历史段 [start, 昨天]
+        if (start.compareTo(yesterday) <= 0) {
+            List<StockQuotation> hist = stockConditionMapper.getByStartEndFqt(code, start, yesterday, fqt);
+            if (!coversRequested(hist, start, yesterday)) {
+                List<StockQuotation> fetched = fetchWithFallback(code, start, yesterday, fqt);
+                if (!CollectionUtils.isEmpty(fetched)) {
+                    saveQuietly(fetched, fqt);
+                    List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, yesterday, fqt);
+                    if (!CollectionUtils.isEmpty(merged)) {
+                        hist = merged;
+                    }
+                }
+            }
+            if (!CollectionUtils.isEmpty(hist)) {
+                fallback.addAll(hist);
+            }
+        }
+
+        // ② 今天（end 可以晚于今天，取到今天为止）
+        String todayEnd = end.compareTo(today) > 0 ? today : end;
+        List<StockQuotation> todayQuotes = fetchWithFallback(code, today, todayEnd, fqt);
+        if (!CollectionUtils.isEmpty(todayQuotes)) {
+            saveQuietly(todayQuotes, fqt);
+            log.debug("[行情] 刷新今日日K code={} 条数={}", code, todayQuotes.size());
+        }
+
+        // ③ 以库里的合并结果为准（含今天刚 upsert 的那根）
+        List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, end, fqt);
+        if (!CollectionUtils.isEmpty(merged)) {
+            return merged;
+        }
+        return fallback;
     }
 
     /**
