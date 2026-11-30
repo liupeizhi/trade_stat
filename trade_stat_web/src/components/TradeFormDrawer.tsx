@@ -171,6 +171,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
         <NumberInput
           value={form.vol}
           onChange={(v) => setForm((f) => ({ ...f, vol: v }))}
+          allowDecimal={false}
           min={1}
           max={1_000_000_000}
           step={1}
