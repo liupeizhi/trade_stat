@@ -93,9 +93,15 @@ export default function Current() {
   const { data: intraday } = useQuery({
     queryKey: QK.intradayProfit,
     queryFn: api.intradayProfit,
-    // 盘中 30 秒刷新一次；非交易时段不用轮询
-    refetchInterval: (q) => (q.state.data?.status === 'TRADING' ? 30_000 : false),
-    staleTime: 20_000,
+    // 后端已加秒级快照覆盖层（腾讯 qt，2 秒缓存），这里盘中 5 秒轮询；
+    // 集合竞价/午休 15 秒；收盘后不轮询
+    refetchInterval: (q) => {
+      const st = q.state.data?.status
+      if (st === 'TRADING') return 5_000
+      if (st === 'PRE_OPEN' || st === 'BREAK') return 15_000
+      return false
+    },
+    staleTime: 3_000,
   })
 
   const intradayOption = useMemo(
@@ -375,7 +381,15 @@ export default function Current() {
             <Stat label="当前市值" value={fmtMoneyComma(totals.marketValue)} />
           </div>
           <div className="text-right text-[11px] text-muted">
-            <div>更新于 {intraday?.updatedAt ?? '—'}</div>
+            <div className="flex items-center justify-end gap-1.5">
+              {intraday?.status === 'TRADING' && (
+                <span className="inline-flex items-center gap-1 rounded bg-bull/12 px-1.5 py-0.5 text-[10.5px] text-bull">
+                  <i className="h-1 w-1 animate-pulse rounded-full bg-bull" />
+                  实时 · 5 秒
+                </span>
+              )}
+              <span>更新于 {intraday?.updatedAt ?? '—'}</span>
+            </div>
             <div className="mt-0.5">按当前持仓测算，不含今日买卖已实现盈亏</div>
           </div>
         </div>

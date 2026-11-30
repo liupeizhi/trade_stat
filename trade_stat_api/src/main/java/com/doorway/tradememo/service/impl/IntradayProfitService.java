@@ -4,6 +4,7 @@ import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.quotation.IntradayQuotationService;
 import com.doorway.tradememo.quotation.IntradaySeries;
+import com.doorway.tradememo.quotation.RealtimeQuoteService;
 import com.doorway.tradememo.vo.IntradayProfitVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,9 @@ public class IntradayProfitService {
 
     @Autowired
     private IntradayQuotationService intradayQuotationService;
+
+    @Autowired
+    private RealtimeQuoteService realtimeQuoteService;
 
     /** 分时取数并行度：持仓较多时避免串行等 HTTP */
     private final ExecutorService fetchPool = Executors.newFixedThreadPool(6, r -> {
@@ -157,6 +161,9 @@ public class IntradayProfitService {
             vo.getProfits().add(round(profit));
         }
 
+        // 2.1) 用秒级快照把「当前这一刻」补上（东财分钟线最多 1 分钟一次）
+        applyRealtime(vo, positions, seriesMap, today);
+
         vo.setDayProfit(vo.getProfits().get(vo.getProfits().size() - 1));
 
         if (vo.getMissing().size() == positions.size()) {
@@ -167,5 +174,82 @@ public class IntradayProfitService {
 
     private static double round(double v) {
         return Math.round(v * 100) / 100.0;
+    }
+
+    /**
+     * 实时覆盖：把腾讯快照的最新价当成「当前分钟」的点。
+     *
+     * - 快照时间与最后一个分钟点同一分钟 → 替换该点（避免出现两个 09:31）
+     * - 否则追加一个新点
+     * - 快照不是今天的（休市/跨日）→ 直接跳过
+     */
+    private void applyRealtime(IntradayProfitVO vo, List<StockPosition> positions,
+                               Map<String, IntradaySeries> seriesMap, String today) {
+        List<String> codes = new ArrayList<>();
+        for (StockPosition p : positions) {
+            codes.add(p.getCode());
+        }
+        Map<String, RealtimeQuoteService.Snapshot> snaps;
+        try {
+            snaps = realtimeQuoteService.fetchAll(codes);
+        } catch (Exception e) {
+            log.warn("[分时盈亏] 实时快照失败: {}", e.getMessage());
+            return;
+        }
+        if (snaps.isEmpty()) {
+            return;
+        }
+
+        // 全是今天的数据才覆盖（休市时快照仍是上一个交易日）
+        boolean anyToday = false;
+        String minute = null;
+        for (RealtimeQuoteService.Snapshot s : snaps.values()) {
+            if (today.equals(s.getDay())) {
+                anyToday = true;
+                if (minute == null && s.getTime() != null && s.getTime().length() >= 5) {
+                    minute = s.getTime().substring(0, 5);
+                }
+            }
+        }
+        if (!anyToday || minute == null) {
+            return;
+        }
+
+        List<String> times = vo.getTimes();
+        List<Double> profits = vo.getProfits();
+        boolean sameMinute = !times.isEmpty() && times.get(times.size() - 1).equals(minute);
+
+        double profit = 0;
+        double curProfit = 0;
+        double curValue = 0;
+        for (StockPosition p : positions) {
+            RealtimeQuoteService.Snapshot s = snaps.get(p.getCode());
+            IntradaySeries series = seriesMap.get(p.getCode());
+            double preClose = series == null ? 0 : series.getPreClose();
+            double price = s != null ? s.getPrice() : (series == null ? 0 : series.latestPrice());
+            int vol = p.getVol() == null ? 0 : p.getVol();
+            double cost = p.getCost() == null ? 0 : p.getCost().doubleValue();
+            profit += (price - preClose) * vol;
+            curProfit += (price - cost) * vol;
+            curValue += price * vol;
+        }
+
+        if (sameMinute) {
+            profits.set(profits.size() - 1, round(profit));
+        } else {
+            times.add(minute);
+            profits.add(round(profit));
+        }
+        vo.setDayProfit(round(profit));
+        vo.setCurrentProfit(round(curProfit));
+        vo.setCurrentMarketValue(round(curValue));
+        vo.setToday(true);
+        vo.setDay(today);
+        for (RealtimeQuoteService.Snapshot s : snaps.values()) {
+            if (s.getTime() != null) {
+                vo.setUpdatedAt(s.getTime());
+                break;
+            }
+        }
     }
 }
