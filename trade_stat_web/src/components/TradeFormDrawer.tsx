@@ -25,7 +25,23 @@ export interface TradeFormDrawerProps {
   onSuccess?: () => void
 }
 
-const EMPTY = {
+/**
+ * 表单状态：数字字段允许 null。
+ *
+ * 之前 onChange 写的是 `v ?? 0`，用户把输入清空后 value 变成 0，
+ * 输入框又把 0 显示回来 —— 看起来就是「删不掉，自动变 0」。
+ */
+type FormState = {
+  code: string
+  tradeTime: string
+  vol: number | null
+  price: number | null
+  commission: number | null
+  tax: number | null
+  opt: boolean
+}
+
+const EMPTY: Omit<FormState, 'opt'> = {
   code: '',
   tradeTime: '',
   vol: 10,
@@ -49,7 +65,7 @@ const EMPTY = {
 export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: TradeFormDrawerProps) {
   const qc = useQueryClient()
 
-  const [form, setForm] = useState({ ...EMPTY, opt: side === 'buy' })
+  const [form, setForm] = useState<FormState>({ ...EMPTY, opt: side === 'buy' })
 
   // 打开时重置/预填表单
   useEffect(() => {
@@ -154,7 +170,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="数量" required>
         <NumberInput
           value={form.vol}
-          onChange={(v) => setForm((f) => ({ ...f, vol: v ?? 0 }))}
+          onChange={(v) => setForm((f) => ({ ...f, vol: v }))}
           min={1}
           max={1_000_000_000}
           step={1}
@@ -168,7 +184,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="价格" required>
         <NumberInput
           value={form.price}
-          onChange={(v) => setForm((f) => ({ ...f, price: v ?? 0 }))}
+          onChange={(v) => setForm((f) => ({ ...f, price: v }))}
           min={0.01}
           max={1_000_000_000}
           step={0.01}
@@ -182,7 +198,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="手续费">
         <NumberInput
           value={form.commission}
-          onChange={(v) => setForm((f) => ({ ...f, commission: v ?? 0 }))}
+          onChange={(v) => setForm((f) => ({ ...f, commission: v }))}
           min={0}
           step={0.01}
           addonBefore="+"
@@ -195,7 +211,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="税费">
         <NumberInput
           value={form.tax}
-          onChange={(v) => setForm((f) => ({ ...f, tax: v ?? 0 }))}
+          onChange={(v) => setForm((f) => ({ ...f, tax: v }))}
           min={0}
           step={0.01}
           addonBefore="+"
