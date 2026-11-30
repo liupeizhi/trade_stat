@@ -394,12 +394,8 @@ export default function Current() {
           </div>
         </div>
 
-        {/* 集合竞价阶段（09:15-09:30）只显示盈亏数字，不画曲线 */}
-        {intraday?.status === 'PRE_OPEN' ? (
-          <div className="flex h-[64px] items-center justify-center rounded-input border border-dashed border-border text-[12.5px] text-muted">
-            集合竞价中 · 09:30 开盘后显示分时曲线
-          </div>
-        ) : intraday && intraday.times.length > 0 ? (
+        {/* 不开盘时（集合竞价/收盘/周末）展示最近一个交易日的完整曲线 */}
+        {intraday && intraday.times.length > 0 ? (
           <EChart option={intradayOption} height={240} />
         ) : (
           <div className="flex h-[240px] items-center justify-center text-[12.5px] text-muted">

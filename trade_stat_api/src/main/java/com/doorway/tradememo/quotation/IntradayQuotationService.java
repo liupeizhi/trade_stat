@@ -57,16 +57,27 @@ public class IntradayQuotationService {
     }
 
     /**
-     * 取某只股票的当日分时；失败返回 available=false 的空对象（不抛异常）。
+     * 取某只股票最近一个交易日的分时。
      */
     public IntradaySeries fetch(String code) {
-        Cached cached = cache.get(code);
+        return fetch(code, null);
+    }
+
+    /**
+     * 取分时。
+     *
+     * @param preferBeforeDay 非空时取「该日期之前」的最近交易日（不开盘时用），
+     *                        null 表示取最新一天（盘中/收盘后）
+     */
+    public IntradaySeries fetch(String code, String preferBeforeDay) {
+        String cacheKey = code + "|" + (preferBeforeDay == null ? "latest" : preferBeforeDay);
+        Cached cached = cache.get(cacheKey);
         if (cached != null && System.currentTimeMillis() - cached.at < CACHE_TTL_MS) {
             return cached.series;
         }
         IntradaySeries em = null;
         try {
-            em = fetchFromEastMoney(code);
+            em = fetchFromEastMoney(code, preferBeforeDay);
         } catch (Exception e) {
             log.warn("[分时] 东财失败 code={}: {}", code, e.getMessage());
         }
@@ -74,7 +85,7 @@ public class IntradayQuotationService {
         if (series == null || !series.isAvailable()) {
             // 东财没有当日数据（未开盘，或接口偶发 502）→ 试新浪
             try {
-                IntradaySeries sina = fetchFromSina(code);
+                IntradaySeries sina = fetchFromSina(code, preferBeforeDay);
                 if (sina != null && sina.isAvailable()) {
                     series = sina;
                     if (em != null && em.getPreClose() > 0) {
@@ -95,12 +106,12 @@ public class IntradayQuotationService {
         Cached c = new Cached();
         c.series = series;
         c.at = System.currentTimeMillis();
-        cache.put(code, c);
+        cache.put(cacheKey, c);
         return series;
     }
 
     /** 东方财富：trends 每条形如 "2026-11-30 09:31,7.70,7.72,7.73,7.69,1234,950000.00,7.71" */
-    private IntradaySeries fetchFromEastMoney(String code) {
+    private IntradaySeries fetchFromEastMoney(String code, String preferBeforeDay) {
         String secid = QuotationSupport.eastMoneySecid(code);
         JSONObject root = EastMoneyHttpUtil.getJson(String.format(EM_URL, secid));
         if (root == null) {
@@ -151,6 +162,18 @@ public class IntradayQuotationService {
         }
         List<String> dayKeys = new ArrayList<>(byDay.keySet());
         String targetDay = dayKeys.get(dayKeys.size() - 1);
+        if (preferBeforeDay != null) {
+            targetDay = null;
+            for (String d : dayKeys) {
+                if (d.compareTo(preferBeforeDay) < 0) {
+                    targetDay = d;
+                }
+            }
+            if (targetDay == null) {
+                series.setAvailable(false);
+                return series;
+            }
+        }
         List<String[]> rows = byDay.get(targetDay);
 
         // data.preClose 对应的是「最后一个交易日」的昨收；
@@ -186,7 +209,7 @@ public class IntradayQuotationService {
     }
 
     /** 新浪：5 分钟 K 线，昨收从日 K 缓存补齐 */
-    private IntradaySeries fetchFromSina(String code) {
+    private IntradaySeries fetchFromSina(String code, String preferBeforeDay) {
         String symbol = QuotationSupport.marketPrefix(code) + code;
         // 新浪返回的是 JSON 数组（不是对象），不能用 getJson 解析
         String body = EastMoneyHttpUtil.getBody(String.format(SINA_URL, symbol));
@@ -211,7 +234,11 @@ public class IntradayQuotationService {
         for (int i = 0; i < rows.size(); i++) {
             String d = rows.getJSONObject(i) == null ? null : rows.getJSONObject(i).getString("day");
             if (d != null && d.length() >= 10) {
-                lastDay = d.substring(0, 10);
+                String dd = d.substring(0, 10);
+                if (preferBeforeDay != null && dd.compareTo(preferBeforeDay) >= 0) {
+                    continue;
+                }
+                lastDay = dd;
             }
         }
         series.setDay(lastDay);
@@ -246,6 +273,11 @@ public class IntradayQuotationService {
      * 昨收：从本地日 K 缓存（stock_condition）取今天之前最近一个交易日的收盘价。
      * 只查库、不联网，取不到返回 0。
      */
+    /** 供外部使用：取 day 之前最近一个交易日的收盘价（只查本地日 K 缓存） */
+    public double previousTradingClose(String code, String day) {
+        return prevCloseFromCache(code, day);
+    }
+
     private double prevCloseFromCache(String code) {
         return prevCloseFromCache(code, LocalDate.now().toString());
     }
@@ -274,8 +306,17 @@ public class IntradayQuotationService {
         }
     }
 
-    /** 交易时段判断（A 股：09:30-11:30、13:00-15:00） */
+    /**
+     * 交易时段判断（A 股：09:30-11:30、13:00-15:00）。
+     *
+     * 开发调试用：加 JVM 参数 -Dintraday.status.override=PRE_OPEN 可强制指定状态，
+     * 便于在盘中验证「不开盘」时的页面表现。不设置时行为不变。
+     */
     public static String marketStatus() {
+        String forced = System.getProperty("intraday.status.override");
+        if (forced != null && !forced.trim().isEmpty()) {
+            return forced.trim();
+        }
         LocalDateTime now = LocalDateTime.now();
         LocalTime t = now.toLocalTime();
         boolean weekday = now.getDayOfWeek().getValue() <= 5;

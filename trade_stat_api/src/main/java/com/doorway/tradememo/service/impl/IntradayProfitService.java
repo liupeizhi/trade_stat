@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -51,21 +52,42 @@ public class IntradayProfitService {
 
     public IntradayProfitVO build() {
         List<StockPosition> positions = stockPositionMapper.getAll();
+        if (CollectionUtils.isEmpty(positions)) {
+            IntradayProfitVO empty = new IntradayProfitVO();
+            empty.setDay(IntradayQuotationService.today());
+            empty.setStatus("NO_DATA");
+            empty.setUpdatedAt(LocalTime.now().format(HMS));
+            return empty;
+        }
 
         String today = IntradayQuotationService.today();
         String status = IntradayQuotationService.marketStatus();
+        // 只有盘中才用「今天的实时行情」
+        boolean liveDay = "TRADING".equals(status) || "BREAK".equals(status);
+        // 收盘后（工作日 15:00 之后）今天已是一个完整交易日，可以展示；否则展示上一个交易日
+        boolean todayComplete = "CLOSED".equals(status)
+                && LocalDate.now().getDayOfWeek().getValue() <= 5
+                && LocalTime.now().isAfter(LocalTime.of(15, 0));
+        // 不开盘时取「今天之前」的最近交易日
+        String preferBeforeDay = (liveDay || todayComplete) ? null : today;
 
+        IntradayProfitVO vo = buildInternal(positions, today, status, liveDay, preferBeforeDay);
+
+        // 盘中但拿不到今天的数据（节假日/全市场停牌）→ 退回到上一个交易日
+        if (liveDay && vo.getTimes().isEmpty()) {
+            vo = buildInternal(positions, today, status, false, today);
+        }
+        return vo;
+    }
+
+    private IntradayProfitVO buildInternal(List<StockPosition> positions, String today,
+                                           String status, boolean liveDay, String preferBeforeDay) {
         IntradayProfitVO vo = new IntradayProfitVO();
         vo.setDay(today);
         vo.setToday(true);
         vo.setStatus(status);
         vo.setUpdatedAt(LocalTime.now().format(HMS));
         vo.setPositionCount(positions.size());
-
-        if (CollectionUtils.isEmpty(positions)) {
-            vo.setStatus("NO_DATA");
-            return vo;
-        }
 
         // 1) 逐只取分时
         Map<String, IntradaySeries> seriesMap = new LinkedHashMap<>();
@@ -78,7 +100,7 @@ public class IntradayProfitService {
         Map<String, CompletableFuture<IntradaySeries>> futures = new LinkedHashMap<>();
         for (StockPosition p : positions) {
             futures.put(p.getCode(), CompletableFuture.supplyAsync(
-                    () -> intradayQuotationService.fetch(p.getCode()), fetchPool));
+                    () -> intradayQuotationService.fetch(p.getCode(), preferBeforeDay), fetchPool));
         }
 
         for (StockPosition p : positions) {
@@ -100,6 +122,19 @@ public class IntradayProfitService {
                     series.setPreClose(p.getCost() == null ? 0 : p.getCost().doubleValue());
                 }
             }
+            // 盘中但接口还没返回今天的分钟线 → 用「上一交易日收盘」当今天的昨收，
+            // 并清空旧日期的点，避免昨天的曲线接到今天后面
+            if (liveDay && !today.equals(series.getDay())) {
+                double prevClose = intradayQuotationService.previousTradingClose(p.getCode(), today);
+                if (prevClose <= 0) {
+                    prevClose = series.latestPrice();
+                }
+                series.getTimes().clear();
+                series.getPrices().clear();
+                series.setPreClose(prevClose);
+                series.setDay(today);
+            }
+
             seriesMap.put(p.getCode(), series);
             union.addAll(series.getTimes());
 
@@ -161,8 +196,10 @@ public class IntradayProfitService {
             vo.getProfits().add(round(profit));
         }
 
-        // 2.1) 用秒级快照把「当前这一刻」补上（东财分钟线最多 1 分钟一次）
-        applyRealtime(vo, positions, seriesMap, today);
+        // 2.1) 盘中：用秒级快照把「当前这一刻」补上（东财分钟线最多 1 分钟一次）
+        if (liveDay) {
+            applyRealtime(vo, positions, seriesMap, today);
+        }
 
         vo.setDayProfit(vo.getProfits().get(vo.getProfits().size() - 1));
 

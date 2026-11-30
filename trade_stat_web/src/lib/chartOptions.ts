@@ -501,11 +501,30 @@ function compactMoney(v: number): string {
   return String(Math.round(v))
 }
 
+/** 完整的 A 股交易时段（09:30-11:30 / 13:00-15:00，共 242 个分钟点） */
+const SESSION_TIMES: string[] = (() => {
+  const out: string[] = []
+  const fill = (fromH: number, fromM: number, toH: number, toM: number) => {
+    for (let t = fromH * 60 + fromM, end = toH * 60 + toM; t <= end; t++) {
+      const hh = String(Math.floor(t / 60)).padStart(2, '0')
+      const mm = String(t % 60).padStart(2, '0')
+      out.push(`${hh}:${mm}`)
+    }
+  }
+  fill(9, 30, 11, 30)
+  fill(13, 0, 15, 0)
+  return out
+})()
+
+/** X 轴固定显示的刻度（整点/半点） */
+const SESSION_LABELS = new Set(['09:30', '10:30', '11:30', '13:30', '14:30', '15:00'])
+
 /**
  * 当前持仓：当日盈亏分时曲线。
  *
- * X 轴是交易时段（09:30-11:30 / 13:00-15:00），Y 轴是相对昨收的盈亏金额。
- * 线色随最新盈亏切换（A 股语义：红=盈利 绿=亏损）。
+ * X 轴固定为完整交易时段（09:30-11:30 / 13:00-15:00）——
+ * 开盘初期不会因为只有几个点就把坐标轴拉伸成 09:30-09:33，
+ * 曲线只在「当前时间」之前有值，其余为 null 不绘制。
  */
 export function buildIntradayProfitOption(
   times: string[],
@@ -514,6 +533,11 @@ export function buildIntradayProfitOption(
 ): EChartsOption {
   const latest = values.length ? values[values.length - 1] : 0
   const color = latest >= 0 ? p.up : p.down
+
+  // 把「时间 → 盈亏」映射到固定时间轴上，缺失的位置留 null
+  const byTime = new Map<string, number>()
+  times.forEach((t, i) => byTime.set(t, values[i] ?? 0))
+  const data: Array<number | null> = SESSION_TIMES.map((t) => (byTime.has(t) ? byTime.get(t)! : null))
 
   return {
     animation: false,
@@ -534,14 +558,14 @@ export function buildIntradayProfitOption(
     xAxis: {
       type: 'category',
       boundaryGap: false,
-      data: times,
+      data: SESSION_TIMES,
       ...axisCommon(p),
       splitLine: { show: false },
-      // 241 个分钟点全标会糊成一片：约每 30 分钟标一个（≈8 个刻度）
+      // 固定只标 09:30 / 10:30 / 11:30 / 13:30 / 14:30 / 15:00
       axisLabel: {
         color: p.text,
         fontSize: 10,
-        interval: Math.max(0, Math.floor(times.length / 8)),
+        interval: (_index: number, value: string) => SESSION_LABELS.has(value),
       },
     },
     yAxis: {
@@ -555,7 +579,7 @@ export function buildIntradayProfitOption(
       {
         name: '当日盈亏',
         type: 'line',
-        data: values,
+        data,
         showSymbol: false,
         smooth: false,
         lineStyle: { color, width: 1.6 },
