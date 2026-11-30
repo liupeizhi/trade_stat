@@ -582,6 +582,9 @@ export function buildIntradayProfitOption(
         data,
         showSymbol: false,
         smooth: false,
+        // 东财分钟线的午休是 11:30 → 13:01，中间缺 13:00，
+        // 不连接会留下一条竖缝；这里跨过 null 连起来，曲线保持连续
+        connectNulls: true,
         lineStyle: { color, width: 1.6 },
         itemStyle: { color },
         areaStyle: {
