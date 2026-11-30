@@ -1,7 +1,9 @@
 package com.doorway.tradememo.service.impl;
 
 import com.doorway.tradememo.domain.StockPosition;
+import com.doorway.tradememo.domain.TradeDetail;
 import com.doorway.tradememo.mapper.StockPositionMapper;
+import com.doorway.tradememo.mapper.TradeDetailMapper;
 import com.doorway.tradememo.quotation.IntradayQuotationService;
 import com.doorway.tradememo.quotation.IntradaySeries;
 import com.doorway.tradememo.quotation.RealtimeQuoteService;
@@ -11,7 +13,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -22,20 +27,35 @@ import java.util.concurrent.Executors;
 /**
  * 当前持仓的「当日盈亏」分时曲线。
  *
- * 每个时间点：当日盈亏 = Σ (该时刻价格 − 昨收) × 持仓数量
+ * <h3>口径（含当天买卖、新建仓、清仓）</h3>
+ * <pre>
+ * 当日盈亏 = Σ [ 当前持仓 × 现价 − 昨收持仓 × 昨收 − 今日买入金额 + 今日卖出金额 ]
+ * </pre>
+ * 推导：把「昨收时的持仓市值」当作基准，今天的每一笔买入是追加投入、每一笔卖出是收回现金，
+ * 于是当日盈亏 = 期末持仓市值 − 期初持仓市值 − 买入投入 + 卖出回款。
+ * 买卖金额都含手续费/印花税/过户费。
  *
- * 说明：
- *   - 只按当前持仓计算，不含当天新买入/卖出带来的已实现盈亏（日线口径的 day_profit 才含）
- *   - 某只股票在某个时刻没有成交（停牌/分钟缺失）时，用它最近一次的价格；早于首个点时用昨收
+ * 覆盖的场景：
+ * <ul>
+ *   <li>无交易：退化为 (现价 − 昨收) × 持仓 —— 与旧口径一致</li>
+ *   <li>今天买入：新买的部分按「买入价」计成本，而不是按昨收（新建仓同理，昨收持仓为 0）</li>
+ *   <li>今天卖出：卖出部分按「卖出价」结算，已实现盈亏计入当日（清仓后仍计入，不会凭空消失）</li>
+ * </ul>
+ *
+ * 时间轴上按「该时刻之前已发生的成交」滚动计算，所以 09:30 买入前的点不会被算进那笔买入。
  */
 @Service
 @Slf4j
 public class IntradayProfitService {
 
     private static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
 
     @Autowired
     private StockPositionMapper stockPositionMapper;
+
+    @Autowired
+    private TradeDetailMapper tradeDetailMapper;
 
     @Autowired
     private IntradayQuotationService intradayQuotationService;
@@ -50,38 +70,125 @@ public class IntradayProfitService {
         return t;
     });
 
+    /** 单只股票的滚动状态 */
+    private static class CodeState {
+        String code;
+        /** 昨收 */
+        double preClose;
+        /** 昨收时的持仓（= 当前持仓 − 今日买入 + 今日卖出） */
+        int prevVol;
+        /** 当前持仓 */
+        int curVol;
+        /** 成本价（当前周期） */
+        double cost;
+        /** 今日成交（按时间升序） */
+        List<TradeDetail> trades = new ArrayList<>();
+        IntradaySeries series;
+
+        // 滚动游标
+        int seriesIdx;
+        int tradeIdx;
+        double lastPrice;
+        int bought;
+        int sold;
+        double cashOut;
+        double cashIn;
+
+        void reset() {
+            seriesIdx = 0;
+            tradeIdx = 0;
+            lastPrice = preClose;
+            bought = 0;
+            sold = 0;
+            cashOut = 0;
+            cashIn = 0;
+        }
+
+        /** 把游标推进到 time（HH:mm） */
+        void advanceTo(String time) {
+            if (series != null) {
+                while (seriesIdx < series.size() && series.getTimes().get(seriesIdx).compareTo(time) <= 0) {
+                    lastPrice = series.getPrices().get(seriesIdx);
+                    seriesIdx++;
+                }
+            }
+            while (tradeIdx < trades.size()) {
+                TradeDetail td = trades.get(tradeIdx);
+                String tt = td.getTradeTime() == null ? "00:00" : HM.format(td.getTradeTime().toInstant()
+                        .atZone(java.time.ZoneId.systemDefault()).toLocalTime());
+                if (tt.compareTo(time) > 0) {
+                    break;
+                }
+                int vol = td.getVol() == null ? 0 : td.getVol();
+                double price = td.getPrice() == null ? 0 : td.getPrice().doubleValue();
+                double fee = fee(td);
+                if (Boolean.TRUE.equals(td.getOpt())) {
+                    bought += vol;
+                    cashOut += vol * price + fee;
+                } else {
+                    sold += vol;
+                    cashIn += vol * price - fee;
+                }
+                tradeIdx++;
+            }
+        }
+
+        /** 当前时刻的当日盈亏 */
+        double dayProfitAt() {
+            int vol = prevVol + bought - sold;
+            return vol * lastPrice - prevVol * preClose - cashOut + cashIn;
+        }
+
+        static double fee(TradeDetail td) {
+            double f = 0;
+            if (td.getCommission() != null) {
+                f += td.getCommission().doubleValue();
+            }
+            if (td.getTax() != null) {
+                f += td.getTax().doubleValue();
+            }
+            if (td.getTransFee() != null) {
+                f += td.getTransFee().doubleValue();
+            }
+            return f;
+        }
+    }
+
     public IntradayProfitVO build() {
+        String today = IntradayQuotationService.today();
+        String status = IntradayQuotationService.marketStatus();
+
+        // 1) 当前持仓
         List<StockPosition> positions = stockPositionMapper.getAll();
-        if (CollectionUtils.isEmpty(positions)) {
+        // 2) 今日成交（含已清仓的股票）
+        List<TradeDetail> todayTrades = loadTodayTrades(today);
+
+        if (CollectionUtils.isEmpty(positions) && CollectionUtils.isEmpty(todayTrades)) {
             IntradayProfitVO empty = new IntradayProfitVO();
-            empty.setDay(IntradayQuotationService.today());
+            empty.setDay(today);
             empty.setStatus("NO_DATA");
             empty.setUpdatedAt(LocalTime.now().format(HMS));
             return empty;
         }
 
-        String today = IntradayQuotationService.today();
-        String status = IntradayQuotationService.marketStatus();
-        // 只有盘中才用「今天的实时行情」
         boolean liveDay = "TRADING".equals(status) || "BREAK".equals(status);
         // 收盘后（工作日 15:00 之后）今天已是一个完整交易日，可以展示；否则展示上一个交易日
         boolean todayComplete = "CLOSED".equals(status)
                 && LocalDate.now().getDayOfWeek().getValue() <= 5
                 && LocalTime.now().isAfter(LocalTime.of(15, 0));
-        // 不开盘时取「今天之前」的最近交易日
         String preferBeforeDay = (liveDay || todayComplete) ? null : today;
 
-        IntradayProfitVO vo = buildInternal(positions, today, status, liveDay, preferBeforeDay);
+        IntradayProfitVO vo = buildInternal(positions, todayTrades, today, status, liveDay, preferBeforeDay);
 
         // 盘中但拿不到今天的数据（节假日/全市场停牌）→ 退回到上一个交易日
         if (liveDay && vo.getTimes().isEmpty()) {
-            vo = buildInternal(positions, today, status, false, today);
+            vo = buildInternal(positions, todayTrades, today, status, false, today);
         }
         return vo;
     }
 
-    private IntradayProfitVO buildInternal(List<StockPosition> positions, String today,
-                                           String status, boolean liveDay, String preferBeforeDay) {
+    private IntradayProfitVO buildInternal(List<StockPosition> positions, List<TradeDetail> todayTrades,
+                                           String today, String status, boolean liveDay, String preferBeforeDay) {
         IntradayProfitVO vo = new IntradayProfitVO();
         vo.setDay(today);
         vo.setToday(true);
@@ -89,143 +196,141 @@ public class IntradayProfitService {
         vo.setUpdatedAt(LocalTime.now().format(HMS));
         vo.setPositionCount(positions.size());
 
-        // 1) 逐只取分时
-        Map<String, IntradaySeries> seriesMap = new LinkedHashMap<>();
-        Set<String> union = new TreeSet<>();
-        double currentProfit = 0;
-        double currentValue = 0;
-        double prevCloseProfit = 0;
-
-        // 并行取各股票分时（每只都有 20s 缓存，重复轮询不会再打远程）
-        Map<String, CompletableFuture<IntradaySeries>> futures = new LinkedHashMap<>();
+        // 3) 汇总成「每只股票」的滚动状态：当前持仓 ∪ 今日有成交
+        Map<String, CodeState> states = new LinkedHashMap<>();
+        Map<String, Integer> curVolMap = new LinkedHashMap<>();
         for (StockPosition p : positions) {
-            futures.put(p.getCode(), CompletableFuture.supplyAsync(
-                    () -> intradayQuotationService.fetch(p.getCode(), preferBeforeDay), fetchPool));
+            curVolMap.put(p.getCode(), p.getVol() == null ? 0 : p.getVol());
+            CodeState st = new CodeState();
+            st.code = p.getCode();
+            st.curVol = p.getVol() == null ? 0 : p.getVol();
+            st.cost = p.getCost() == null ? 0 : p.getCost().doubleValue();
+            states.put(p.getCode(), st);
+        }
+        for (TradeDetail td : todayTrades) {
+            String code = td.getCode();
+            if (!states.containsKey(code)) {
+                // 今天已清仓的股票（不在当前持仓里）：也要算进当日盈亏
+                CodeState st = new CodeState();
+                st.code = code;
+                st.curVol = 0;
+                st.cost = 0;
+                states.put(code, st);
+            }
+            states.get(code).trades.add(td);
+        }
+        for (CodeState st : states.values()) {
+            st.trades.sort(Comparator.comparing(t -> t.getTradeTime() == null ? new Date(0) : t.getTradeTime()));
+            int bought = 0;
+            int sold = 0;
+            for (TradeDetail td : st.trades) {
+                int v = td.getVol() == null ? 0 : td.getVol();
+                if (Boolean.TRUE.equals(td.getOpt())) {
+                    bought += v;
+                } else {
+                    sold += v;
+                }
+            }
+            // 昨收持仓 = 当前持仓 − 今日买入 + 今日卖出
+            st.prevVol = Math.max(0, (curVolMap.getOrDefault(st.code, 0)) - bought + sold);
         }
 
-        for (StockPosition p : positions) {
+        // 4) 并行取分时
+        Map<String, CompletableFuture<IntradaySeries>> futures = new LinkedHashMap<>();
+        for (CodeState st : states.values()) {
+            futures.put(st.code, CompletableFuture.supplyAsync(
+                    () -> intradayQuotationService.fetch(st.code, preferBeforeDay), fetchPool));
+        }
+        Set<String> union = new TreeSet<>();
+        for (CodeState st : states.values()) {
             IntradaySeries series;
             try {
-                series = futures.get(p.getCode()).join();
+                series = futures.get(st.code).join();
             } catch (Exception e) {
                 series = null;
             }
-            if (series == null || (!series.isAvailable() && series.getPreClose() <= 0)) {
-                vo.getMissing().add(p.getCode());
-                if (series == null) {
-                    series = new IntradaySeries();
-                    series.setCode(p.getCode());
-                    series.setAvailable(false);
-                }
-                // 拿不到昨收时退化为成本价（此时当日盈亏恒为 0，但当前盈亏仍按成本算）
-                if (series.getPreClose() <= 0) {
-                    series.setPreClose(p.getCost() == null ? 0 : p.getCost().doubleValue());
-                }
+            if (series == null) {
+                series = new IntradaySeries();
+                series.setCode(st.code);
             }
-            // 盘中但接口还没返回今天的分钟线 → 用「上一交易日收盘」当今天的昨收，
-            // 并清空旧日期的点，避免昨天的曲线接到今天后面
-            if (liveDay && !today.equals(series.getDay())) {
-                double prevClose = intradayQuotationService.previousTradingClose(p.getCode(), today);
-                if (prevClose <= 0) {
-                    prevClose = series.latestPrice();
-                }
+            // 盘中但接口还没返回今天的分钟线 → 用「上一交易日收盘」当今天的昨收
+            if (liveDay && series.getDay() != null && !today.equals(series.getDay())) {
+                double prevClose = intradayQuotationService.previousTradingClose(st.code, today);
                 series.getTimes().clear();
                 series.getPrices().clear();
-                series.setPreClose(prevClose);
+                series.setPreClose(prevClose > 0 ? prevClose : series.latestPrice());
                 series.setDay(today);
             }
-
-            seriesMap.put(p.getCode(), series);
+            st.series = series;
+            st.preClose = series.getPreClose();
+            if (!series.isAvailable() && st.prevVol > 0) {
+                vo.getMissing().add(st.code);
+            }
             union.addAll(series.getTimes());
-
-            int vol = p.getVol() == null ? 0 : p.getVol();
-            double preClose = series.getPreClose();
-            double latest = series.latestPrice();
-            double cost = p.getCost() == null ? 0 : p.getCost().doubleValue();
-
-            currentValue += latest * vol;
-            currentProfit += (latest - cost) * vol;
-            prevCloseProfit += (preClose - cost) * vol;
-            vo.getPrices().put(p.getCode(), round(latest));
         }
 
-        // 取到的分时可能来自上一交易日（未开盘/休市）
-        for (IntradaySeries s : seriesMap.values()) {
-            if (s.getDay() != null) {
-                vo.setDay(s.getDay());
+        // 5) 当前市值 / 当前盈亏（只统计还在持仓的）
+        double currentValue = 0;
+        double currentProfit = 0;
+        for (StockPosition p : positions) {
+            CodeState st = states.get(p.getCode());
+            double latest = st.series == null ? st.preClose : st.series.latestPrice();
+            int vol = p.getVol() == null ? 0 : p.getVol();
+            double cost = p.getCost() == null ? 0 : p.getCost().doubleValue();
+            currentValue += latest * vol;
+            currentProfit += (latest - cost) * vol;
+            vo.getPrices().put(p.getCode(), round(latest));
+        }
+        vo.setCurrentMarketValue(round(currentValue));
+        vo.setCurrentProfit(round(currentProfit));
+
+        // 6) 取到的分时可能来自上一交易日（未开盘/休市）
+        for (CodeState st : states.values()) {
+            if (st.series != null && st.series.getDay() != null) {
+                vo.setDay(st.series.getDay());
                 break;
             }
         }
         vo.setToday(vo.getDay().equals(today));
-
-        vo.setCurrentMarketValue(round(currentValue));
-        vo.setCurrentProfit(round(currentProfit));
-        vo.setPrevCloseProfit(round(prevCloseProfit));
 
         if (union.isEmpty()) {
             vo.setDayProfit(0);
             return vo;
         }
 
-        // 2) 按时间轴推进：每只股票用「最近一次价格」
-        List<String> times = new ArrayList<>(union);
-        Map<String, Integer> cursor = new HashMap<>();
-        Map<String, Double> lastPrice = new HashMap<>();
-        for (Map.Entry<String, IntradaySeries> e : seriesMap.entrySet()) {
-            cursor.put(e.getKey(), 0);
-            lastPrice.put(e.getKey(), e.getValue().getPreClose());
+        // 7) 按时间轴滚动计算
+        for (CodeState st : states.values()) {
+            st.reset();
         }
-
-        int volTotal = positions.stream().mapToInt(p -> p.getVol() == null ? 0 : p.getVol()).sum();
-        log.debug("[分时盈亏] {} 个时间点，{} 只股票，总持仓 {}", times.size(), positions.size(), volTotal);
-
-        for (String time : times) {
+        for (String time : union) {
             double profit = 0;
-            for (StockPosition p : positions) {
-                String code = p.getCode();
-                IntradaySeries s = seriesMap.get(code);
-                int idx = cursor.getOrDefault(code, 0);
-                while (idx < s.size() && s.getTimes().get(idx).compareTo(time) <= 0) {
-                    lastPrice.put(code, s.getPrices().get(idx));
-                    idx++;
-                }
-                cursor.put(code, idx);
-                int vol = p.getVol() == null ? 0 : p.getVol();
-                profit += (lastPrice.get(code) - s.getPreClose()) * vol;
+            for (CodeState st : states.values()) {
+                st.advanceTo(time);
+                profit += st.dayProfitAt();
             }
             vo.getTimes().add(time);
             vo.getProfits().add(round(profit));
         }
-
-        // 2.1) 盘中：用秒级快照把「当前这一刻」补上（东财分钟线最多 1 分钟一次）
-        if (liveDay) {
-            applyRealtime(vo, positions, seriesMap, today);
-        }
-
         vo.setDayProfit(vo.getProfits().get(vo.getProfits().size() - 1));
 
-        if (vo.getMissing().size() == positions.size()) {
+        // 8) 盘中：用秒级快照把「当前这一刻」补上
+        if (liveDay) {
+            applyRealtime(vo, states, today);
+        }
+
+        if (vo.getMissing().size() == states.size()) {
             vo.setStatus("NO_DATA");
         }
         return vo;
     }
 
-    private static double round(double v) {
-        return Math.round(v * 100) / 100.0;
-    }
-
     /**
-     * 实时覆盖：把腾讯快照的最新价当成「当前分钟」的点。
-     *
-     * - 快照时间与最后一个分钟点同一分钟 → 替换该点（避免出现两个 09:31）
-     * - 否则追加一个新点
-     * - 快照不是今天的（休市/跨日）→ 直接跳过
+     * 实时覆盖：把腾讯快照的最新价当成「当前分钟」的点，成交也推进到同一时刻。
      */
-    private void applyRealtime(IntradayProfitVO vo, List<StockPosition> positions,
-                               Map<String, IntradaySeries> seriesMap, String today) {
-        List<String> codes = new ArrayList<>();
-        for (StockPosition p : positions) {
-            codes.add(p.getCode());
+    private void applyRealtime(IntradayProfitVO vo, Map<String, CodeState> states, String today) {
+        List<String> codes = new ArrayList<>(states.keySet());
+        if (codes.isEmpty()) {
+            return;
         }
         Map<String, RealtimeQuoteService.Snapshot> snaps;
         try {
@@ -238,7 +343,6 @@ public class IntradayProfitService {
             return;
         }
 
-        // 全是今天的数据才覆盖（休市时快照仍是上一个交易日）
         boolean anyToday = false;
         String minute = null;
         for (RealtimeQuoteService.Snapshot s : snaps.values()) {
@@ -253,26 +357,37 @@ public class IntradayProfitService {
             return;
         }
 
+        double profit = 0;
+        for (CodeState st : states.values()) {
+            // 先按分钟线推进（消费 ≤ minute 的成交与行情），再用快照价覆盖 —
+            // 顺序反了的话 advanceTo 会用旧的分钟线价格把快照价冲掉
+            st.advanceTo(minute);
+            RealtimeQuoteService.Snapshot s = snaps.get(st.code);
+            if (s != null && s.getPrice() > 0) {
+                st.lastPrice = s.getPrice();
+            }
+            profit += st.dayProfitAt();
+            if (st.curVol > 0) {
+                vo.getPrices().put(st.code, round(st.lastPrice));
+            }
+        }
+
+        // 当前市值/当前盈亏按快照价重算（只含仍在持仓的）
+        double currentValue = 0;
+        double currentProfit = 0;
+        for (CodeState st : states.values()) {
+            if (st.curVol <= 0) {
+                continue;
+            }
+            currentValue += st.lastPrice * st.curVol;
+            currentProfit += (st.lastPrice - st.cost) * st.curVol;
+        }
+        vo.setCurrentMarketValue(round(currentValue));
+        vo.setCurrentProfit(round(currentProfit));
+
         List<String> times = vo.getTimes();
         List<Double> profits = vo.getProfits();
         boolean sameMinute = !times.isEmpty() && times.get(times.size() - 1).equals(minute);
-
-        double profit = 0;
-        double curProfit = 0;
-        double curValue = 0;
-        for (StockPosition p : positions) {
-            RealtimeQuoteService.Snapshot s = snaps.get(p.getCode());
-            IntradaySeries series = seriesMap.get(p.getCode());
-            double preClose = series == null ? 0 : series.getPreClose();
-            double price = s != null ? s.getPrice() : (series == null ? 0 : series.latestPrice());
-            int vol = p.getVol() == null ? 0 : p.getVol();
-            double cost = p.getCost() == null ? 0 : p.getCost().doubleValue();
-            profit += (price - preClose) * vol;
-            curProfit += (price - cost) * vol;
-            curValue += price * vol;
-            vo.getPrices().put(p.getCode(), round(price));
-        }
-
         if (sameMinute) {
             profits.set(profits.size() - 1, round(profit));
         } else {
@@ -280,8 +395,6 @@ public class IntradayProfitService {
             profits.add(round(profit));
         }
         vo.setDayProfit(round(profit));
-        vo.setCurrentProfit(round(curProfit));
-        vo.setCurrentMarketValue(round(curValue));
         vo.setToday(true);
         vo.setDay(today);
         for (RealtimeQuoteService.Snapshot s : snaps.values()) {
@@ -290,5 +403,21 @@ public class IntradayProfitService {
                 break;
             }
         }
+    }
+
+    /** 今日全部成交 */
+    private List<TradeDetail> loadTodayTrades(String today) {
+        try {
+            Date start = Timestamp.valueOf(LocalDateTime.parse(today + "T00:00:00"));
+            List<TradeDetail> list = tradeDetailMapper.getTradesAfterDay(start);
+            return list == null ? new ArrayList<>() : list;
+        } catch (Exception e) {
+            log.warn("[分时盈亏] 读取今日成交失败: {}", e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    private static double round(double v) {
+        return Math.round(v * 100) / 100.0;
     }
 }

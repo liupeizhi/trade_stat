@@ -431,7 +431,9 @@ export default function Current() {
               )}
               <span>更新于 {intraday?.updatedAt ?? '—'}</span>
             </div>
-            <div className="mt-0.5">按当前持仓测算，不含今日买卖已实现盈亏</div>
+            <div className="mt-0.5" title="期末持仓市值 − 昨收持仓市值 − 今日买入 + 今日卖出（含费用）">
+              含今日买卖已实现盈亏
+            </div>
           </div>
         </div>
 
