@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   Palette,
   Calculator,
+  Star,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -49,6 +50,7 @@ const NAV = [
     group: '系统设置',
     items: [
       { to: '/settings/compute', label: '交易计算', icon: Calculator },
+      { to: '/settings/score', label: '评分管理', icon: Star },
     ],
   },
 ]

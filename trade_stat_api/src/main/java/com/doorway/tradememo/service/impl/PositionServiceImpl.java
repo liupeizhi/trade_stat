@@ -396,6 +396,9 @@ public class PositionServiceImpl implements IPositionService {
 
             TradeDetailVO tradeDetailVO = new TradeDetailVO();
             tradeDetailVO.setTerm(stockProfit.getTerm());
+            if (stockProfit.getScore() != null) {
+                tradeDetailVO.setScore(stockProfit.getScore().doubleValue());
+            }
             tradeDetailVO.setCode(stockProfit.getCode());
             tradeDetailVO.setCount(stockProfit.getTradeCount());
             tradeDetailVO.setOpenTime(stockProfit.getOpenTime());

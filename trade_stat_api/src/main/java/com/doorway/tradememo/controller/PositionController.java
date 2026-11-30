@@ -10,6 +10,7 @@ import com.doorway.tradememo.resp.PageResponse;
 import com.doorway.tradememo.service.IPositionService;
 import com.doorway.tradememo.service.impl.HistoryScoreService;
 import com.doorway.tradememo.service.impl.IntradayProfitService;
+import com.doorway.tradememo.service.impl.ScoreBatchService;
 import com.doorway.tradememo.vo.HistoryScoreVO;
 import com.doorway.tradememo.vo.IntradayProfitVO;
 import io.swagger.annotations.Api;
@@ -42,6 +43,9 @@ public class PositionController {
     @Autowired
     private HistoryScoreService historyScoreService;
 
+    @Autowired
+    private ScoreBatchService scoreBatchService;
+
     /**
      * 查询当前仓位
      *
@@ -65,6 +69,50 @@ public class PositionController {
     public CommonResponse<HistoryScoreVO> historyScore(@RequestParam("code") String code,
                                                        @RequestParam("term") String term) {
         return new CommonResponse<>(historyScoreService.score(code, term));
+    }
+
+    /**
+     * 提交批量评分任务（异步，前端轮询 /position/score/progress）。
+     *
+     * @param mode all=全部重算 / missing=只算缺失或口径过期 / recent=近 N 天
+     */
+    @ApiOperation(value = "批量评分（异步）")
+    @PostMapping("/score/async")
+    public CommonResponse<ComputeProgress> submitScore(
+            @RequestParam(value = "mode", defaultValue = "missing") String mode,
+            @RequestParam(value = "days", required = false, defaultValue = "90") Integer days) {
+        if (scoreBatchService.isRunning()) {
+            CommonResponse<ComputeProgress> resp = new CommonResponse<>(scoreBatchService.getProgress());
+            resp.setCode(2);
+            resp.setMessage("已有评分任务在执行，请等待完成");
+            return resp;
+        }
+        return new CommonResponse<>(scoreBatchService.submit(mode, days));
+    }
+
+    @ApiOperation(value = "查询评分任务进度")
+    @GetMapping("/score/progress")
+    public CommonResponse<ComputeProgress> scoreProgress() {
+        return new CommonResponse<>(scoreBatchService.getProgress());
+    }
+
+    /** 单笔重新评分并写库（历史清仓弹窗里的「重算」按钮） */
+    @ApiOperation(value = "单笔重新评分")
+    @PostMapping("/score/recalculate")
+    public CommonResponse<HistoryScoreVO> recalculateScore(@RequestParam("code") String code,
+                                                           @RequestParam("term") String term) {
+        HistoryScoreVO vo = historyScoreService.score(code, term);
+        if (vo == null) {
+            CommonResponse<HistoryScoreVO> resp = new CommonResponse<>(null);
+            resp.setCode(2);
+            resp.setMessage("未找到该笔记录");
+            return resp;
+        }
+        com.doorway.tradememo.domain.StockHistoryPosition h = new com.doorway.tradememo.domain.StockHistoryPosition();
+        h.setCode(code);
+        h.setTerm(term);
+        scoreBatchService.scoreOne(h);
+        return new CommonResponse<>(vo);
     }
 
     @ApiOperation(value = "获取当前仓位")

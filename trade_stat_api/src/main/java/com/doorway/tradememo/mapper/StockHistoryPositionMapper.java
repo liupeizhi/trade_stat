@@ -54,6 +54,29 @@ public interface StockHistoryPositionMapper extends BaseMapper<StockHistoryPosit
     @Select("select max(close_time) from stock_history_position where code=#{code}")
     Date getLastCloseTime(@Param("code") String code);
 
+    /** 写入评分结果 */
+    @org.apache.ibatis.annotations.Update(
+            "update stock_history_position set score=#{score}, score_detail=#{detail}, "
+                    + "score_version=#{version}, scored_at=now() where code=#{code} and term=#{term}")
+    int updateScore(@Param("code") String code,
+                    @Param("term") String term,
+                    @Param("score") java.math.BigDecimal score,
+                    @Param("detail") String detail,
+                    @Param("version") String version);
+
+    /** 未评分 / 口径过期的记录 */
+    @Select("select * from stock_history_position where score is null or score_version is null "
+            + "or score_version <> #{version} order by close_time desc")
+    List<StockHistoryPosition> findUnscored(@Param("version") String version);
+
+    /** 指定平仓日的记录（收盘后自动评分用） */
+    @Select("select * from stock_history_position where date_format(close_time,'%Y-%m-%d') = #{day}")
+    List<StockHistoryPosition> getByCloseDay(@Param("day") String day);
+
+    /** 全部记录（手动全量重算用；注意 XML 里已有 getAll，避免重名） */
+    @Select("select * from stock_history_position order by close_time desc")
+    List<StockHistoryPosition> getAllForScore();
+
     /** 全部清仓记录的盈亏（用于计算「绝对盈亏」的历史分位） */
     @Select("select profit from stock_history_position where profit is not null")
     List<java.math.BigDecimal> getAllProfits();

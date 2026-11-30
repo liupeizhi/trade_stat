@@ -29,6 +29,8 @@ public class TradeDetailVO  {
     private Integer count;
     private Double profit;
     private Double profitRate;
+    /** 交易评分 0-100（v2 口径），未评分为 null */
+    private Double score;
     private List<TradeDetail> details;
 
 

@@ -59,6 +59,18 @@ public class StockHistoryPosition implements Serializable {
     /** trade_count : 交易次数**/
     private Integer tradeCount;
 
+    /** 交易评分 0-100（v2 口径），未评分为 null */
+    private java.math.BigDecimal score;
+
+    /** 六维得分与指标明细（JSON 字符串） */
+    private String scoreDetail;
+
+    /** 评分口径版本 */
+    private String scoreVersion;
+
+    /** 评分时间 */
+    private Date scoredAt;
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder();

@@ -17,11 +17,16 @@
         <result column="open_time" property="openTime" jdbcType="TIMESTAMP" />
         <result column="close_time" property="closeTime" jdbcType="TIMESTAMP" />
         <result column="trade_count" property="tradeCount" jdbcType="INTEGER" />
+        <result column="score" property="score" jdbcType="DECIMAL" />
+        <result column="score_detail" property="scoreDetail" jdbcType="VARCHAR" />
+        <result column="score_version" property="scoreVersion" jdbcType="VARCHAR" />
+        <result column="scored_at" property="scoredAt" jdbcType="TIMESTAMP" />
     </resultMap>
     
     <sql id="Base_Column_List" >
         id, user_id, code, profit, term, tenant_id, created_time, updated_time, expend, income, 
-        profit_rate, hold_time, open_time, close_time, trade_count
+        profit_rate, hold_time, open_time, close_time, trade_count,
+        score, score_detail, score_version, scored_at
     </sql>
 
     <select id="queryAndOrder" resultMap="BaseResultMap" parameterType="java.lang.String" >

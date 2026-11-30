@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { api, type HistoryPosition, type TradeDetail } from '@/lib/api'
 import { QK, type HistoryQuery } from '@/lib/queryKeys'
 import { fmtMoney, fmtVolume } from '@/lib/format'
+import { cn } from '@/lib/cn'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Table, type Column } from '@/components/Table'
 import { StockSearch } from '@/components/StockSearch'
@@ -33,6 +34,7 @@ const SORT_FIELD_MAP: Record<string, string> = {
   expend: 'expend',
   income: 'income',
   count: 'trade_count',
+  score: 'score',
 }
 
 /** 展开行：该笔持仓的全部成交明细 */
@@ -214,6 +216,30 @@ export default function History() {
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.income)}</span>,
         rowKey: (r) => `${r.code}${r.openTime}`,
+      },
+      {
+        key: 'score',
+        title: '评分',
+        width: 90,
+        numeric: true,
+        sortable: true,
+        render: (r) => {
+          const v = r.score
+          if (v == null) {
+            return <span className="text-[12px] text-muted">待评分</span>
+          }
+          return (
+            <span
+              className={cn(
+                'num whitespace-nowrap font-medium',
+                v >= 80 ? 'text-bull' : v >= 60 ? 'text-warning' : 'text-bear',
+              )}
+            >
+              {v.toFixed(1)}
+            </span>
+          )
+        },
+        rowKey: (r) => r.code,
       },
       {
         key: 'count',

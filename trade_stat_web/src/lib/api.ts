@@ -192,6 +192,8 @@ export interface HistoryPosition {
   count: number
   profit: number
   profitRate: number
+  /** 交易评分（v2 口径），未评分为 null */
+  score?: number | null
   details?: TradeDetail[]
 }
 
@@ -514,6 +516,25 @@ export const api = {
 
   // 评分
   tradeScoreStats: () => request<TradeScoreStats>('trade_score/get_stats'),
+
+  // 批量评分（异步任务）
+  scoreAsync: (mode: 'all' | 'missing' | 'recent', days?: number) => {
+    const qs = new URLSearchParams({ mode })
+    if (days) qs.append('days', String(days))
+    return request<ComputeProgress>(`position/score/async?${qs.toString()}`, {
+      method: 'POST',
+      quiet: true,
+      timeoutMs: 30_000,
+    })
+  },
+  scoreProgress: () =>
+    request<ComputeProgress>('position/score/progress', { quiet: true, timeoutMs: 10_000 }),
+  /** 单笔重算并写库 */
+  recalculateScore: (code: string, term: string) =>
+    request<HistoryScore>(
+      `position/score/recalculate?code=${encodeURIComponent(code)}&term=${encodeURIComponent(term)}`,
+      { method: 'POST', timeoutMs: 30_000 },
+    ),
 
   // 历史清仓交易评分
   historyScore: (code: string, term: string) =>

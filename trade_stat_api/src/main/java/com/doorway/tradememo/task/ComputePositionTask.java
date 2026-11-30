@@ -2,6 +2,7 @@ package com.doorway.tradememo.task;
 
 import com.doorway.tradememo.service.IPositionService;
 import com.doorway.tradememo.service.IStockQuotationService;
+import com.doorway.tradememo.service.impl.ScoreBatchService;
 import com.doorway.tradememo.utils.DateUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,9 @@ public class ComputePositionTask {
     @Autowired
     private IStockQuotationService stockQuotationService;
 
+    @Autowired
+    private ScoreBatchService scoreBatchService;
+
     @Scheduled(cron = "0 10 15 * * MON-FRI")
     public void computeTodayPosition() {
         String today = DateUtils.parseDateToStr(new Date(), DateUtils.DATE_FORMAT_YYYY_MM_DD);
@@ -51,6 +55,14 @@ public class ComputePositionTask {
             log.info("定时任务：计算完成 {}", today);
         } catch (Exception e) {
             log.error("定时任务：计算失败 {}", today, e);
+        }
+
+        // 持仓算完再评分：当日清仓的记录此时已经写入 stock_history_position，
+        // 且价格已是收盘价，评分不会随盘中波动漂移
+        try {
+            scoreBatchService.scoreAfterClose(today);
+        } catch (Exception e) {
+            log.error("定时任务：收盘后评分失败 {}", today, e);
         }
     }
 
