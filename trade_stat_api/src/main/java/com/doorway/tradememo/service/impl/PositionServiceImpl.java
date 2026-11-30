@@ -61,6 +61,9 @@ public class PositionServiceImpl implements IPositionService {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
+    private StockHistoryPositionMapper historyPositionMapper;
+
 
     @SuppressWarnings("null")
     @Override
@@ -73,29 +76,15 @@ public class PositionServiceImpl implements IPositionService {
             
             List<TradeDetail> tradeDetails = tradeDetailMapper.getByCode(stockPosition.getCode());
 
-            // 找出最大的term值
-            String maxTerm = null;
-            for (TradeDetail detail : tradeDetails) {
-                if (detail.getTerm() != null) {
-                    if (maxTerm == null || detail.getTerm().compareTo(maxTerm) > 0) {
-                        maxTerm = detail.getTerm();
-                    }
-                }
-            }
+            // 上次清仓时间：以「清仓记录表」为准。
+            // 旧实现是从交易的 term 标记反推，但 term 是历史遗留字段——
+            // 曾经误判过一次清仓就会永久留下标记（002298 的 2026-05-20 就是这样，
+            // 实际持仓从未归零），导致成本、建仓时间全部错位。
+            Date lastClearTime = historyPositionMapper.getLastCloseTime(stockPosition.getCode());
 
-            // 上次清仓时间：term为最大值的记录中的最新交易时间
-            // 建仓时间：term为空的记录中的最早交易时间
-            Date lastClearTime = null;
+            // 建仓时间：term为空的最早交易时间（= 当前持仓周期的第一笔）
             Date buildPositionTime = null;
-
             for (TradeDetail detail : tradeDetails) {
-                // 计算上次清仓时间：term为最大值的最新交易时间
-                if (maxTerm != null && maxTerm.equals(detail.getTerm())) {
-                    if (lastClearTime == null || detail.getTradeTime().after(lastClearTime)) {
-                        lastClearTime = detail.getTradeTime();
-                    }
-                }
-                // 计算建仓时间：term为空的最早交易时间
                 if (detail.getTerm() == null) {
                     if (buildPositionTime == null || detail.getTradeTime().before(buildPositionTime)) {
                         buildPositionTime = detail.getTradeTime();
@@ -104,69 +93,16 @@ public class PositionServiceImpl implements IPositionService {
             }
             stockPosition.setLastClearTime(lastClearTime);
             stockPosition.setBuildPositionTime(buildPositionTime);
-            
-            // 计算当前成本，使用lastClearTime下一天的零点零分1秒作为开始时间
-            Date nextDayStart = null;
-            if (lastClearTime != null) {
-                Calendar calendar = Calendar.getInstance();
-                calendar.setTime(lastClearTime);
-                calendar.add(Calendar.DAY_OF_YEAR, 1);
-                calendar.set(Calendar.HOUR_OF_DAY, 0);
-                calendar.set(Calendar.MINUTE, 0);
-                calendar.set(Calendar.SECOND, 1);
-                calendar.set(Calendar.MILLISECOND, 0);
-                nextDayStart = calendar.getTime();
-            }
-            BigDecimal currentCost = calculateCurrentCost(stockPosition.getCode(), nextDayStart);
-            stockPosition.setCurrentCost(currentCost);
+
+            // 当前成本直接取计算任务产出的 stock_position.cost
+            // （= stock_position_day.avg_cost，按持仓周期累计的加权成本）。
+            // 旧实现按「上次清仓之后重新累加」计算，既依赖不可靠的 term 标记，
+            // 卖出金额还错把手续费加了回去。
+            stockPosition.setCurrentCost(stockPosition.getCost());
         }
         return stockPositions;
     }
     
-    /**
-     * 计算当前成本
-     * @param code 股票代码
-     * @param lastClearTime 上次清仓时间
-     * @return 当前成本
-     */
-    private BigDecimal calculateCurrentCost(String code, Date lastClearTime) {
-        List<TradeDetail> tradeDetails;
-        if (lastClearTime != null) {
-            tradeDetails = tradeDetailMapper.getTradesAfterDayAndCode(lastClearTime, code);
-        } else {
-            tradeDetails = tradeDetailMapper.getByCode(code);
-        }
-        
-        BigDecimal buyAmount = BigDecimal.ZERO; // 买入总金额（含手续费）
-        BigDecimal sellAmount = BigDecimal.ZERO; // 卖出总金额（含税费和手续费）
-        int buyVol = 0; // 买入总数量
-        int sellVol = 0; // 卖出总数量
-        
-        for (TradeDetail detail : tradeDetails) {
-            if (detail.getOpt()) { // 买入
-                BigDecimal amount = detail.getPrice().multiply(BigDecimal.valueOf(detail.getVol()));
-                BigDecimal fee = detail.getCommission().add(detail.getTransFee());
-                buyAmount = buyAmount.add(amount).add(fee);
-                buyVol += detail.getVol();
-            } else { // 卖出
-                BigDecimal amount = detail.getPrice().multiply(BigDecimal.valueOf(detail.getVol()));
-                BigDecimal fee = detail.getCommission().add(detail.getTax()).add(detail.getTransFee());
-                sellAmount = sellAmount.add(amount).add(fee);
-                sellVol += detail.getVol();
-            }
-        }
-        
-        int netVol = buyVol - sellVol;
-        if (netVol <= 0) {
-            return BigDecimal.ZERO;
-        }
-        
-        BigDecimal netAmount = buyAmount.subtract(sellAmount);
-        log.info("计算当前成本，股票代码：{}，上次清仓时间：{}，买入总金额：{}，卖出总金额：{}，买入总数量：{}，卖出总数量：{}，净数量：{}，净金额：{}",
-                code, lastClearTime, buyAmount, sellAmount, buyVol, sellVol, netVol, netAmount);
-        return netAmount.divide(BigDecimal.valueOf(netVol), 2, BigDecimal.ROUND_HALF_UP);
-    }
-
     @Override
     public void computeAllDayPosition() {
         computeAllDayPosition(ComputeProgressListener.NOOP, null);

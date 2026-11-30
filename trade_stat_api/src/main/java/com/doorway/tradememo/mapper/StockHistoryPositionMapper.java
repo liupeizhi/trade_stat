@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.springframework.stereotype.Component;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +46,13 @@ public interface StockHistoryPositionMapper extends BaseMapper<StockHistoryPosit
 
     @Select("select * from stock_history_position where code=#{code}")
     List<StockHistoryPosition> getByCode(@Param("code") String code);
+
+    /**
+     * 最近一次真实清仓时间（清仓记录表里该股票的最大 close_time）。
+     * 没有记录说明这个持仓周期从未清过仓。
+     */
+    @Select("select max(close_time) from stock_history_position where code=#{code}")
+    Date getLastCloseTime(@Param("code") String code);
 
     @Select("select * from stock_history_position where date_format(close_time,'%Y-%m-%d')<=#{day}")
     List<StockHistoryPosition> getBeforeDay(@Param("day") String day);
