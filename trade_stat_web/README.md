@@ -214,6 +214,27 @@ src/
 提交后调用的 `/position/compute?start=今天` 在**非交易日（周末/节假日）不会更新持仓**，
 因为后端按交易日匹配行情。旧版同样使用今天的日期，行为完全一致。
 
+### 表格排序
+
+表头可排序列：**市值 / 当前成本 / 当前盈亏比例 / 当前盈亏金额 / 当前价格**。
+
+之前点表头没反应 —— `Current.tsx` 给 `Table` 传的是 `sortField={undefined} sortOrder={null}`，
+且没接 `onSortChange`，而 `Table` 的 `handleSort` 有一句 `if (!col.sortable || !onSortChange) return`，
+所以点击直接被忽略（组件本身不做排序，需要调用方排好数据）。
+
+现在页面内自己做本地排序（持仓只有几只，不需要服务端）：
+
+```tsx
+const [sort, setSort] = useState({ field: '', order: null })
+const sortedRows = useMemo(() => {
+  if (!sort.field || !sort.order) return rows
+  const dir = sort.order === 'ascend' ? 1 : -1
+  return [...rows].sort((a, b) => (sortValue(a, sort.field) - sortValue(b, sort.field)) * dir)
+}, [rows, sort])
+```
+
+点击顺序：降序 → 升序 → 取消；排序在行情每 5 秒刷新后依然保持（按最新价重排）。
+
 ### 当日盈亏面板 + 分时盈亏曲线
 
 页面最上方是一块「当日盈亏」面板，下面紧跟当天（或最近交易日）的分钟级盈亏曲线，

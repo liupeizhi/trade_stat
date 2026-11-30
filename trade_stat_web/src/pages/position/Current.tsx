@@ -109,6 +109,37 @@ export default function Current() {
     })
   }, [positions, livePrices])
 
+  // ===== 表格排序（数据量小，直接本地排序）=====
+  const [sort, setSort] = useState<{ field: string; order: 'ascend' | 'descend' | null }>({
+    field: '',
+    order: null,
+  })
+
+  /** 可排序列的取值 */
+  const sortValue = (r: Row, field: string): number => {
+    switch (field) {
+      case 'price':
+        return r.price ?? 0
+      case 'marketValue':
+        return r.marketValue
+      case 'currentCost':
+        return r.currentCost ?? r.cost ?? 0
+      case 'profitRate':
+        return r.profitRate
+      case 'profit':
+        return r.profit
+      default:
+        return 0
+    }
+  }
+
+  const sortedRows = useMemo(() => {
+    if (!sort.field || !sort.order) return rows
+    const dir = sort.order === 'ascend' ? 1 : -1
+    return [...rows].sort((a, b) => (sortValue(a, sort.field) - sortValue(b, sort.field)) * dir)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, sort])
+
   // ===== 底部汇总 =====
   const totals = useMemo(() => {
     let marketValue = 0
@@ -433,11 +464,12 @@ export default function Current() {
         ) : (
           <Table
             columns={columns}
-            data={rows}
+            data={sortedRows}
             empty="当前没有持仓"
             page={undefined}
-            sortField={undefined}
-            sortOrder={null}
+            sortField={sort.field}
+            sortOrder={sort.order}
+            onSortChange={(field, order) => setSort({ field: order ? field : '', order })}
           />
         )}
       </div>
