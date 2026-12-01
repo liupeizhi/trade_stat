@@ -33,9 +33,11 @@ describe('当前持仓周期过滤（只保留最近一次建仓之后）', () =
     expect(sliceSinceLastClear(input)).toHaveLength(2)
   })
 
-  it('只剩清仓点之后为空时安全返回空数组', () => {
+  it('末尾是清仓点时保留这一轮（清仓当天仍显示在当前持仓）', () => {
+    // 旧行为是切出空数组；但清仓当天股票仍在当前持仓里，
+    // 空数组会导致 K 线一个标记都没有（大金重工 2026-12-01）
     const input = [pt('2026-01-01', 'B'), pt('2026-01-02', 'C')]
-    expect(sliceSinceLastClear(input)).toEqual([])
+    expect(sliceSinceLastClear(input).map((p) => p.day)).toEqual(['2026-01-01', '2026-01-02'])
   })
 
   it('空数组安全', () => {
@@ -73,6 +75,28 @@ describe('建仓点标记（O）', () => {
     expect(pointColor('B', colors)).toBe('#red')
     expect(pointColor('S', colors)).toBe('#green')
     expect(POINT_LABEL.O).toBe('建仓')
+  })
+})
+
+describe('sliceSinceLastClear：清仓当天仍展示本轮', () => {
+  const p = (day: string, name: string) => ({ day, name, price: 10, vol: 100, tradeDetails: [] })
+
+  it('末尾是 C（当天刚清仓）时，保留这一轮', () => {
+    const pts = [p('2026-11-25', 'B'), p('2026-11-27', 'S'), p('2026-12-01', 'C')]
+    const out = sliceSinceLastClear(pts)
+    expect(out.map((x) => x.day)).toEqual(['2026-11-25', '2026-11-27', '2026-12-01'])
+  })
+
+  it('中途有 C 且后面又有新交易时，只保留新周期', () => {
+    const pts = [p('2026-11-01', 'B'), p('2026-11-05', 'C'), p('2026-11-10', 'B')]
+    const out = sliceSinceLastClear(pts)
+    expect(out.map((x) => x.day)).toEqual(['2026-11-10'])
+  })
+
+  it('连续两轮清仓，只展示最后一轮', () => {
+    const pts = [p('2026-10-01', 'B'), p('2026-10-05', 'C'), p('2026-11-25', 'B'), p('2026-12-01', 'C')]
+    const out = sliceSinceLastClear(pts)
+    expect(out.map((x) => x.day)).toEqual(['2026-11-25', '2026-12-01'])
   })
 })
 

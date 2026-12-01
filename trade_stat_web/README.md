@@ -645,6 +645,20 @@ from stock_history_position where score is not null
 `pointsSource={{ type: 'range', start, end, term }}` → `/trade_details/trade_points?code=&start=&end=&term=`，
 后端已按 `term` 过滤，前端只需标记 O。
 
+### 清仓当天的标记：末尾就是 C 时也要展示
+
+大金重工 2026-12-01 被清仓，当天它仍显示在「当前持仓」里（新规则），但 K 线取点用的是
+`sliceSinceLastClear()` ——「只保留最后一个 C 之后的点」。最后一个点恰好就是当天的 C，
+于是切出空数组，K 线上一个标记都没有。
+
+规则改为：
+
+| 场景 | 取点 |
+|---|---|
+| 没有 C 点 | 全部 |
+| **末尾就是 C（当天刚清仓）** | 展示这一轮（上一个 C 之后 → 末尾） |
+| 中途有 C 且有新交易 | 最后一个 C 之后 |
+
 ### 点标记看明细
 
 点击任意标记弹出「交易详情」：
