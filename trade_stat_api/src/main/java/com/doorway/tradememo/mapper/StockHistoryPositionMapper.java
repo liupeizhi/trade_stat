@@ -47,6 +47,10 @@ public interface StockHistoryPositionMapper extends BaseMapper<StockHistoryPosit
     @Select("select * from stock_history_position where code=#{code}")
     List<StockHistoryPosition> getByCode(@Param("code") String code);
 
+    /** 同一只股票「前一周期」的平仓时间（补标成交用：上一笔平仓之后 → 本次平仓） */
+    @Select("select max(close_time) from stock_history_position where code=#{code} and close_time < #{close}")
+    Date getPrevCloseTime(@Param("code") String code, @Param("close") Date close);
+
     /**
      * 最近一次真实清仓时间（清仓记录表里该股票的最大 close_time）。
      * 没有记录说明这个持仓周期从未清过仓。

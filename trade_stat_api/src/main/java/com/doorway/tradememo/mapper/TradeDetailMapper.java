@@ -159,5 +159,20 @@ public interface TradeDetailMapper extends BaseMapper<TradeDetail, String> {
     @Select("select * from trade_detail where code = #{code} and term = #{term} order by trade_time asc")
     List<TradeDetail> getByCodeAndTerm(@Param("code") String code, @Param("term") String term);
 
+    /**
+     * 给「一个持仓周期内」的全部成交打上 term 标记。
+     *
+     * 计算时只有本轮窗口内读到的成交才会带上 term（增量计算从今天起算时，
+     * 早几天的买入不会被标记），导致历史清仓页按 term 取点取不到 → K 线没有标记。
+     * 这里按 [open, close] 区间整体补标，幂等。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "update trade_detail set term = #{term} "
+                    + "where code = #{code} and trade_time > #{open} and trade_time <= #{close}")
+    int tagTermByRange(@Param("code") String code,
+                       @Param("term") String term,
+                       @Param("open") java.util.Date open,
+                       @Param("close") java.util.Date close);
+
 
 }

@@ -225,6 +225,21 @@ public class PositionServiceImpl implements IPositionService {
                 stockHistoryPositionMapper.saveBatch(
                         stockHistoryPositions.subList(i, Math.min(stockHistoryPositions.size(), i + SAVE_BATCH_SIZE)));
             }
+            // 给整轮成交补打 term 标记：增量计算只读得到窗口内的成交，
+            // 早几天的买入会漏标，历史清仓页按 term 取点就会缺标记
+            for (StockHistoryPosition h : stockHistoryPositions) {
+                if (h.getCode() == null || h.getTerm() == null || h.getCloseTime() == null) {
+                    continue;
+                }
+                // 起点用「上一周期的平仓时间」而不是本周期记录的 open_time：
+                // 增量计算时 open_time 可能取到窗口内的第一笔（比真实建仓晚），
+                // 用上一周期平仓时间才能把整轮成交都标上
+                Date from = historyPositionMapper.getPrevCloseTime(h.getCode(), h.getCloseTime());
+                if (from == null) {
+                    from = new Date(0L);
+                }
+                tradeDetailMapper.tagTermByRange(h.getCode(), h.getTerm(), from, h.getCloseTime());
+            }
         }
         if (!CollectionUtils.isEmpty(stockPositionDayMap)) {
             List<StockPositionDay> all = new ArrayList<>();

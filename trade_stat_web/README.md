@@ -645,6 +645,30 @@ from stock_history_position where score is not null
 `pointsSource={{ type: 'range', start, end, term }}` → `/trade_details/trade_points?code=&start=&end=&term=`，
 后端已按 `term` 过滤，前端只需标记 O。
 
+### 历史清仓取点按 term 过滤 → 必须给「整轮成交」打标记
+
+历史清仓页的 K 线走 `/trade_details/trade_points?code=&term=`，后端按 `term` 字段过滤成交。
+而 `term` 只有在**清仓时**才会写入，且旧实现只标记「本次计算窗口内读到的成交」：
+
+- 增量计算从今天起算 → 只有清仓当天的成交带 term
+- 前几天的买入全是 `term = NULL` → 取点取不到 → K 线上只剩孤零零一个 C
+
+修复：清仓写库后，按 **(上一周期平仓时间, 本次平仓时间]** 区间给整轮成交补标：
+
+```java
+Date from = historyPositionMapper.getPrevCloseTime(code, h.getCloseTime());
+tradeDetailMapper.tagTermByRange(code, h.getTerm(), from, h.getCloseTime());
+```
+
+起点用「上一周期平仓时间」而不是本周期记录的 `open_time` —— 增量计算时 `open_time`
+可能取到窗口内的第一笔（比真实建仓晚）。
+
+验证：全量重算后，**落在已平仓周期内但未标记的成交 = 0**；
+桂林三金（2026-12-01 清仓）的 K 线恢复为 O(11-27) → T(11-30) → C(12-01)。
+
+> 注意：全量重算会重建 `stock_history_position`，新行的 `score` 为空，
+> 需要跑一次「只算缺失」把评分补回来（本次实测 423 笔 / 4 秒）。
+
 ### 清仓当天的标记：末尾就是 C 时也要展示
 
 大金重工 2026-12-01 被清仓，当天它仍显示在「当前持仓」里（新规则），但 K 线取点用的是
