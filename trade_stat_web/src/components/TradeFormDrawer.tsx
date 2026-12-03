@@ -50,6 +50,30 @@ const EMPTY: Omit<FormState, 'opt'> = {
   tax: 0,
 }
 
+/** 默认手续费率：成交额 × 万分之 0.8 */
+const COMMISSION_RATE = 0.8 / 10000
+/** 默认税率（仅买入）：成交额 × 万分之五；卖出默认为 0 */
+const BUY_TAX_RATE = 5 / 10000
+
+const round2 = (v: number) => Math.round(v * 100) / 100
+
+/**
+ * 按「数量 × 价格」重算默认手续费 / 税费。
+ *
+ * 买入：手续费 = 成交额 × 万分之 0.8，税费 = 成交额 × 万分之五
+ * 卖出：手续费 = 成交额 × 万分之 0.8，税费 = 0
+ *
+ * 数量或价格变化时调用；用户单独改过某一项后，下次改价仍会被重算覆盖（按需求「联动」）。
+ */
+function withDefaultFees(f: FormState): FormState {
+  const amount = (f.vol ?? 0) * (f.price ?? 0)
+  return {
+    ...f,
+    commission: round2(amount * COMMISSION_RATE),
+    tax: f.opt ? round2(amount * BUY_TAX_RATE) : 0,
+  }
+}
+
 /**
  * 买入 / 卖出表单抽屉。
  *
@@ -70,15 +94,17 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
   // 打开时重置/预填表单
   useEffect(() => {
     if (!open) return
-    setForm({
-      ...EMPTY,
-      opt: side === 'buy',
-      code: initial?.code ?? '',
-      // 旧版点行内按钮时用「当前时间」，点工具栏按钮时为空
-      tradeTime: initial ? dayjs().format('YYYY-MM-DD HH:mm:ss') : '',
-      vol: initial ? (side === 'sell' ? (initial.vol ?? 10) : 10) : 10,
-      price: initial?.price ?? 0,
-    })
+    setForm(
+      withDefaultFees({
+        ...EMPTY,
+        opt: side === 'buy',
+        code: initial?.code ?? '',
+        // 时间统一默认当前时间（无论从工具栏还是行内按钮打开）
+        tradeTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+        vol: initial ? (side === 'sell' ? (initial.vol ?? 10) : 10) : 10,
+        price: initial?.price ?? 0,
+      }),
+    )
   }, [open, side, initial])
 
   const submit = useMutation({
@@ -170,7 +196,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="数量" required>
         <NumberInput
           value={form.vol}
-          onChange={(v) => setForm((f) => ({ ...f, vol: v }))}
+          onChange={(v) => setForm((f) => withDefaultFees({ ...f, vol: v }))}
           allowDecimal={false}
           min={1}
           max={1_000_000_000}
@@ -185,7 +211,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="价格" required>
         <NumberInput
           value={form.price}
-          onChange={(v) => setForm((f) => ({ ...f, price: v }))}
+          onChange={(v) => setForm((f) => withDefaultFees({ ...f, price: v }))}
           min={0.01}
           max={1_000_000_000}
           step={0.01}
