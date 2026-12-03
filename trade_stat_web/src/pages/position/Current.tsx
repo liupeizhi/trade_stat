@@ -134,9 +134,10 @@ export default function Current() {
   }, [positions, livePrices, intraday?.todayProfits, intraday?.todayProfitRates])
 
   // ===== 表格排序（数据量小，直接本地排序）=====
+  // 默认按市值降序（大仓位在前）
   const [sort, setSort] = useState<{ field: string; order: 'ascend' | 'descend' | null }>({
-    field: '',
-    order: null,
+    field: 'marketValue',
+    order: 'descend',
   })
 
   /** 可排序列的取值 */
