@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Plus, Minus } from 'lucide-react'
@@ -194,6 +194,11 @@ export default function Current() {
   )
 
   // ===== 行内动作 =====
+  const closeTradeDrawer = useCallback(
+    () => setTradeDrawer((s) => ({ ...s, open: false })),
+    [],
+  )
+
   const openTrade = (side: TradeSide, row?: Row) => {
     if (!row) {
       // 工具栏按钮：空白表单
@@ -517,7 +522,7 @@ export default function Current() {
         open={tradeDrawer.open}
         side={tradeDrawer.side}
         initial={tradeDrawer.initial}
-        onClose={() => setTradeDrawer((s) => ({ ...s, open: false }))}
+        onClose={closeTradeDrawer}
         onSuccess={() => {
           // 旧版：计算完成后 reload 表格
           qc.invalidateQueries({ queryKey: QK.currentPositions })

@@ -234,6 +234,41 @@ Y 轴:  300,000.00 / 0.00 / -300,000.00 / ... / -1,500,000.00
 提交后调用的 `/position/compute?start=今天` 在**非交易日（周末/节假日）不会更新持仓**，
 因为后端按交易日匹配行情。旧版同样使用今天的日期，行为完全一致。
 
+### 输入框每敲一下就失焦
+
+现象：买入/卖出抽屉里，输入框填一个字符就丢焦点，必须重新点一下。
+
+根因在 `Drawer` 的聚焦 effect：
+
+```tsx
+// 旧：onClose 在依赖里
+useEffect(() => {
+  const t = setTimeout(() => panelRef.current?.focus(), 30)  // 把焦点抢到抽屉面板
+  ...
+}, [open, onClose])
+```
+
+`onClose` 由父组件以**内联箭头函数**传入（`onClose={() => setTradeDrawer(...)}`），
+父组件每次重渲染都会产生新引用 → effect 重跑 → 30ms 后再次 `focus()` 到面板 div，
+把正在输入的输入框顶掉。
+
+`Modal` 早就踩过这个坑（注释写着"onClose 存 ref，否则 requestAnimationFrame(focusFirst)
+会在每次输入后把焦点抢回"），`Drawer` 漏了。修复：
+
+```tsx
+const onCloseRef = useRef(onClose)
+useEffect(() => { onCloseRef.current = onClose }, [onClose])
+
+useEffect(() => {
+  // ESC 用 onCloseRef.current()
+  ...
+}, [open])   // 依赖只留 open
+```
+
+另外把 `Current` 里的 `onClose` 用 `useCallback` 固定，减少无谓重渲染。
+
+验证：连续输入 3 个字符 × 4 个输入框都保持焦点；焦点保持 12 秒（跨 2 次 5 秒行情刷新）不掉。
+
 ### 买入/卖出表单：数字框可以完全清空
 
 之前把「数量/价格/手续费/税费」里的数字删掉，输入框会立刻回填成 `0`，删不干净。

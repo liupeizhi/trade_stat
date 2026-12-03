@@ -36,22 +36,31 @@ export function Drawer({
 }: DrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null)
 
+  // onClose 存 ref：焦点/ESC 的 effect 只在「打开」时装一次。
+  // 否则父级每次重渲染（onClose 是内联箭头函数时尤其明显）都会重跑 effect，
+  // 30ms 后再次把焦点抢到抽屉面板上 —— 表现就是输入框每敲一下就失焦。
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onCloseRef.current()
     }
     window.addEventListener('keydown', onKey)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    // 打开时把焦点移入抽屉
+    // 只在打开时把焦点移入抽屉
     const t = window.setTimeout(() => panelRef.current?.focus(), 30)
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prevOverflow
       window.clearTimeout(t)
     }
-  }, [open, onClose])
+    // 依赖只留 open：onClose 走 ref
+  }, [open])
 
   if (!open) return null
 
