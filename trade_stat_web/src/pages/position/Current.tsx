@@ -25,6 +25,10 @@ type Row = Position & {
   holdDays: number | null
   /** 当天已清仓（vol = 0），次日会从列表消失 */
   cleared: boolean
+  /** 今日盈亏（含当日买卖已实现） */
+  todayProfit: number | null
+  /** 今日盈亏比例 */
+  todayProfitRate: number | null
 }
 
 const EMPTY_BASE_COST = 0
@@ -112,9 +116,22 @@ export default function Current() {
         ? dayjs().diff(dayjs(p.buildPositionTime), 'day') + 1
         : null
 
-      return { ...p, price, marketValue, profit, profitRate, holdDays, cleared }
+      const todayProfit = intraday?.todayProfits?.[p.code] ?? null
+      const todayProfitRate = intraday?.todayProfitRates?.[p.code] ?? null
+
+      return {
+        ...p,
+        price,
+        marketValue,
+        profit,
+        profitRate,
+        holdDays,
+        cleared,
+        todayProfit,
+        todayProfitRate,
+      }
     })
-  }, [positions, livePrices, intraday?.todayProfits])
+  }, [positions, livePrices, intraday?.todayProfits, intraday?.todayProfitRates])
 
   // ===== 表格排序（数据量小，直接本地排序）=====
   const [sort, setSort] = useState<{ field: string; order: 'ascend' | 'descend' | null }>({
@@ -135,6 +152,10 @@ export default function Current() {
         return r.profitRate
       case 'profit':
         return r.profit
+      case 'todayProfit':
+        return r.todayProfit ?? 0
+      case 'todayProfitRate':
+        return r.todayProfitRate ?? 0
       default:
         return 0
     }
@@ -226,7 +247,7 @@ export default function Current() {
       {
         key: 'name',
         title: '股票名称',
-        width: 110,
+        width: 100,
         fixed: 'left',
         render: (r) => (
           <span className="flex items-center gap-1.5 whitespace-nowrap">
@@ -241,7 +262,7 @@ export default function Current() {
       {
         key: 'code',
         title: '股票代码',
-        width: 100,
+        width: 95,
         fixed: 'left',
         render: (r) => <span className="num whitespace-nowrap text-secondary">{r.code}</span>,
         rowKey: (r) => r.code,
@@ -249,7 +270,7 @@ export default function Current() {
       {
         key: 'price',
         title: '当前价格',
-        width: 100,
+        width: 95,
         numeric: true,
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.price ?? 0)}</span>,
@@ -258,7 +279,7 @@ export default function Current() {
       {
         key: 'vol',
         title: '数量',
-        width: 100,
+        width: 90,
         numeric: true,
         render: (r) => <span className="num">{r.vol}</span>,
         rowKey: (r) => r.code,
@@ -266,7 +287,7 @@ export default function Current() {
       {
         key: 'marketValue',
         title: '市值',
-        width: 130,
+        width: 115,
         numeric: true,
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.marketValue)}</span>,
@@ -286,7 +307,7 @@ export default function Current() {
       {
         key: 'profitRate',
         title: '当前盈亏比例',
-        width: 115,
+        width: 105,
         numeric: true,
         sortable: true,
         render: (r) => (
@@ -299,25 +320,71 @@ export default function Current() {
       {
         key: 'profit',
         title: '当前盈亏金额',
-        width: 130,
+        width: 115,
         numeric: true,
         sortable: true,
-        render: (r) => (
-          <span className={cn('num whitespace-nowrap font-medium', r.profit > 0 ? 'text-bull' : r.profit < 0 ? 'text-bear' : 'text-muted')}>
-            {fmtMoney(r.profit)}
-          </span>
-        ),
+        render: (r) =>
+          r.cleared ? (
+            <span className="num text-muted">—</span>
+          ) : (
+            <span className={cn('num whitespace-nowrap font-medium', r.profit > 0 ? 'text-bull' : r.profit < 0 ? 'text-bear' : 'text-muted')}>
+              {fmtMoney(r.profit)}
+            </span>
+          ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'todayProfit',
+        title: '今日盈亏',
+        width: 95,
+        numeric: true,
+        sortable: true,
+        render: (r) =>
+          r.todayProfit == null ? (
+            <span className="num text-muted">—</span>
+          ) : (
+            <span
+              className={cn(
+                'num whitespace-nowrap font-medium',
+                r.todayProfit > 0 ? 'text-bull' : r.todayProfit < 0 ? 'text-bear' : 'text-muted',
+              )}
+            >
+              {fmtMoney(r.todayProfit)}
+            </span>
+          ),
+        rowKey: (r) => r.code,
+      },
+      {
+        key: 'todayProfitRate',
+        title: '今日盈亏比例',
+        width: 90,
+        numeric: true,
+        sortable: true,
+        render: (r) =>
+          r.todayProfitRate == null ? (
+            <span className="num text-muted">—</span>
+          ) : (
+            <span
+              className={cn(
+                'num whitespace-nowrap',
+                r.todayProfitRate > 0 ? 'text-bull' : r.todayProfitRate < 0 ? 'text-bear' : 'text-muted',
+              )}
+            >
+              {(r.todayProfitRate * 100).toFixed(2)} %
+            </span>
+          ),
         rowKey: (r) => r.code,
       },
       {
         key: 'lastClearTime',
         title: '上次清仓时间',
-        width: 160,
+        width: 105,
         render: (r) => (
-          <span className="num whitespace-nowrap text-secondary">
-            {r.lastClearTime
-              ? dayjs(r.lastClearTime).format('YYYY-MM-DD HH:mm:ss')
-              : '首次建仓'}
+          <span
+            className="num whitespace-nowrap text-secondary"
+            title={r.lastClearTime ? dayjs(r.lastClearTime).format('YYYY-MM-DD HH:mm:ss') : '首次建仓'}
+          >
+            {r.lastClearTime ? dayjs(r.lastClearTime).format('YYYY-MM-DD') : '首次建仓'}
           </span>
         ),
         rowKey: (r) => r.code,
@@ -325,12 +392,13 @@ export default function Current() {
       {
         key: 'buildPositionTime',
         title: '建仓时间',
-        width: 160,
+        width: 105,
         render: (r) => (
-          <span className="num whitespace-nowrap text-secondary">
-            {r.buildPositionTime
-              ? dayjs(r.buildPositionTime).format('YYYY-MM-DD HH:mm:ss')
-              : '-'}
+          <span
+            className="num whitespace-nowrap text-secondary"
+            title={r.buildPositionTime ? dayjs(r.buildPositionTime).format('YYYY-MM-DD HH:mm:ss') : '-'}
+          >
+            {r.buildPositionTime ? dayjs(r.buildPositionTime).format('YYYY-MM-DD') : '-'}
           </span>
         ),
         rowKey: (r) => r.code,
@@ -338,7 +406,7 @@ export default function Current() {
       {
         key: 'holdDays',
         title: '持仓时间',
-        width: 90,
+        width: 80,
         numeric: true,
         render: (r) => (
           <span className="num whitespace-nowrap">
@@ -350,7 +418,7 @@ export default function Current() {
       {
         key: 'action',
         title: '操作',
-        width: 200,
+        width: 175,
         fixed: 'right',
         headClassName: 'text-center',
         render: (r) => (

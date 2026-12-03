@@ -57,6 +57,12 @@ public class IntradayProfitVO {
      */
     private Map<String, Double> todayProfits = new LinkedHashMap<>();
 
+    /**
+     * 各只股票的当日盈亏比例（code → 比率，0.0123 = +1.23%）。
+     * 分母优先用「昨收持仓市值」，新建仓（昨收为 0）时退化为当前市值。
+     */
+    private Map<String, Double> todayProfitRates = new LinkedHashMap<>();
+
     /** 取不到分时数据的股票 */
     private List<String> missing = new ArrayList<>();
 

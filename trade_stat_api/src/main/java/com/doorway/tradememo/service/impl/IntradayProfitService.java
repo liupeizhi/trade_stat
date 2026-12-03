@@ -313,6 +313,7 @@ public class IntradayProfitService {
         }
         for (CodeState st : states.values()) {
             vo.getTodayProfits().put(st.code, round(st.dayProfitAt()));
+            vo.getTodayProfitRates().put(st.code, todayProfitRate(st));
         }
         vo.setDayProfit(vo.getProfits().get(vo.getProfits().size() - 1));
 
@@ -371,6 +372,7 @@ public class IntradayProfitService {
             }
             profit += st.dayProfitAt();
             vo.getTodayProfits().put(st.code, round(st.dayProfitAt()));
+            vo.getTodayProfitRates().put(st.code, todayProfitRate(st));
             if (st.curVol > 0) {
                 vo.getPrices().put(st.code, round(st.lastPrice));
             }
@@ -423,5 +425,21 @@ public class IntradayProfitService {
 
     private static double round(double v) {
         return Math.round(v * 100) / 100.0;
+    }
+
+    /**
+     * 当日盈亏比例 = 当日盈亏 ÷ 昨收持仓市值。
+     * 今天新建仓（昨收持仓为 0）时分母退化为当前市值；都为 0 则返回 0。
+     */
+    private static double todayProfitRate(CodeState st) {
+        double base = st.prevVol * st.preClose;
+        if (base <= 0) {
+            base = st.curVol * st.lastPrice;
+        }
+        if (base <= 0) {
+            return 0;
+        }
+        double v = st.dayProfitAt() / base;
+        return Math.round(v * 10000) / 10000.0;
     }
 }
