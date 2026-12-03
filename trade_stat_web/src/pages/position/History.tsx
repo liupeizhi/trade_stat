@@ -44,16 +44,16 @@ function ExpandedDetails({ details }: { details?: TradeDetail[] }) {
   }
   return (
     <div className="px-4 py-3">
-      {/* 内层表格不铺满（否则会撑到整表宽度而超出可视区），给定合理列宽 */}
-      <table className="text-left" style={{ minWidth: 640 }}>
+      {/* 铺满整行：外层单元格已经是最宽的，内层用 w-full 让列自动分配剩余空间 */}
+      <table className="w-full text-left">
         <thead>
           <tr className="border-b border-border text-[11.5px] text-muted">
-            <th className="w-[180px] py-1.5 pr-4 font-medium">操作时间</th>
-            <th className="w-[90px] py-1.5 pr-4 font-medium">操作方向</th>
-            <th className="w-[110px] py-1.5 pr-4 text-right font-medium">数量</th>
-            <th className="w-[110px] py-1.5 pr-4 text-right font-medium">价格</th>
-            <th className="w-[110px] py-1.5 pr-4 text-right font-medium">佣金</th>
-            <th className="w-[110px] py-1.5 text-right font-medium">税费</th>
+            <th className="w-[22%] py-1.5 pr-4 font-medium">操作时间</th>
+            <th className="w-[12%] py-1.5 pr-4 font-medium">操作方向</th>
+            <th className="w-[16%] py-1.5 pr-4 text-right font-medium">数量</th>
+            <th className="w-[16%] py-1.5 pr-4 text-right font-medium">价格</th>
+            <th className="w-[17%] py-1.5 pr-4 text-right font-medium">佣金</th>
+            <th className="w-[17%] py-1.5 text-right font-medium">税费</th>
           </tr>
         </thead>
         <tbody>

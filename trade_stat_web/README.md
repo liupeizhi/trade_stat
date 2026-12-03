@@ -640,6 +640,17 @@ from stock_history_position where score is not null
 
 从未清仓的股票（如 002298 全程持有，无 C 点）保留全部操作点，O 落在最早那次买入。
 
+### 展开的成交明细铺满整行
+
+展开行的内层表格原来写死 `minWidth: 640` 且列宽固定（180/90/110/110/110/110），
+在 1600~1920 宽的表格里右侧留一大片空白。
+
+现在改成 `w-full` + 百分比列宽（22% / 12% / 16% / 16% / 17% / 17%），
+铺满外层展开单元格的宽度：
+
+> 外层展开行本身是 `position: sticky; left: 0; width: containerWidth`
+> （横向滚动时明细不跟着移动），所以「铺满」= 铺满可视区域，不是铺满整张 1600 宽的表。
+
 ### 历史清仓页：按持仓周期区间取点
 
 `pointsSource={{ type: 'range', start, end, term }}` → `/trade_details/trade_points?code=&start=&end=&term=`，
