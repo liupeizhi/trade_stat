@@ -52,16 +52,16 @@ const EMPTY: Omit<FormState, 'opt'> = {
 
 /** 默认手续费率：成交额 × 万分之 0.8 */
 const COMMISSION_RATE = 0.8 / 10000
-/** 默认税率（仅买入）：成交额 × 万分之五；卖出默认为 0 */
-const BUY_TAX_RATE = 5 / 10000
+/** 默认税率（仅卖出，印花税）：成交额 × 万分之五；买入为 0 */
+const SELL_TAX_RATE = 5 / 10000
 
 const round2 = (v: number) => Math.round(v * 100) / 100
 
 /**
  * 按「数量 × 价格」重算默认手续费 / 税费。
  *
- * 买入：手续费 = 成交额 × 万分之 0.8，税费 = 成交额 × 万分之五
- * 卖出：手续费 = 成交额 × 万分之 0.8，税费 = 0
+ * 买入：手续费 = 成交额 × 万分之 0.8，税费 = 0
+ * 卖出：手续费 = 成交额 × 万分之 0.8，税费 = 成交额 × 万分之五（印花税，只有卖出才收）
  *
  * 数量或价格变化时调用；用户单独改过某一项后，下次改价仍会被重算覆盖（按需求「联动」）。
  */
@@ -70,7 +70,7 @@ function withDefaultFees(f: FormState): FormState {
   return {
     ...f,
     commission: round2(amount * COMMISSION_RATE),
-    tax: f.opt ? round2(amount * BUY_TAX_RATE) : 0,
+    tax: f.opt ? 0 : round2(amount * SELL_TAX_RATE),
   }
 }
 
