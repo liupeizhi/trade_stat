@@ -9,7 +9,9 @@ import {
   defaultStopLoss,
   defaultTakeProfit,
   ensureNotificationPermission,
+  MAX_ALERTS,
   notificationPermission,
+  type AlertKind,
   type AlertRule,
 } from '@/lib/alerts'
 
@@ -33,19 +35,32 @@ export interface AlertDialogProps {
  * 止损默认 成本 −5%，止盈默认 成本 +10%；当日涨跌幅阈值默认 5%。
  */
 export function AlertDialog({ code, name, cost, price, rule, onSave, onDelete, onClose }: AlertDialogProps) {
+  // 已保存的规则要原样回填（包括「没设」的 null），
+  // 不能用 ?? 落回默认值——那样打开再保存会把本来关掉的条件重新打开
   const [stopLoss, setStopLoss] = useState<number | null>(
-    rule?.stopLoss ?? (cost > 0 ? defaultStopLoss(cost) : null),
+    rule ? rule.stopLoss : cost > 0 ? defaultStopLoss(cost) : null,
   )
   const [takeProfit, setTakeProfit] = useState<number | null>(
-    rule?.takeProfit ?? (cost > 0 ? defaultTakeProfit(cost) : null),
+    rule ? rule.takeProfit : cost > 0 ? defaultTakeProfit(cost) : null,
   )
-  const [changePct, setChangePct] = useState<number | null>(rule?.changePct ?? 5)
+  const [changePct, setChangePct] = useState<number | null>(rule ? rule.changePct : 5)
   const [enabled, setEnabled] = useState<boolean>(rule?.enabled ?? true)
   const [permission, setPermission] = useState(notificationPermission())
 
   useEffect(() => {
     setPermission(notificationPermission())
   }, [])
+
+  /** 当前这类条件本轮已通知几次（旧版布尔标记没有 count，按 0 处理） */
+  const notified = (k: AlertKind): number => {
+    const v = rule?.hit?.[k] as { count?: number } | boolean | undefined
+    return v && typeof v === 'object' && typeof v.count === 'number' ? v.count : 0
+  }
+  const notifiedTag = (k: AlertKind) => {
+    const c = notified(k)
+    if (c <= 0) return ''
+    return `｜本轮已通知 ${c}/${MAX_ALERTS}${c >= MAX_ALERTS ? '（已停止）' : ''}`
+  }
 
   const pct = (v: number | null) => {
     if (!v || !cost) return null
@@ -70,6 +85,8 @@ export function AlertDialog({ code, name, cost, price, rule, onSave, onDelete, o
       takeProfit: takeProfit && takeProfit > 0 ? takeProfit : null,
       changePct: changePct && changePct > 0 ? changePct : null,
       enabled,
+      // 记下当前成本：以后补仓/减仓改成本时，止损止盈按这个基线等比同步
+      baseCost: cost > 0 ? cost : undefined,
       hit: {},
     })
     toast('提醒已保存', 'success')
@@ -134,6 +151,7 @@ export function AlertDialog({ code, name, cost, price, rule, onSave, onDelete, o
           />
           <span className="num text-[11.5px] text-muted">
             {stopLoss && cost > 0 ? `${pct(stopLoss)!.toFixed(1)}% vs 成本` : '默认 成本 −5%'}
+            {notifiedTag('stopLoss')}
           </span>
         </div>
 
@@ -151,6 +169,7 @@ export function AlertDialog({ code, name, cost, price, rule, onSave, onDelete, o
           />
           <span className="num text-[11.5px] text-muted">
             {takeProfit && cost > 0 ? `${pct(takeProfit)!.toFixed(1)}% vs 成本` : '默认 成本 +10%'}
+            {notifiedTag('takeProfit')}
           </span>
         </div>
 
@@ -167,7 +186,14 @@ export function AlertDialog({ code, name, cost, price, rule, onSave, onDelete, o
             addonAfter="%"
             className="w-[200px]"
           />
-          <span className="text-[11.5px] text-muted">涨或跌达到该幅度就提醒</span>
+          <span className="num text-[11.5px] text-muted">
+            涨或跌达到该幅度就提醒{notifiedTag('changePct')}
+          </span>
+        </div>
+
+        <div className="text-[11px] leading-relaxed text-muted">
+          价格一直停在阈值外侧时，本轮最多提醒 {MAX_ALERTS} 次（两次间隔 5 分钟），
+          回到区间内后重新计数。补仓 / 减仓导致成本变化时，止损止盈会按同一比例自动同步。
         </div>
 
         {/* 通知权限 */}

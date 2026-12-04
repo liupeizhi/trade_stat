@@ -5,6 +5,32 @@
  * 「已触发」标记也一起持久化，避免刷新后重复弹通知。
  */
 
+/** 三类提醒条件 */
+export type AlertKind = 'stopLoss' | 'takeProfit' | 'changePct'
+
+/**
+ * 单类条件的「连续突破」状态。
+ *
+ * 价格一直在阈值外不动时不能一直弹通知，所以每轮连续突破最多提醒
+ * MAX_ALERTS 次、两次之间至少间隔 NOTIFY_INTERVAL_MS；
+ * 价格回到区间内（复位）后计数清零，下次突破重新从 1 开始。
+ */
+export interface HitState {
+  /** 当前是否处于突破状态 */
+  on: boolean
+  /** 本轮连续突破已通知次数 */
+  count: number
+  /** 上次通知时间戳（毫秒） */
+  at: number
+}
+
+export type HitMap = Partial<Record<AlertKind, HitState>>
+
+/** 连续突破最多通知次数 */
+export const MAX_ALERTS = 3
+/** 连续突破时两次通知的最小间隔（5 分钟） */
+export const NOTIFY_INTERVAL_MS = 5 * 60 * 1000
+
 export interface AlertRule {
   /** 止损价：现价 ≤ 该值触发 */
   stopLoss: number | null
@@ -14,12 +40,14 @@ export interface AlertRule {
   changePct: number | null
   /** 是否启用 */
   enabled: boolean
-  /** 已触发标记（回到区间内会自动清除，避免重复通知） */
-  hit: {
-    stopLoss?: boolean
-    takeProfit?: boolean
-    changePct?: boolean
-  }
+  /**
+   * 设提醒时的成本价。
+   * 补仓 / 减仓会让持仓成本变化，止损止盈按成本比例同步（幅度不变），
+   * 所以要把「上一次同步时的成本」记下来做比值。
+   */
+  baseCost?: number
+  /** 各类条件的连续突破状态（回到区间内自动复位并清零计数） */
+  hit: HitMap
 }
 
 export type AlertMap = Record<string, AlertRule>
@@ -63,27 +91,41 @@ export interface HitEvent {
   threshold: number
   /** 当日涨跌幅（百分比，正=涨） */
   changePct: number | null
+  /** 本轮连续突破的第几次通知 */
+  attempt: number
+  /** 本轮最多通知次数 */
+  max: number
 }
 
 /**
- * 检查所有启用的提醒，返回本次新触发的通知，并就地更新 hit 标记。
+ * 检查所有启用的提醒，返回本次要发的通知，并就地更新突破状态。
  *
  * 规则：
  *   - 只对「当前仍持仓」的股票触发（清仓/非持仓的遗留配置不通知）
- *   - 止损：现价 ≤ 止损价触发；价格回到止损价上方后自动复位
- *   - 止盈：现价 ≥ 止盈价触发；价格回落后复位
- *   - 涨跌幅：|当日涨跌| ≥ 阈值触发；回到阈值内复位
+ *   - 止损：现价 ≤ 止损价触发；止盈：现价 ≥ 止盈价触发；
+ *     涨跌幅：|当日涨跌| ≥ 阈值触发
+ *   - **连续突破只提醒 3 次**（间隔 5 分钟），之后不再通知；
+ *     价格回到区间内立刻复位，再次突破重新计 3 次
  */
+export interface EvaluateInput {
+  prices: Record<string, number>
+  prevCloses: Record<string, number>
+  /** 各只股票的当前持仓成本（补仓/减仓后同步止损止盈用） */
+  costs?: Record<string, number>
+  /** 当前仍持仓的代码；传了就越过不在其中的规则（清仓后遗留的提醒不再通知） */
+  heldCodes?: Set<string>
+  /** 当前时间（毫秒），测试用 */
+  now?: number
+}
+
 export function evaluateAlerts(
   alerts: AlertMap,
-  prices: Record<string, number>,
-  prevCloses: Record<string, number>,
-  /** 当前仍持仓的代码；传了就越过不在其中的规则（清仓后遗留的提醒不再通知） */
-  heldCodes?: Set<string>,
+  input: EvaluateInput,
 ): { events: HitEvent[]; map: AlertMap } {
+  const { prices, prevCloses, costs, heldCodes, now = Date.now() } = input
   const events: HitEvent[] = []
+  const before = JSON.stringify(alerts)
   const next: AlertMap = JSON.parse(JSON.stringify(alerts))
-  let changed = false
 
   for (const [code, rule] of Object.entries(next)) {
     if (!rule?.enabled) continue
@@ -91,55 +133,89 @@ export function evaluateAlerts(
     if (heldCodes && !heldCodes.has(code)) continue
     const price = prices[code]
     if (!price || price <= 0) continue
+    // 成本变了（补仓/减仓）→ 止损止盈按比例平移，保持设点时的幅度
+    syncByCost(rule, costs?.[code])
     const prev = prevCloses[code]
     const chg = prev && prev > 0 ? ((price - prev) / prev) * 100 : null
-    rule.hit = rule.hit ?? {}
+    rule.hit = (rule.hit ?? {}) as HitMap
+    const hit = rule.hit as Record<string, unknown>
 
-    // 止损
+    /** 统一处理一次判定：进入突破 → 通知（受次数/间隔限制）；离开突破 → 复位 */
+    const check = (kind: AlertKind, breached: boolean, threshold: number) => {
+      const st = asHitState(hit[kind])
+      if (!breached) {
+        if (st.on || st.count > 0) {
+          hit[kind] = { on: false, count: 0, at: 0 }
+        }
+        return
+      }
+      // 刚进入突破：开新的一轮
+      if (!st.on) {
+        st.on = true
+        st.count = 0
+        st.at = 0
+      }
+      hit[kind] = st
+      if (st.count >= MAX_ALERTS) return
+      if (st.count > 0 && now - st.at < NOTIFY_INTERVAL_MS) return
+      st.count += 1
+      st.at = now
+      events.push({ code, kind, price, threshold, changePct: chg, attempt: st.count, max: MAX_ALERTS })
+    }
+
     if (rule.stopLoss && rule.stopLoss > 0) {
-      if (price <= rule.stopLoss) {
-        if (!rule.hit.stopLoss) {
-          rule.hit.stopLoss = true
-          changed = true
-          events.push({ code, kind: 'stopLoss', price, threshold: rule.stopLoss, changePct: chg })
-        }
-      } else if (rule.hit.stopLoss) {
-        rule.hit.stopLoss = false
-        changed = true
-      }
+      check('stopLoss', price <= rule.stopLoss, rule.stopLoss)
     }
-
-    // 止盈
     if (rule.takeProfit && rule.takeProfit > 0) {
-      if (price >= rule.takeProfit) {
-        if (!rule.hit.takeProfit) {
-          rule.hit.takeProfit = true
-          changed = true
-          events.push({ code, kind: 'takeProfit', price, threshold: rule.takeProfit, changePct: chg })
-        }
-      } else if (rule.hit.takeProfit) {
-        rule.hit.takeProfit = false
-        changed = true
-      }
+      check('takeProfit', price >= rule.takeProfit, rule.takeProfit)
     }
-
-    // 当日涨跌幅
     if (rule.changePct && rule.changePct > 0 && chg != null) {
-      if (Math.abs(chg) >= rule.changePct) {
-        if (!rule.hit.changePct) {
-          rule.hit.changePct = true
-          changed = true
-          events.push({ code, kind: 'changePct', price, threshold: rule.changePct, changePct: chg })
-        }
-      } else if (rule.hit.changePct) {
-        rule.hit.changePct = false
-        changed = true
-      }
+      check('changePct', Math.abs(chg) >= rule.changePct, rule.changePct)
     }
   }
 
-  if (changed) saveAlerts(next)
+  if (JSON.stringify(next) !== before) saveAlerts(next)
   return { events, map: next }
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100
+
+/**
+ * 成本变化后同步止损 / 止盈。
+ *
+ * 规则：新价 = 旧价 × (新成本 / 旧成本)，也就是保持「相对成本的比例」不变。
+ * 例：成本 7.21 时止损 6.85（−5%），补仓后成本 6.80 → 止损自动变 6.46。
+ * 首次记录（没有 baseCost）只补基线，不改价；成本没变（差异 < 0.0001）也不动。
+ */
+function syncByCost(rule: AlertRule, cost: number | undefined) {
+  if (!cost || cost <= 0) return
+  const base = rule.baseCost
+  if (!base || base <= 0) {
+    rule.baseCost = cost
+    return
+  }
+  if (Math.abs(cost - base) < 0.0001) return
+  const ratio = cost / base
+  if (rule.stopLoss && rule.stopLoss > 0) {
+    rule.stopLoss = round2(rule.stopLoss * ratio)
+  }
+  if (rule.takeProfit && rule.takeProfit > 0) {
+    rule.takeProfit = round2(rule.takeProfit * ratio)
+  }
+  rule.baseCost = cost
+}
+
+/** 兼容旧版布尔标记：true 视为「已在突破中、已通知过 1 次」 */
+function asHitState(v: unknown): HitState {
+  if (v && typeof v === 'object') {
+    const s = v as Partial<HitState>
+    return {
+      on: !!s.on,
+      count: typeof s.count === 'number' && s.count >= 0 ? s.count : 0,
+      at: typeof s.at === 'number' ? s.at : 0,
+    }
+  }
+  return v === true ? { on: true, count: 1, at: 0 } : { on: false, count: 0, at: 0 }
 }
 
 /** 浏览器通知权限 */
@@ -172,7 +248,8 @@ export function fireNotification(name: string, e: HitEvent): boolean {
       e.kind === 'changePct'
         ? `现价 ${e.price.toFixed(2)}${chg}（阈值 ±${e.threshold}%）`
         : `现价 ${e.price.toFixed(2)}，${e.kind === 'stopLoss' ? '止损价' : '止盈价'} ${e.threshold.toFixed(2)}${chg}`
-    const n = new Notification(`${name} ${e.code} ${KIND_LABEL[e.kind]}`, {
+    const seq = `（第 ${e.attempt}/${e.max} 次）`
+    const n = new Notification(`${name} ${e.code} ${KIND_LABEL[e.kind]}${seq}`, {
       body,
       tag: `${e.code}|${e.kind}`,
       silent: false,

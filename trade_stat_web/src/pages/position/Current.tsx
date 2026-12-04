@@ -231,23 +231,36 @@ export default function Current() {
     .map((r) => r.code)
     .sort()
     .join(',')
+  // 成本变了（补仓/减仓）要同步止损止盈，所以成本也要进依赖
+  const costKey = rows
+    .map((r) => `${r.code}:${r.currentCost ?? r.cost ?? 0}`)
+    .sort()
+    .join(';')
   useEffect(() => {
     if (!priceMap || !prevCloseMap) return
     const heldCodes = new Set(heldKey ? heldKey.split(',') : [])
-    const { events, map } = evaluateAlerts(loadAlerts(), priceMap, prevCloseMap, heldCodes)
-    if (events.length) {
-      setAlerts(map)
-      events.forEach((e) => {
-        const row = rows.find((r) => r.code === e.code)
-        const label = row ? lookupName(codeMap, row.code) : e.code
-        if (!fireNotification(label, e)) {
-          // 没有通知权限时至少页面内提示
-          toast(`${label} ${e.code} 触发提醒：现价 ${e.price.toFixed(2)}`, 'error')
-        }
-      })
-    }
+    const costs: Record<string, number> = {}
+    rows.forEach((r) => {
+      costs[r.code] = r.currentCost ?? r.cost ?? 0
+    })
+    const { events, map } = evaluateAlerts(loadAlerts(), {
+      prices: priceMap,
+      prevCloses: prevCloseMap,
+      costs,
+      heldCodes,
+    })
+    // 即使没有触发，成本同步也可能改了价格，要刷新本地状态
+    setAlerts((prev) => (JSON.stringify(prev) === JSON.stringify(map) ? prev : map))
+    events.forEach((e) => {
+      const row = rows.find((r) => r.code === e.code)
+      const label = row ? lookupName(codeMap, row.code) : e.code
+      if (!fireNotification(label, e)) {
+        // 没有通知权限时至少页面内提示
+        toast(`${label} ${e.code} 触发提醒：现价 ${e.price.toFixed(2)}`, 'error')
+      }
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [priceMap, prevCloseMap, heldKey])
+  }, [priceMap, prevCloseMap, heldKey, costKey])
 
   // ===== 行内动作 =====
   const closeTradeDrawer = useCallback(
