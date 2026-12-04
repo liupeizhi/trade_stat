@@ -46,6 +46,8 @@ export interface TableProps<T> {
   className?: string
   /** 表格最小宽度。不传则按各列 width 之和计算 */
   minWidth?: number
+  /** 紧凑模式：单元格左右内边距 12px → 8px（列多时省出横向空间） */
+  dense?: boolean
   /**
    * 可展开行 —— 对应旧版 antd expandedRowRender。
    * 在最左侧插入展开按钮列；展开内容占满整行。
@@ -90,8 +92,11 @@ export function Table<T>({
   maxHeight = 600,
   className,
   minWidth,
+  dense = false,
   expandable,
 }: TableProps<T>) {
+  /** 单元格左右内边距：列多时用紧凑模式 */
+  const cellPad = dense ? 'px-2' : 'px-3'
   const parentRef = useRef<HTMLDivElement>(null)
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set())
   // 记录滚动容器宽度：展开行内容需要按可视宽度吸在左侧，不随横向滚动移动
@@ -226,7 +231,8 @@ export function Table<T>({
               key={col.key}
               style={{ ...(col.width ? { width: col.width, minWidth: col.width } : {}), ...sticky.style }}
               className={cn(
-                'whitespace-nowrap px-3 py-2 text-[12px] font-medium text-secondary',
+                'whitespace-nowrap py-2 text-[12px] font-medium text-secondary',
+                cellPad,
                 col.numeric ? 'text-right' : 'text-left',
                 col.sortable && 'cursor-pointer select-none hover:text-foreground',
                 sticky.className,
@@ -290,7 +296,8 @@ export function Table<T>({
                 key={col.key}
                 style={{ ...(col.width ? { width: col.width, minWidth: col.width } : {}), ...sticky.style }}
                 className={cn(
-                  'whitespace-nowrap px-3 py-2 text-[13px]',
+                  'whitespace-nowrap py-2 text-[13px]',
+                  cellPad,
                   col.numeric && NUM_CELL_CLASS,
                   sticky.className,
                 )}
@@ -366,7 +373,8 @@ export function Table<T>({
                     key={col.key}
                     style={{ ...(col.width ? { width: col.width, minWidth: col.width } : {}), ...sticky.style }}
                     className={cn(
-                      'whitespace-nowrap px-3 py-2 text-[13px]',
+                      'whitespace-nowrap py-2 text-[13px]',
+                      cellPad,
                       col.numeric && NUM_CELL_CLASS,
                       sticky.className,
                     )}

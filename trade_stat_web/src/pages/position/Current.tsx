@@ -32,6 +32,11 @@ type Row = Position & {
   todayProfit: number | null
   /** 今日盈亏比例 */
   todayProfitRate: number | null
+  /**
+   * 回本涨幅（%）：从现价涨到保本价还需要多少。
+   * (保本价 − 现价) / 现价 × 100，≤ 0 表示已回本。
+   */
+  needPct: number
 }
 
 const EMPTY_BASE_COST = 0
@@ -125,6 +130,9 @@ export default function Current() {
 
       const todayProfit = intraday?.todayProfits?.[p.code] ?? null
       const todayProfitRate = intraday?.todayProfitRates?.[p.code] ?? null
+      // 回本涨幅：现价涨到保本价还需要多少。已清仓或没价格时按 0 处理（显示 —）
+      const needPct =
+        !cleared && price > 0 && baseCost > 0 ? ((baseCost - price) / price) * 100 : 0
 
       return {
         ...p,
@@ -136,6 +144,7 @@ export default function Current() {
         cleared,
         todayProfit,
         todayProfitRate,
+        needPct,
       }
     })
   }, [positions, livePrices, intraday?.todayProfits, intraday?.todayProfitRates])
@@ -156,6 +165,8 @@ export default function Current() {
         return r.marketValue
       case 'currentCost':
         return r.currentCost ?? r.cost ?? 0
+      case 'needPct':
+        return r.needPct
       case 'profitRate':
         return r.profitRate
       case 'profit':
@@ -295,13 +306,13 @@ export default function Current() {
       {
         key: 'name',
         title: '股票名称',
-        width: 100,
+        width: 96,
         fixed: 'left',
         render: (r) => (
           <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="font-medium">{lookupName(codeMap, r.code)}</span>
             {r.cleared && (
-              <span className="rounded bg-elevated px-1 py-0.5 text-[10px] text-muted">已清仓</span>
+              <span className="rounded bg-elevated px-1 py-0.5 text-[9px] text-muted">已清仓</span>
             )}
           </span>
         ),
@@ -310,7 +321,7 @@ export default function Current() {
       {
         key: 'code',
         title: '股票代码',
-        width: 95,
+        width: 84,
         fixed: 'left',
         render: (r) => <span className="num whitespace-nowrap text-secondary">{r.code}</span>,
         rowKey: (r) => r.code,
@@ -318,7 +329,7 @@ export default function Current() {
       {
         key: 'price',
         title: '当前价格',
-        width: 95,
+        width: 84,
         numeric: true,
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.price ?? 0)}</span>,
@@ -327,7 +338,7 @@ export default function Current() {
       {
         key: 'vol',
         title: '数量',
-        width: 90,
+        width: 76,
         numeric: true,
         render: (r) => <span className="num">{r.vol}</span>,
         rowKey: (r) => r.code,
@@ -335,7 +346,7 @@ export default function Current() {
       {
         key: 'marketValue',
         title: '市值',
-        width: 115,
+        width: 108,
         numeric: true,
         sortable: true,
         render: (r) => <span className="num">{fmtMoney(r.marketValue)}</span>,
@@ -344,7 +355,7 @@ export default function Current() {
       {
         key: 'currentCost',
         title: '当前成本',
-        width: 100,
+        width: 94,
         numeric: true,
         sortable: true,
         render: (r) => (
@@ -353,9 +364,25 @@ export default function Current() {
         rowKey: (r) => r.code,
       },
       {
+        key: 'needPct',
+        title: '回本涨幅',
+        width: 90,
+        numeric: true,
+        sortable: true,
+        render: (r) =>
+          r.cleared ? (
+            <span className="num text-muted">—</span>
+          ) : r.needPct <= 0 ? (
+            <span className="num whitespace-nowrap text-bull">已回本</span>
+          ) : (
+            <span className="num whitespace-nowrap text-bear">{r.needPct.toFixed(2)} %</span>
+          ),
+        rowKey: (r) => r.code,
+      },
+      {
         key: 'profitRate',
         title: '当前盈亏比例',
-        width: 105,
+        width: 96,
         numeric: true,
         sortable: true,
         render: (r) => (
@@ -368,7 +395,7 @@ export default function Current() {
       {
         key: 'profit',
         title: '当前盈亏金额',
-        width: 115,
+        width: 104,
         numeric: true,
         sortable: true,
         render: (r) =>
@@ -384,7 +411,7 @@ export default function Current() {
       {
         key: 'todayProfit',
         title: '今日盈亏',
-        width: 95,
+        width: 86,
         numeric: true,
         sortable: true,
         render: (r) =>
@@ -405,7 +432,7 @@ export default function Current() {
       {
         key: 'todayProfitRate',
         title: '今日盈亏比例',
-        width: 90,
+        width: 86,
         numeric: true,
         sortable: true,
         render: (r) =>
@@ -426,7 +453,7 @@ export default function Current() {
       {
         key: 'lastClearTime',
         title: '上次清仓时间',
-        width: 105,
+        width: 96,
         render: (r) => (
           <span
             className="num whitespace-nowrap text-secondary"
@@ -440,7 +467,7 @@ export default function Current() {
       {
         key: 'buildPositionTime',
         title: '建仓时间',
-        width: 105,
+        width: 96,
         render: (r) => (
           <span
             className="num whitespace-nowrap text-secondary"
@@ -454,7 +481,7 @@ export default function Current() {
       {
         key: 'holdDays',
         title: '持仓时间',
-        width: 80,
+        width: 68,
         numeric: true,
         render: (r) => (
           <span className="num whitespace-nowrap">
@@ -466,11 +493,11 @@ export default function Current() {
       {
         key: 'action',
         title: '操作',
-        width: 175,
+        width: 180,
         fixed: 'right',
         headClassName: 'text-center',
         render: (r) => (
-          <div className="flex items-center gap-3 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
             {!r.cleared && (
               <>
                 <button
@@ -491,7 +518,7 @@ export default function Current() {
               onClick={() => setRecordsFor(r.code)}
               className="text-[12px] text-accent transition-colors hover:underline"
             >
-              操作记录
+              记录
             </button>
             {/* 0 股（今天刚清仓）不给设提醒：提醒只对持仓股生效 */}
             {(r.vol ?? 0) > 0 && (
@@ -510,7 +537,7 @@ export default function Current() {
               onClick={() => openKline(r)}
               className="text-[12px] text-accent transition-colors hover:underline"
             >
-              查看K线
+              K线
             </button>
           </div>
         ),
@@ -617,6 +644,7 @@ export default function Current() {
           <PageLoading />
         ) : (
           <Table
+            dense
             columns={columns}
             data={sortedRows}
             empty="当前没有持仓"
