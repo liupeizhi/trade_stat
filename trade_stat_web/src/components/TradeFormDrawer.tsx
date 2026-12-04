@@ -95,6 +95,8 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
   const qc = useQueryClient()
 
   const [form, setForm] = useState<FormState>({ ...EMPTY, opt: side === 'buy' })
+  /** 正在拉取最新价 */
+  const [priceLoading, setPriceLoading] = useState(false)
 
   // 打开时重置/预填表单
   useEffect(() => {
@@ -182,7 +184,27 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       <Field label="股票名称" required>
         <StockSearch
           value={form.code}
-          onChange={(code) => setForm((f) => ({ ...f, code }))}
+          onChange={(code) => {
+            setForm((f) => ({ ...f, code }))
+            if (!code) return
+            // 选中股票后拉一次最新价并回填（价格一变，手续费/税费自动跟着重算）
+            setPriceLoading(true)
+            api
+              .realtimePrice(code)
+              .then((price) => {
+                if (!price || price <= 0) return
+                setForm((f) =>
+                  // 期间又换了股票就别覆盖
+                  f.code === code
+                    ? withDefaultFees({ ...f, price: Math.round(price * 100) / 100 })
+                    : f,
+                )
+              })
+              .catch(() => {
+                /* 取不到就保留原价，用户可手填 */
+              })
+              .finally(() => setPriceLoading(false))
+          }}
           types="GP-A,GP-A-KCB,GP-B,ETF"
           placeholder="输入代码、名称或拼音首字母"
         />
@@ -213,7 +235,7 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       </Field>
 
       {/* 价格 */}
-      <Field label="价格" required>
+      <Field label="价格" required hint={priceLoading ? '正在获取该股最新价…' : undefined}>
         <NumberInput
           value={form.price}
           onChange={(v) => setForm((f) => withDefaultFees({ ...f, price: v }))}

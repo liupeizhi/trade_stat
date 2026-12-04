@@ -397,6 +397,13 @@ export const api = {
   // 仪表盘
   dashboard: () => request<DashboardData>('dashboard'),
 
+  /** 单只股票的实时最新价（买卖表单选中股票后回显） */
+  realtimePrice: (code: string) =>
+    request<number>(`quota/price/latest/${encodeURIComponent(code)}`, {
+      quiet: true,
+      timeoutMs: 15_000,
+    }),
+
   // 股票信息
   stockInfo: () => request<StockInfo[]>('stockInfo'),
   historyStocks: () => request<StockInfo[]>('historyStocks'),

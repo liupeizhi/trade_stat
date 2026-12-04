@@ -3,7 +3,9 @@ package com.doorway.tradememo.controller;
 import com.doorway.tradememo.domain.StockQuotation;
 import com.doorway.tradememo.mapper.TradeDetailMapper;
 import com.doorway.tradememo.resp.CommonResponse;
+import lombok.extern.slf4j.Slf4j;
 import com.doorway.tradememo.service.IStockInfoService;
+import com.doorway.tradememo.quotation.RealtimeQuoteService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -18,12 +20,16 @@ import java.util.List;
  * Date:2022/4/15
  */
 @Api(value = "行情数据",tags = {"行情数据"})
+@Slf4j
 @RestController
 @RequestMapping(value = "/quota")
 public class QuotaController {
 
     @Autowired
     private IStockQuotationService stockQuotationService;
+
+    @Autowired
+    private RealtimeQuoteService realtimeQuoteService;
 
     @ApiOperation(value="获取股票日K线数据")
     @GetMapping("/kline/day")
@@ -42,6 +48,31 @@ public class QuotaController {
     @GetMapping("/data/latest/{code}")
     public CommonResponse<Double> getLatestQuotationByCodeDay(@PathVariable("code")String code)  {
         return new CommonResponse<>(stockQuotationService.getLatestPrice(code));
+    }
+
+    /**
+     * 实时最新价（买卖表单选中股票后回显价格用）。
+     *
+     * 优先腾讯秒级快照（2 秒缓存、一次一只），取不到再退化为分钟线的最新价。
+     */
+    @ApiOperation(value="获取实时最新价")
+    @GetMapping("/price/latest/{code}")
+    public CommonResponse<Double> getRealtimePrice(@PathVariable("code") String code) {
+        double price = 0;
+        try {
+            java.util.Map<String, RealtimeQuoteService.Snapshot> snaps =
+                    realtimeQuoteService.fetchAll(java.util.Collections.singletonList(code));
+            RealtimeQuoteService.Snapshot s = snaps.get(code);
+            if (s != null && s.getPrice() > 0) {
+                price = s.getPrice();
+            }
+        } catch (Exception e) {
+            log.warn("[实时价] 快照失败 code={}: {}", code, e.getMessage());
+        }
+        if (price <= 0) {
+            price = stockQuotationService.getLatestPrice(code);
+        }
+        return new CommonResponse<>(price);
     }
 
 
