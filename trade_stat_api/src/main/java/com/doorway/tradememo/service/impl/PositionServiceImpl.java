@@ -12,6 +12,7 @@ import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.mapper.TradeDetailMapper;
 import com.doorway.tradememo.req.StockHistoryPositionQO;
 import com.doorway.tradememo.resp.PageResponse;
+import com.doorway.tradememo.quotation.RealtimeQuoteService;
 import com.doorway.tradememo.service.IPositionService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import com.doorway.tradememo.utils.ComputeProfitDay;
@@ -59,6 +60,9 @@ public class PositionServiceImpl implements IPositionService {
     private IStockQuotationService quotation;
 
     @Autowired
+    private RealtimeQuoteService realtimeQuoteService;
+
+    @Autowired
     private TransactionTemplate transactionTemplate;
 
     @Autowired
@@ -88,8 +92,27 @@ public class PositionServiceImpl implements IPositionService {
             stockPositions.add(p);
         }
 
+        // 价格批量取腾讯快照（一次 HTTP），缺的再逐只回退到分钟线最新价。
+        // 逐只走 getLatestPrice 时每只都要打东财 trends2、失败还要重试 10 天，
+        // 10 只股票实测要 36 秒，页面一直卡在「加载中」。
+        List<String> codes = new ArrayList<>();
+        for (StockPosition p : stockPositions) {
+            codes.add(p.getCode());
+        }
+        Map<String, RealtimeQuoteService.Snapshot> snaps = new HashMap<>();
+        if (!codes.isEmpty()) {
+            try {
+                snaps = realtimeQuoteService.fetchAll(codes);
+            } catch (Exception e) {
+                log.warn("[持仓] 批量快照失败，回退逐只取价: {}", e.getMessage());
+            }
+        }
+
         for (StockPosition stockPosition : stockPositions) {
-            Double price = quotation.getLatestPrice(stockPosition.getCode());
+            RealtimeQuoteService.Snapshot snap = snaps.get(stockPosition.getCode());
+            Double price = snap != null && snap.getPrice() > 0
+                    ? snap.getPrice()
+                    : quotation.getLatestPrice(stockPosition.getCode());
             stockPosition.setPrice(BigDecimal.valueOf(price));
             
             List<TradeDetail> tradeDetails = tradeDetailMapper.getByCode(stockPosition.getCode());

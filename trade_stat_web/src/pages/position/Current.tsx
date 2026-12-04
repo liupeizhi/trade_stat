@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Plus, Minus } from 'lucide-react'
+import { Plus, Minus, Bell } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma } from '@/lib/format'
@@ -13,6 +13,9 @@ import { PageLoading } from '@/components/PageLoading'
 import { TradeFormDrawer, type TradeSide } from '@/components/TradeFormDrawer'
 import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
 import { KLineModal } from '@/components/KLineModal'
+import { AlertDialog } from '@/components/AlertDialog'
+import { toast } from '@/components/Toast'
+import { loadAlerts, saveAlerts, evaluateAlerts, fireNotification, type AlertMap } from '@/lib/alerts'
 import { EChart } from '@/components/EChart'
 import { useChartTheme } from '@/lib/colors'
 import { buildHoldPieOption, buildIntradayProfitOption, buildProfitPieOption } from '@/lib/chartOptions'
@@ -51,6 +54,10 @@ export default function Current() {
   }>({ open: false, side: 'buy', initial: null })
 
   const [recordsFor, setRecordsFor] = useState<string | null>(null)
+
+  /** 提醒规则（localStorage） */
+  const [alerts, setAlerts] = useState<AlertMap>(() => loadAlerts())
+  const [alertFor, setAlertFor] = useState<Row | null>(null)
 
   const [kline, setKline] = useState<{
     code: string
@@ -214,6 +221,33 @@ export default function Current() {
       ),
     [profitPieData, palette],
   )
+
+  // ===== 提醒检查：每次行情刷新后比对一次 =====
+  const priceMap = intraday?.prices
+  const prevCloseMap = intraday?.prevCloses
+  // 只有 vol > 0 才算持仓：清仓当天列表里还有 0 股的行，不能触发提醒
+  const heldKey = rows
+    .filter((r) => (r.vol ?? 0) > 0)
+    .map((r) => r.code)
+    .sort()
+    .join(',')
+  useEffect(() => {
+    if (!priceMap || !prevCloseMap) return
+    const heldCodes = new Set(heldKey ? heldKey.split(',') : [])
+    const { events, map } = evaluateAlerts(loadAlerts(), priceMap, prevCloseMap, heldCodes)
+    if (events.length) {
+      setAlerts(map)
+      events.forEach((e) => {
+        const row = rows.find((r) => r.code === e.code)
+        const label = row ? lookupName(codeMap, row.code) : e.code
+        if (!fireNotification(label, e)) {
+          // 没有通知权限时至少页面内提示
+          toast(`${label} ${e.code} 触发提醒：现价 ${e.price.toFixed(2)}`, 'error')
+        }
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [priceMap, prevCloseMap, heldKey])
 
   // ===== 行内动作 =====
   const closeTradeDrawer = useCallback(
@@ -446,6 +480,19 @@ export default function Current() {
             >
               操作记录
             </button>
+            {/* 0 股（今天刚清仓）不给设提醒：提醒只对持仓股生效 */}
+            {(r.vol ?? 0) > 0 && (
+              <button
+                onClick={() => setAlertFor(r)}
+                className={cn(
+                  'flex items-center gap-1 text-[12px] transition-colors hover:underline',
+                  alerts[r.code]?.enabled ? 'text-warning' : 'text-accent',
+                )}
+              >
+                <Bell size={11} />
+                {alerts[r.code]?.enabled ? '提醒中' : '提醒'}
+              </button>
+            )}
             <button
               onClick={() => openKline(r)}
               className="text-[12px] text-accent transition-colors hover:underline"
@@ -457,7 +504,9 @@ export default function Current() {
         rowKey: (r) => r.code,
       },
     ],
-    [codeMap],
+    // alerts 必须进依赖：操作列的「提醒 / 提醒中」是闭包渲染的，
+    // 漏掉它就会一直显示保存前的状态（点了保存但按钮不变）
+    [codeMap, alerts],
   )
 
   return (
@@ -604,6 +653,29 @@ export default function Current() {
         code={recordsFor ?? ''}
         onClose={() => setRecordsFor(null)}
       />
+
+      {/* 提醒设置弹窗 */}
+      {alertFor && (
+        <AlertDialog
+          code={alertFor.code}
+          name={lookupName(codeMap, alertFor.code)}
+          cost={alertFor.currentCost ?? alertFor.cost ?? 0}
+          price={alertFor.price ?? 0}
+          rule={alerts[alertFor.code]}
+          onSave={(rule) => {
+            const next = { ...alerts, [alertFor.code]: rule }
+            setAlerts(next)
+            saveAlerts(next)
+          }}
+          onDelete={() => {
+            const next = { ...alerts }
+            delete next[alertFor.code]
+            setAlerts(next)
+            saveAlerts(next)
+          }}
+          onClose={() => setAlertFor(null)}
+        />
+      )}
 
       {/* K线弹窗（含当前持仓周期买卖点） */}
       {kline && (

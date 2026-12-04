@@ -329,6 +329,8 @@ export interface IntradayProfit {
   todayProfits: Record<string, number>
   /** 每只股票的当日盈亏比例（0.0123 = +1.23%） */
   todayProfitRates: Record<string, number>
+  /** 每只股票的昨收价（算当日涨跌幅用） */
+  prevCloses: Record<string, number>
   missing: string[]
   positionCount: number
 }

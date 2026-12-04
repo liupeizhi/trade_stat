@@ -269,6 +269,23 @@ public class IntradayProfitService {
             union.addAll(series.getTimes());
         }
 
+        // 4.5) 昨收以腾讯快照为准。
+        // series 的「上一交易日收盘」走的是日 K 缓存，可能取到更早一天的值
+        // （002300 取到 6.69，实际昨收 6.75），个别股票还是 0，
+        // 会导致当日涨跌幅算不出来、当日盈亏也偏。
+        try {
+            Map<String, RealtimeQuoteService.Snapshot> pcSnaps =
+                    realtimeQuoteService.fetchAll(new ArrayList<>(states.keySet()));
+            for (CodeState st : states.values()) {
+                RealtimeQuoteService.Snapshot sc = pcSnaps.get(st.code);
+                if (sc != null && today.equals(sc.getDay()) && sc.getPreClose() > 0) {
+                    st.preClose = sc.getPreClose();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[分时盈亏] 昨收快照失败: {}", e.getMessage());
+        }
+
         // 5) 当前市值 / 当前盈亏（只统计还在持仓的）
         double currentValue = 0;
         double currentProfit = 0;
@@ -314,6 +331,7 @@ public class IntradayProfitService {
         for (CodeState st : states.values()) {
             vo.getTodayProfits().put(st.code, round(st.dayProfitAt()));
             vo.getTodayProfitRates().put(st.code, todayProfitRate(st));
+            vo.getPrevCloses().put(st.code, round(st.preClose));
         }
         vo.setDayProfit(vo.getProfits().get(vo.getProfits().size() - 1));
 
@@ -369,10 +387,17 @@ public class IntradayProfitService {
             RealtimeQuoteService.Snapshot s = snaps.get(st.code);
             if (s != null && s.getPrice() > 0) {
                 st.lastPrice = s.getPrice();
+                // 昨收以腾讯快照为准：series 的「上一交易日收盘」会拿到更早的缓存值
+                // （002300 曾取到 6.69，实际昨收 6.75），个别股票还是 0，
+                // 直接导致当日涨跌幅算不出来、当日盈亏也偏。
+                if (today.equals(s.getDay()) && s.getPreClose() > 0) {
+                    st.preClose = s.getPreClose();
+                }
             }
             profit += st.dayProfitAt();
             vo.getTodayProfits().put(st.code, round(st.dayProfitAt()));
             vo.getTodayProfitRates().put(st.code, todayProfitRate(st));
+            vo.getPrevCloses().put(st.code, round(st.preClose));
             if (st.curVol > 0) {
                 vo.getPrices().put(st.code, round(st.lastPrice));
             }
