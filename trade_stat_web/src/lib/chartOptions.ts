@@ -517,7 +517,7 @@ function compactMoney(v: number): string {
 }
 
 /** 完整的 A 股交易时段（09:30-11:30 / 13:00-15:00，共 242 个分钟点） */
-const SESSION_TIMES: string[] = (() => {
+export const SESSION_TIMES: string[] = (() => {
   const out: string[] = []
   const fill = (fromH: number, fromM: number, toH: number, toM: number) => {
     for (let t = fromH * 60 + fromM, end = toH * 60 + toM; t <= end; t++) {
@@ -532,7 +532,7 @@ const SESSION_TIMES: string[] = (() => {
 })()
 
 /** X 轴固定显示的刻度（整点/半点） */
-const SESSION_LABELS = new Set(['09:30', '10:30', '11:30', '13:30', '14:30', '15:00'])
+export const SESSION_LABELS = new Set(['09:30', '10:30', '11:30', '13:30', '14:30', '15:00'])
 
 /**
  * 当前持仓：当日盈亏分时曲线。

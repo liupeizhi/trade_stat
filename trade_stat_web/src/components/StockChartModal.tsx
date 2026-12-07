@@ -7,6 +7,7 @@ import { api, type IntradayQuote, type StockQuotation } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme, type ChartPalette } from '@/lib/colors'
 import { aggregateBars, type KUnit } from '@/lib/kline'
+import { SESSION_LABELS, SESSION_TIMES } from '@/lib/chartOptions'
 import { cn } from '@/lib/cn'
 import { Modal } from '@/components/Modal'
 import { EChart } from '@/components/EChart'
@@ -219,11 +220,29 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
 /**
  * 分时图：上价格 + 均价 + 昨收基准，下成交量。
  *
- * 纵轴以昨收为中心左右对称（和常见行情软件一致），方便看出涨跌幅度。
+ * - X 轴固定为完整交易时段（09:30-11:30 / 13:00-15:00，242 个分钟点），
+ *   不会因为开盘初期只有几个点就把横轴拉伸成 09:30-09:33
+ * - 纵轴以昨收为中心左右对称（和常见行情软件一致），方便看出涨跌幅度
  */
 function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height: number): EChartsOption {
   const { times, prices, volumes, preClose } = data
-  const valid = prices.filter((p) => p > 0)
+
+  // 固定时间轴：把「时间 → 价格/量」映射到完整交易时段，没有数据的位置留 null
+  const priceByTime = new Map<string, number>()
+  const volByTime = new Map<string, number>()
+  times.forEach((t, i) => {
+    priceByTime.set(t, prices[i])
+    volByTime.set(t, volumes[i] ?? 0)
+  })
+  const priceAxis: Array<number | null> = SESSION_TIMES.map((t) => {
+    const v = priceByTime.get(t)
+    return typeof v === 'number' && v > 0 ? v : null
+  })
+  const volAxis: Array<number | null> = SESSION_TIMES.map((t) =>
+    volByTime.has(t) ? (volByTime.get(t) as number) : null,
+  )
+
+  const valid = priceAxis.filter((p): p is number => typeof p === 'number' && p > 0)
   const hi = Math.max(...valid, preClose)
   const lo = Math.min(...valid, preClose)
   const dev = Math.max(hi - preClose, preClose - lo, preClose * 0.003)
@@ -233,16 +252,21 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
   // 均价 = 累计成交额 / 累计成交量（用 price × volume 近似成交额）
   let accAmount = 0
   let accVol = 0
-  const avgLine = prices.map((p, i) => {
-    const v = volumes[i] ?? 0
+  const avgLine = priceAxis.map((p, i) => {
+    if (p == null) return null
+    const v = volAxis[i] ?? 0
     accAmount += p * v
     accVol += v
     return accVol > 0 ? Number((accAmount / accVol).toFixed(3)) : p
   })
 
-  const volBars = volumes.map((v, i) => {
-    const prev = i === 0 ? preClose : prices[i - 1]
-    const up = prices[i] >= prev
+  const volBars = volAxis.map((v, i) => {
+    if (v == null) return null
+    // 涨跌色用「相对上一分钟收盘」判断，保证午休前后也连续
+    let prevIdx = i - 1
+    while (prevIdx >= 0 && priceAxis[prevIdx] == null) prevIdx--
+    const prev = prevIdx >= 0 ? (priceAxis[prevIdx] as number) : preClose
+    const up = (priceAxis[i] as number) >= prev
     return {
       value: v,
       itemStyle: { color: up ? palette.up : palette.down, opacity: 0.75 },
@@ -263,14 +287,16 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
         const first = arr[0] as { axisValue?: string; dataIndex?: number } | undefined
         if (!first || first.dataIndex == null) return ''
         const i = first.dataIndex
-        const p = prices[i]
+        const p = priceAxis[i]
+        if (p == null) return ''
+        const t = SESSION_TIMES[i]
         const pct = preClose > 0 ? ((p - preClose) / preClose) * 100 : 0
         const color = p > preClose ? palette.up : p < preClose ? palette.down : palette.text
         return [
-          `<div style="font-size:11px">${times[i]}</div>`,
+          `<div style="font-size:11px">${t}</div>`,
           `<div style="color:${color};font-weight:600">价格 ${p.toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）</div>`,
-          `<div>均价 ${avgLine[i].toFixed(2)}</div>`,
-          `<div>成交量 ${formatVol(volumes[i] ?? 0)} 手</div>`,
+          `<div>均价 ${(avgLine[i] ?? p).toFixed(2)}</div>`,
+          `<div>成交量 ${formatVol(volAxis[i] ?? 0)} 手</div>`,
         ].join('')
       },
     },
@@ -281,20 +307,21 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
     xAxis: [
       {
         type: 'category',
-        data: times,
+        data: SESSION_TIMES,
         boundaryGap: false,
         axisLine: { lineStyle: { color: palette.axis } },
+        // 只标整点/半点，避免 242 个刻度糊成一片
         axisLabel: {
           color: palette.text,
           fontSize: 10,
-          interval: Math.max(0, Math.floor(times.length / 8) - 1),
+          interval: (_i: number, value: string) => SESSION_LABELS.has(value),
         },
         splitLine: { show: false },
       },
       {
         type: 'category',
         gridIndex: 1,
-        data: times,
+        data: SESSION_TIMES,
         boundaryGap: false,
         axisLine: { lineStyle: { color: palette.axis } },
         axisLabel: { show: false },
@@ -325,8 +352,9 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
       {
         name: '价格',
         type: 'line',
-        data: prices,
+        data: priceAxis,
         showSymbol: false,
+        connectNulls: true,
         lineStyle: { width: 1.4, color: palette.accent },
         itemStyle: { color: palette.accent },
         areaStyle: {
@@ -360,6 +388,7 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
         type: 'line',
         data: avgLine,
         showSymbol: false,
+        connectNulls: true,
         lineStyle: { width: 1, color: '#F79009' },
         itemStyle: { color: '#F79009' },
       },
