@@ -20,6 +20,21 @@ export interface KLineChartProps {
   className?: string
 }
 
+const fmtNum = (v: number) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(2) : '—')
+
+/**
+ * 成交量（手）→ 万/亿，避免 tooltip 里一长串数字。
+ *
+ * 注意：库里 daily K 的 turnover 统一按「股」存
+ * （QuotationSupport.sharesFromLots 把东财/腾讯的手 ×100），
+ * 所以调用前要 /100 换成手，才能和分时图的口径一致。
+ */
+function fmtVolume(v: number): string {
+  if (v >= 1e8) return `${(v / 1e8).toFixed(2)} 亿`
+  if (v >= 1e4) return `${(v / 1e4).toFixed(2)} 万`
+  return String(Math.round(v))
+}
+
 /** 买卖点标记：O=建仓 B=买 S=卖 T=做T C=清仓 */
 function buildMarkPoints(
   points: TradePoint[],
@@ -103,6 +118,11 @@ export function KLineChart({
     // ECharts candlestick 数据顺序: [open, close, low, high]
     const candles = data.map((d) => [d.open, d.close, d.low, d.high])
     const volumes = data.map((d, i) => [i, d.turnover ?? 0, d.close >= d.open ? 1 : -1])
+    // 每根 K 的涨跌幅：相对「前一根收盘」，第一根用日K自带的前收盘
+    const changes = data.map((d, i) => {
+      const prev = i > 0 ? data[i - 1].close : d.lastClose
+      return typeof prev === 'number' && prev > 0 ? ((d.close - prev) / prev) * 100 : null
+    })
 
     const ma = (n: number) => {
       const out: (number | '-')[] = []
@@ -118,6 +138,9 @@ export function KLineChart({
       return out
     }
 
+    // 均线只算一次：series 和 tooltip 共用
+    const maSeries = maPeriods.map((n) => ({ n, values: ma(n) }))
+
     chart.setOption(
       {
         animation: false,
@@ -129,6 +152,38 @@ export function KLineChart({
           backgroundColor: palette.axis,
           borderColor: palette.axis,
           textStyle: { color: palette.text, fontSize: 11 },
+          formatter: (params: unknown) => {
+            const arr = Array.isArray(params) ? params : [params]
+            const hit = arr.find(
+              (x) => (x as { seriesType?: string }).seriesType === 'candlestick',
+            ) as { dataIndex?: number } | undefined
+            if (!hit || hit.dataIndex == null) return ''
+            const i = hit.dataIndex
+            const d = data[i]
+            if (!d) return ''
+            const pct = changes[i]
+            const color = pct == null ? palette.text : pct > 0 ? palette.up : pct < 0 ? palette.down : palette.text
+            const change = pct == null ? '—' : `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`
+            const maText = maSeries
+              .map(({ n, values }, idx) => {
+                const v = values[i]
+                return typeof v === 'number'
+                  ? `<span style="color:${palette.series[idx % palette.series.length]}">MA${n} ${v.toFixed(2)}</span>`
+                  : ''
+              })
+              .filter(Boolean)
+              .join('　')
+            return [
+              `<div style="font-size:11px;line-height:1.7;min-width:150px">`,
+              `<div style="font-weight:600;color:${palette.text}">${d.day}</div>`,
+              `<div>开 ${fmtNum(d.open)}　高 <span style="color:${palette.up}">${fmtNum(d.high)}</span></div>`,
+              `<div>低 <span style="color:${palette.down}">${fmtNum(d.low)}</span>　收 <span style="color:${color}">${fmtNum(d.close)}</span></div>`,
+              `<div style="color:${color};font-weight:600">涨跌 ${change}</div>`,
+              `<div>量 ${fmtVolume((d.turnover ?? 0) / 100)} 手</div>`,
+              maText ? `<div>${maText}</div>` : '',
+              `</div>`,
+            ].join('')
+          },
         },        grid: showVolume
           ? [
               { left: 56, right: 16, top: 16, height: height * 0.62 },
@@ -231,10 +286,10 @@ export function KLineChart({
                 }
               : undefined,
           },
-          ...maPeriods.map((n, i) => ({
+          ...maSeries.map(({ n, values }, i) => ({
             name: `MA${n}`,
             type: 'line' as const,
-            data: ma(n),
+            data: values,
             smooth: true,
             showSymbol: false,
             lineStyle: { width: 1, opacity: 0.8 - i * 0.1 },
