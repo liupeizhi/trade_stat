@@ -48,6 +48,7 @@ export const QK = {
   computeProgress: ['compute-progress'] as const,
   intradayProfit: ['intraday-profit'] as const,
   intradayQuote:    (code: string) => ['intraday-quote', code] as const,
+  intradayDays:     (code: string, days: number) => ['intraday-days', code, days] as const,
   scoreProgress: ['score-progress'] as const,
 
   backtestStrategies: ['backtest-strategies'] as const,

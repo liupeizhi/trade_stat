@@ -56,11 +56,133 @@ public class IntradayQuotationService {
         long at;
     }
 
+    /** 多日分时缓存 */
+    private static class CachedDays {
+        List<IntradaySeries> days;
+        long at;
+    }
+
+    private final Map<String, CachedDays> daysCache = new ConcurrentHashMap<>();
+
     /**
      * 取某只股票最近一个交易日的分时。
      */
     public IntradaySeries fetch(String code) {
         return fetch(code, null);
+    }
+
+    /**
+     * 取最近 N 个交易日的分时（用于「5 日」连续走势图）。
+     *
+     * 东财 trends2 本来一次就返回 5 天的分钟线（ndays=5），这里把每天拆开返回。
+     * 每只股票缓存 {@value #CACHE_TTL_MS} 毫秒。
+     *
+     * @param maxDays 最多返回几个交易日（按时间升序）
+     */
+    public List<IntradaySeries> fetchDays(String code, int maxDays) {
+        CachedDays cached = daysCache.get(code);
+        if (cached != null && System.currentTimeMillis() - cached.at < CACHE_TTL_MS) {
+            return cached.days;
+        }
+        List<IntradaySeries> days = new ArrayList<>();
+        try {
+            days = fetchDaysFromEastMoney(code);
+        } catch (Exception e) {
+            log.warn("[分时] 多日取数失败 code={}: {}", code, e.getMessage());
+        }
+        if (days.isEmpty()) {
+            // 东财取不到就退回单日（至少还有今天）
+            IntradaySeries today = fetch(code);
+            if (today != null && today.isAvailable()) {
+                days.add(today);
+            }
+        }
+        if (maxDays > 0 && days.size() > maxDays) {
+            days = new ArrayList<>(days.subList(days.size() - maxDays, days.size()));
+        }
+        CachedDays c = new CachedDays();
+        c.days = days;
+        c.at = System.currentTimeMillis();
+        daysCache.put(code, c);
+        return days;
+    }
+
+    /** 东财 trends2（ndays=5）：按日期拆成多条分时，升序返回 */
+    private List<IntradaySeries> fetchDaysFromEastMoney(String code) {
+        String secid = QuotationSupport.eastMoneySecid(code);
+        JSONObject root = EastMoneyHttpUtil.getJson(String.format(EM_URL, secid));
+        List<IntradaySeries> result = new ArrayList<>();
+        if (root == null) {
+            return result;
+        }
+        JSONObject data = root.getJSONObject("data");
+        if (data == null) {
+            return result;
+        }
+        JSONArray trends = data.getJSONArray("trends");
+        if (CollectionUtils.isEmpty(trends)) {
+            return result;
+        }
+        Map<String, List<String[]>> byDay = new LinkedHashMap<>();
+        for (int i = 0; i < trends.size(); i++) {
+            String row = trends.getString(i);
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split(",");
+            if (f.length < 3) {
+                continue;
+            }
+            String stamp = f[0];
+            int sp = stamp.indexOf(' ');
+            if (sp <= 0) {
+                continue;
+            }
+            byDay.computeIfAbsent(stamp.substring(0, sp), k -> new ArrayList<>()).add(f);
+        }
+        List<String> dayKeys = new ArrayList<>(byDay.keySet());
+        java.util.Collections.sort(dayKeys);
+
+        double lastCloseOfPrevDay = 0;
+        for (String day : dayKeys) {
+            IntradaySeries series = new IntradaySeries();
+            series.setCode(code);
+            series.setDay(day);
+            series.setSource("东方财富");
+            // 昨收：优先用前一天的最后一分钟价，没有就查本地日K缓存
+            double preClose = lastCloseOfPrevDay > 0 ? lastCloseOfPrevDay : prevCloseFromCache(code, day);
+            series.setPreClose(preClose);
+
+            List<String[]> rows = byDay.get(day);
+            for (String[] f : rows) {
+                String stamp = f[0];
+                int sp = stamp.indexOf(' ');
+                String time = sp > 0 ? stamp.substring(sp + 1) : stamp;
+                try {
+                    double price = Double.parseDouble(f[2]);
+                    if (price <= 0) {
+                        continue;
+                    }
+                    double vol = 0;
+                    if (f.length > 5) {
+                        try {
+                            vol = Double.parseDouble(f[5]);
+                        } catch (NumberFormatException ignore) {
+                            // 量缺失不影响价格
+                        }
+                    }
+                    series.add(time, price, vol);
+                } catch (NumberFormatException ignore) {
+                    // 单条脏数据跳过
+                }
+            }
+            series.setAvailable(series.size() > 0);
+            if (series.size() > 0) {
+                lastCloseOfPrevDay = series.latestPrice();
+                result.add(series);
+            }
+        }
+        return result;
     }
 
     /**

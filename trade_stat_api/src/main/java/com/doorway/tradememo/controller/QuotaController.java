@@ -46,6 +46,18 @@ public class QuotaController {
         return new CommonResponse<>(intradayQuotationService.fetch(code));
     }
 
+    /**
+     * 最近 N 个交易日的分时（按时间升序），用于「5 日」连续走势图。
+     * 每天一条 IntradaySeries（times/prices/volumes/preClose）。
+     */
+    @ApiOperation(value="获取股票最近多日分时数据")
+    @GetMapping("/intraday/days/{code}")
+    public CommonResponse<List<IntradaySeries>> intradayDays(
+            @PathVariable("code") String code,
+            @RequestParam(value = "days", required = false, defaultValue = "5") Integer days) {
+        return new CommonResponse<>(intradayQuotationService.fetchDays(code, days == null ? 5 : days));
+    }
+
     @ApiOperation(value="获取股票日K线数据")
     @GetMapping("/kline/day")
     public CommonResponse<List<StockQuotation>> klineDayData(@RequestParam("code") String code, @RequestParam("start") String start, @RequestParam("end") String end) {

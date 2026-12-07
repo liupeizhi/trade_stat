@@ -14,10 +14,11 @@ import { EChart } from '@/components/EChart'
 import { KLineChart } from '@/components/KLineChart'
 import { PageLoading } from '@/components/PageLoading'
 
-type ViewMode = 'intraday' | 'day' | 'week' | 'month'
+type ViewMode = 'intraday' | 'days5' | 'day' | 'week' | 'month'
 
 const TABS: Array<{ key: ViewMode; label: string }> = [
   { key: 'intraday', label: '分时' },
+  { key: 'days5', label: '5日' },
   { key: 'day', label: '日K' },
   { key: 'week', label: '周K' },
   { key: 'month', label: '月K' },
@@ -35,6 +36,7 @@ export interface StockChartModalProps {
  * 个股行情弹窗：默认当日分时，可切 日/周/月 K。
  *
  * - 分时：价格线 + 均价线 + 昨收基准线，下方成交量
+ * - 5日：最近 5 个交易日的分钟线连续展示，每天固定占满一个完整交易时段
  * - 日/周/月 K：蜡烛图 + 可选 MA5/MA10/MA20，下方成交量
  * - 周/月 K 由日 K 在前端聚合（开=首日开，收=末日收，高/低取极值，量额求和）
  */
@@ -44,6 +46,8 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const palette = useChartTheme()
 
   const isIntraday = mode === 'intraday'
+  const isDays5 = mode === 'days5'
+  const isK = mode === 'day' || mode === 'week' || mode === 'month'
 
   // 分时：盘中每 20 秒刷新一次
   const intradayQuery = useQuery({
@@ -51,6 +55,15 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
     queryFn: () => api.intradayQuote(code),
     enabled: isIntraday,
     refetchInterval: isIntraday ? 20_000 : false,
+    staleTime: 10_000,
+  })
+
+  // 5 日连续走势：最近 5 个交易日的分钟线
+  const days5Query = useQuery({
+    queryKey: QK.intradayDays(code, 5),
+    queryFn: () => api.intradayDays(code, 5),
+    enabled: isDays5,
+    refetchInterval: isDays5 ? 20_000 : false,
     staleTime: 10_000,
   })
 
@@ -65,21 +78,26 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const klineQuery = useQuery({
     queryKey: QK.kline(code, range.start, range.end),
     queryFn: () => api.kline(code, range.start, range.end),
-    enabled: !isIntraday,
+    enabled: isK,
     staleTime: 5 * 60_000,
   })
 
   const bars: StockQuotation[] = useMemo(() => {
     const rows = klineQuery.data ?? []
-    if (mode === 'day' || isIntraday) return rows
+    if (mode === 'day' || !isK) return rows
     return aggregateBars(rows, mode as KUnit)
-  }, [klineQuery.data, mode, isIntraday])
+  }, [klineQuery.data, mode, isK])
 
   const maPeriods = useMemo(() => MA_LIST.filter((n) => ma[n]), [ma])
 
   const intradayOption = useMemo(
     () => (intradayQuery.data ? buildIntradayOption(intradayQuery.data, palette, 520) : null),
     [intradayQuery.data, palette],
+  )
+
+  const days5Option = useMemo(
+    () => (days5Query.data?.length ? buildFiveDayOption(days5Query.data, palette, 520) : null),
+    [days5Query.data, palette],
   )
 
   // 标题右侧的「现价 / 涨跌幅」
@@ -89,6 +107,12 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
       if (!d || !d.prices.length) return null
       const price = d.prices[d.prices.length - 1]
       return { price, preClose: d.preClose, day: d.day }
+    }
+    if (isDays5) {
+      const days = days5Query.data ?? []
+      const last = days[days.length - 1]
+      if (!last || !last.prices.length) return null
+      return { price: last.prices[last.prices.length - 1], preClose: last.preClose, day: last.day }
     }
     // K 线的涨跌幅统一按「最新日K的收盘 vs 前一交易日收盘」算，
     // 不能用聚合后的周/月 K（它的 lastClose 是区间第一天的，会把涨跌幅算错）
@@ -101,13 +125,21 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
         ? last.lastClose
         : (prev?.close ?? last.open)
     return { price: last.close, preClose, day: last.day }
-  }, [isIntraday, intradayQuery.data, klineQuery.data])
+  }, [isIntraday, isDays5, intradayQuery.data, days5Query.data, klineQuery.data])
 
   const changePct =
     quote && quote.preClose > 0 ? ((quote.price - quote.preClose) / quote.preClose) * 100 : null
 
-  const loading = isIntraday ? intradayQuery.isLoading : klineQuery.isLoading
-  const empty = isIntraday ? !intradayQuery.data?.times?.length : !bars.length
+  const loading = isIntraday
+    ? intradayQuery.isLoading
+    : isDays5
+      ? days5Query.isLoading
+      : klineQuery.isLoading
+  const empty = isIntraday
+    ? !intradayQuery.data?.times?.length
+    : isDays5
+      ? !days5Query.data?.length
+      : !bars.length
 
   return (
     <Modal
@@ -166,7 +198,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
           </div>
 
           {/* 均线开关（K 线才有） */}
-          {!isIntraday && (
+          {isK && (
             <div className="flex items-center gap-1 text-[12px]">
               {MA_LIST.map((n) => (
                 <button
@@ -204,6 +236,8 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
           </div>
         ) : isIntraday && intradayOption ? (
           <EChart option={intradayOption} height={520} />
+        ) : isDays5 && days5Option ? (
+          <EChart option={days5Option} height={520} />
         ) : (
           <KLineChart
             data={bars}
@@ -399,6 +433,172 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
         yAxisIndex: 1,
         data: volBars,
         large: true,
+      },
+    ],
+  }
+}
+
+/**
+ * 5 日连续走势：把最近 5 个交易日的分钟线首尾相接。
+ *
+ * 每天固定占满一个完整交易时段（242 个点）——即使当天还没开盘/只有半天数据，
+ * 这根横轴也照样铺满，「今天」不会因为只有几根线就被压缩。
+ * 每天用竖虚线分隔，横轴只在每天的开头标日期。
+ */
+function buildFiveDayOption(days: IntradayQuote[], palette: ChartPalette, height: number): EChartsOption {
+  const DAY = SESSION_TIMES.length
+  const priceArr: Array<number | null> = []
+  const volArr: Array<number | null> = []
+  const preCloseAt: number[] = []
+  const dayLabelAt: Record<number, string> = {}
+
+  days.forEach((d, k) => {
+    dayLabelAt[k * DAY] = d.day.slice(5) // MM-DD
+    const priceByTime = new Map<string, number>()
+    const volByTime = new Map<string, number>()
+    d.times.forEach((t, i) => {
+      priceByTime.set(t, d.prices[i])
+      volByTime.set(t, d.volumes[i] ?? 0)
+    })
+    SESSION_TIMES.forEach((t) => {
+      const p = priceByTime.get(t)
+      priceArr.push(typeof p === 'number' && p > 0 ? p : null)
+      volArr.push(volByTime.has(t) ? (volByTime.get(t) as number) : null)
+      preCloseAt.push(d.preClose)
+    })
+  })
+
+  const valid = priceArr.filter((p): p is number => typeof p === 'number')
+  const hi = valid.length ? Math.max(...valid) : 0
+  const lo = valid.length ? Math.min(...valid) : 0
+  const pad = Math.max((hi - lo) * 0.06, hi * 0.01, 0.01)
+
+  const volBars = volArr.map((v, i) => {
+    if (v == null) return null
+    let j = i - 1
+    while (j >= 0 && priceArr[j] == null) j--
+    const prev = j >= 0 ? (priceArr[j] as number) : preCloseAt[i]
+    const up = (priceArr[i] as number) >= prev
+    return { value: v, itemStyle: { color: up ? palette.up : palette.down, opacity: 0.75 } }
+  })
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross' },
+      backgroundColor: palette.axis,
+      borderColor: palette.axis,
+      textStyle: { color: palette.text, fontSize: 11 },
+      formatter: (params: unknown) => {
+        const arr = Array.isArray(params) ? params : [params]
+        const first = arr[0] as { dataIndex?: number } | undefined
+        if (!first || first.dataIndex == null) return ''
+        const i = first.dataIndex
+        const p = priceArr[i]
+        if (p == null) return ''
+        const dayIdx = Math.floor(i / DAY)
+        const d = days[dayIdx]
+        const pre = preCloseAt[i]
+        const pct = pre > 0 ? ((p - pre) / pre) * 100 : 0
+        const color = pct > 0 ? palette.up : pct < 0 ? palette.down : palette.text
+        return [
+          `<div style="font-size:11px">${d.day} ${SESSION_TIMES[i % DAY]}</div>`,
+          `<div style="color:${color};font-weight:600">价格 ${p.toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）</div>`,
+          `<div>成交量 ${formatVol(volArr[i] ?? 0)} 手</div>`,
+        ].join('')
+      },
+    },
+    grid: [
+      { left: 58, right: 18, top: 16, height: height * 0.6 },
+      { left: 58, right: 18, top: height * 0.71, height: height * 0.16 },
+    ],
+    xAxis: [
+      {
+        type: 'category',
+        data: days.flatMap(() => SESSION_TIMES),
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisTick: { show: false },
+        axisLabel: {
+          color: palette.text,
+          fontSize: 10,
+          interval: (index: number) => dayLabelAt[index] != null,
+          formatter: (_value: string, index: number) => dayLabelAt[index] ?? '',
+        },
+        splitLine: { show: false },
+      },
+      {
+        type: 'category',
+        gridIndex: 1,
+        data: days.flatMap(() => SESSION_TIMES),
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisLabel: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+      },
+    ],
+    yAxis: [
+      {
+        type: 'value',
+        min: Number((lo - pad).toFixed(2)),
+        max: Number((hi + pad).toFixed(2)),
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisLabel: { color: palette.text, fontSize: 10 },
+        splitLine: { lineStyle: { color: palette.splitLine } },
+      },
+      {
+        gridIndex: 1,
+        type: 'value',
+        splitNumber: 2,
+        axisLabel: { show: false },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: '价格',
+        type: 'line',
+        data: priceArr,
+        showSymbol: false,
+        connectNulls: true,
+        lineStyle: { width: 1.2, color: palette.accent },
+        itemStyle: { color: palette.accent },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(59,130,246,0.16)' },
+              { offset: 1, color: 'rgba(59,130,246,0.01)' },
+            ],
+          },
+        },
+        markLine: {
+          symbol: 'none',
+          silent: true,
+          label: { show: false },
+          lineStyle: { color: palette.axis, type: 'dashed', width: 1, opacity: 0.9 },
+          // 每天之间的分隔线（第 2 天开始）
+          data: days.slice(1).map((_, k) => ({ xAxis: (k + 1) * DAY })),
+        },
+      },
+      {
+        name: '成交量',
+        type: 'bar',
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        data: volBars,
+        // 不要开 large：ECharts 的 large 模式会忽略逐条 itemStyle，
+        // 1210 根柱子会全部变成同一个默认蓝色，涨跌配色失效
+        large: false,
       },
     ],
   }

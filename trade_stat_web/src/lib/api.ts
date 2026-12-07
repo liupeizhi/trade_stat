@@ -605,6 +605,9 @@ export const api = {
   // 行情
   /** 当日分时（分钟线） */
   intradayQuote: (code: string) => request<IntradayQuote>(`quota/intraday/${code}`),
+  /** 最近 N 个交易日的分时（升序），用于 5 日连续走势 */
+  intradayDays: (code: string, days = 5) =>
+    request<IntradayQuote[]>(`quota/intraday/days/${code}?days=${days}`),
   kline: (code: string, start: string, end: string) =>
     request<StockQuotation[]>(`quota/kline/day?code=${code}&start=${start}&end=${end}`),
 }
