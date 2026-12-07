@@ -136,9 +136,9 @@ public class PositionServiceImpl implements IPositionService {
             stockPosition.setLastClearTime(lastClearTime);
             stockPosition.setBuildPositionTime(buildPositionTime);
 
-            // 持仓成本（移动加权）：当前这几股到底花了多少钱。
-            // stock_position.cost 是全历史累计的保本价，以前卖出/清仓的盈亏都会摊进来。
-            stockPosition.setTermCost(computeTermCost(tradeDetails));
+            // 当期成本：只算上一次清仓之后的成交（本轮内的卖出盈亏要算，
+            // 以前清仓轮次的盈亏不算）。stock_position.cost 是全历史口径。
+            stockPosition.setTermCost(computeTermCost(tradeDetails, lastClearTime));
 
             // 当前成本直接取计算任务产出的 stock_position.cost
             // （= stock_position_day.avg_cost，按持仓周期累计的加权成本）。
@@ -150,49 +150,54 @@ public class PositionServiceImpl implements IPositionService {
     }
     
     /**
-     * 持仓成本（移动加权平均，含买入费用）。
+     * 当期成本（本轮建仓的保本价）。
      *
-     * 为什么不用 `stock_position.cost`：
-     * 它是全历史累计的「保本价」= (累计买入 − 累计卖出) / 当前股数，
-     * 以前卖出/清仓赚亏的钱都会摊到当前这几股上。002298 因此显示成本 123.84、
-     * 盈亏 -93%，而实际手里这 4,707 股的成本只有 7.86。
+     * 口径与 stock_position.cost 相同，只是起始点不同：
+     *   (当期买入额 + 当期费用 − 当期卖出额) / 当前股数
+     * 只累计「上一次清仓之后」的成交，以前清仓轮次的盈亏不再影响当前持仓。
      *
-     * 口径：
-     *   - 买入：(成本×股数 + 成交额 + 费用) / (股数 + 本次买入)，费用含佣金/过户费/印花税
-     *   - 卖出：只减股数，单位成本不变（已实现盈亏不进「当前盈亏」）
-     *   - 卖光后归零，下一次买入重新开始（清仓即重置，天然不跨周期）
+     * 注意：本轮内的卖出盈亏**要算进来**（002298 首次建仓至今没清过仓，
+     * 中途卖掉的 268 万股亏了 57 万，这些亏损摊到剩下 4,707 股上，
+     * 保本价 123.84 —— 这就是这只股票的「当期」成本，不能改成移动加权）。
+     *
+     * 费用：买入的佣金/过户费/印花税计入支出；卖出的费用也计入支出（与计算任务一致）。
+     * 卖出量超过持仓时按全部卖出处理。
      */
-    private BigDecimal computeTermCost(List<TradeDetail> trades) {
-        double cost = 0;
+    private BigDecimal computeTermCost(List<TradeDetail> trades, Date lastClearTime) {
+        double expend = 0;
+        double income = 0;
         int vol = 0;
         for (TradeDetail td : trades) {
-            if (td.getPrice() == null || td.getVol() == null || td.getVol() <= 0) {
+            if (td.getTradeTime() == null || td.getPrice() == null || td.getVol() == null) {
+                continue;
+            }
+            // 上一次清仓（含）之前的成交属于历史周期
+            if (lastClearTime != null && !td.getTradeTime().after(lastClearTime)) {
                 continue;
             }
             double price = td.getPrice().doubleValue();
+            double fee = 0;
+            if (td.getCommission() != null) fee += td.getCommission().doubleValue();
+            if (td.getTransFee() != null) fee += td.getTransFee().doubleValue();
+            if (td.getTax() != null) fee += td.getTax().doubleValue();
+
             if (Boolean.TRUE.equals(td.getOpt())) {
-                double fee = 0;
-                if (td.getCommission() != null) fee += td.getCommission().doubleValue();
-                if (td.getTransFee() != null) fee += td.getTransFee().doubleValue();
-                if (td.getTax() != null) fee += td.getTax().doubleValue();
-                int buyVol = td.getVol();
-                cost = (cost * vol + price * buyVol + fee) / (vol + buyVol);
-                vol += buyVol;
+                vol += td.getVol();
+                expend += td.getVol() * price + fee;
             } else {
                 int sellVol = Math.min(td.getVol(), vol);
                 if (sellVol <= 0) {
                     continue;
                 }
                 vol -= sellVol;
-                if (vol == 0) {
-                    cost = 0;
-                }
+                income += sellVol * price;
+                expend += fee;
             }
         }
         if (vol <= 0) {
             return BigDecimal.ZERO;
         }
-        return BigDecimal.valueOf(cost).setScale(4, RoundingMode.HALF_UP);
+        return BigDecimal.valueOf((expend - income) / vol).setScale(4, RoundingMode.HALF_UP);
     }
 
     @Override

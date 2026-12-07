@@ -38,7 +38,7 @@ type Row = Position & {
    * (保本价 − 现价) / 现价 × 100，≤ 0 表示已回本。
    */
   needPct: number
-  /** 持仓成本（移动加权，含买入费用）—— 当前盈亏按它算 */
+  /** 当期成本（上一次清仓以来的保本价）—— 当前盈亏按它算 */
   costBasis: number
   /** 全历史累计保本价（含以前卖出/清仓的盈亏），仅用于提示 */
   cumulativeCost: number
@@ -122,8 +122,8 @@ export default function Current() {
           : typeof p.cost === 'number'
             ? p.cost
             : EMPTY_BASE_COST
-      // 当前盈亏用「持仓成本」（移动加权）：只跟手里这几股有关，
-      // 不把以前清仓/卖出的盈亏摊进来（002298 累计保本价 123.84，实际持仓成本 7.86）
+      // 当前盈亏用「当期成本」：只算上一次清仓之后的成交（本轮卖出的盈亏要算，
+      // 以前清仓轮次的盈亏不算）。002298 从没清过仓，所以它的当期成本 = 累计保本价 123.84
       const baseCost =
         typeof p.termCost === 'number' && p.termCost > 0 ? p.termCost : cumulativeCost
 
@@ -386,8 +386,8 @@ export default function Current() {
               className="num"
               title={
                 Math.abs(r.cumulativeCost - r.costBasis) > 0.005
-                  ? `持仓成本（移动加权，含买入费用）\n累计保本价 ${r.cumulativeCost.toFixed(2)}（含以前卖出/清仓的盈亏）`
-                  : '持仓成本（移动加权，含买入费用）'
+                  ? `当期成本（上一次清仓以来的保本价，含本轮卖出盈亏）\n累计保本价 ${r.cumulativeCost.toFixed(2)}（全历史口径）`
+                  : '当期成本（上一次清仓以来的保本价，含本轮卖出盈亏）'
               }
             >
               {fmtMoney(r.costBasis)}
