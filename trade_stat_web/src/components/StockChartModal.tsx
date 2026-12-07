@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { X } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
-import { api, type IntradayQuote, type StockQuotation } from '@/lib/api'
+import { api, type IntradayQuote, type StockQuotation, type TradeDetail } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useChartTheme, type ChartPalette } from '@/lib/colors'
 import { aggregateBars, type KUnit } from '@/lib/kline'
@@ -67,6 +67,47 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
     staleTime: 10_000,
   })
 
+  // 买卖点：只标在分时 / 5日 图上，取当前窗口内的成交
+  const tradeWindow = useMemo(() => {
+    if (isIntraday) {
+      const d = intradayQuery.data?.day
+      return d ? { start: d, end: d } : null
+    }
+    if (isDays5) {
+      const days = days5Query.data
+      if (!days?.length) return null
+      return { start: days[0].day, end: days[days.length - 1].day }
+    }
+    return null
+  }, [isIntraday, isDays5, intradayQuery.data, days5Query.data])
+
+  const tradeParams = useMemo(
+    () =>
+      tradeWindow
+        ? {
+            results: 200,
+            page: 1,
+            pageSize: 200,
+            pageNo: 1,
+            code,
+            startTime: `${tradeWindow.start} 00:00:00`,
+            endTime: `${tradeWindow.end} 23:59:59`,
+            field: 'tradeTime',
+            order: 'asc',
+          }
+        : null,
+    [tradeWindow, code],
+  )
+
+  const { data: tradePage } = useQuery({
+    queryKey: QK.tradeDetails(tradeParams ?? { results: 0, page: 1, pageSize: 0, pageNo: 1 }),
+    queryFn: () => api.tradeDetails(tradeParams!),
+    enabled: !!tradeParams,
+    staleTime: 30_000,
+  })
+
+  const trades = useMemo<TradeDetail[]>(() => tradePage?.data ?? [], [tradePage])
+
   // 日 K 区间：周/月 K 需要更长的历史来聚合
   const range = useMemo(() => {
     const end = dayjs().format('YYYY-MM-DD')
@@ -91,13 +132,16 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const maPeriods = useMemo(() => MA_LIST.filter((n) => ma[n]), [ma])
 
   const intradayOption = useMemo(
-    () => (intradayQuery.data ? buildIntradayOption(intradayQuery.data, palette, 520) : null),
-    [intradayQuery.data, palette],
+    () =>
+      intradayQuery.data
+        ? buildIntradayOption(intradayQuery.data, palette, 520, trades)
+        : null,
+    [intradayQuery.data, palette, trades],
   )
 
   const days5Option = useMemo(
-    () => (days5Query.data?.length ? buildFiveDayOption(days5Query.data, palette, 520) : null),
-    [days5Query.data, palette],
+    () => (days5Query.data?.length ? buildFiveDayOption(days5Query.data, palette, 520, trades) : null),
+    [days5Query.data, palette, trades],
   )
 
   // 标题右侧的「现价 / 涨跌幅」
@@ -258,7 +302,12 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
  *   不会因为开盘初期只有几个点就把横轴拉伸成 09:30-09:33
  * - 纵轴以昨收为中心左右对称（和常见行情软件一致），方便看出涨跌幅度
  */
-function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height: number): EChartsOption {
+function buildIntradayOption(
+  data: IntradayQuote,
+  palette: ChartPalette,
+  height: number,
+  trades: TradeDetail[] = [],
+): EChartsOption {
   const { times, prices, volumes, preClose } = data
 
   // 固定时间轴：把「时间 → 价格/量」映射到完整交易时段，没有数据的位置留 null
@@ -276,9 +325,13 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
     volByTime.has(t) ? (volByTime.get(t) as number) : null,
   )
 
+  // 买卖点：只保留当天、且时间能落在交易时段里的成交
+  const { marks, byIndex } = buildTradeMarkers(trades, (day) => (day === data.day ? 0 : -1), palette)
+
   const valid = priceAxis.filter((p): p is number => typeof p === 'number' && p > 0)
-  const hi = Math.max(...valid, preClose)
-  const lo = Math.min(...valid, preClose)
+  const tradePrices = marks.map((m) => (m.value as number[])[1])
+  const hi = Math.max(...valid, preClose, ...tradePrices)
+  const lo = Math.min(...valid, preClose, ...tradePrices)
   const dev = Math.max(hi - preClose, preClose - lo, preClose * 0.003)
   const yMin = preClose - dev * 1.1
   const yMax = preClose + dev * 1.1
@@ -331,6 +384,7 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
           `<div style="color:${color};font-weight:600">价格 ${p.toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）</div>`,
           `<div>均价 ${(avgLine[i] ?? p).toFixed(2)}</div>`,
           `<div>成交量 ${formatVol(volAxis[i] ?? 0)} 手</div>`,
+          ...tradeLines(byIndex.get(i), palette),
         ].join('')
       },
     },
@@ -426,6 +480,19 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
         lineStyle: { width: 1, color: '#F79009' },
         itemStyle: { color: '#F79009' },
       },
+      ...(marks.length
+        ? [
+            {
+              name: '买卖点',
+              type: 'scatter' as const,
+              data: marks,
+              symbol: 'triangle',
+              symbolSize: 9,
+              z: 20,
+              tooltip: { show: false },
+            },
+          ]
+        : []),
       {
         name: '成交量',
         type: 'bar',
@@ -445,7 +512,12 @@ function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height:
  * 这根横轴也照样铺满，「今天」不会因为只有几根线就被压缩。
  * 每天用竖虚线分隔，横轴只在每天的开头标日期。
  */
-function buildFiveDayOption(days: IntradayQuote[], palette: ChartPalette, height: number): EChartsOption {
+function buildFiveDayOption(
+  days: IntradayQuote[],
+  palette: ChartPalette,
+  height: number,
+  trades: TradeDetail[] = [],
+): EChartsOption {
   const DAY = SESSION_TIMES.length
   const priceArr: Array<number | null> = []
   const volArr: Array<number | null> = []
@@ -468,9 +540,17 @@ function buildFiveDayOption(days: IntradayQuote[], palette: ChartPalette, height
     })
   })
 
+  // 买卖点：按「第几天 × 242 + 分钟」定位
+  const { marks, byIndex } = buildTradeMarkers(
+    trades,
+    (day) => days.findIndex((d) => d.day === day),
+    palette,
+  )
+
   const valid = priceArr.filter((p): p is number => typeof p === 'number')
-  const hi = valid.length ? Math.max(...valid) : 0
-  const lo = valid.length ? Math.min(...valid) : 0
+  const tradePrices = marks.map((m) => (m.value as number[])[1])
+  const hi = Math.max(...(valid.length ? valid : [0]), ...tradePrices)
+  const lo = Math.min(...(valid.length ? valid : [0]), ...tradePrices)
   const pad = Math.max((hi - lo) * 0.06, hi * 0.01, 0.01)
 
   const volBars = volArr.map((v, i) => {
@@ -507,6 +587,7 @@ function buildFiveDayOption(days: IntradayQuote[], palette: ChartPalette, height
           `<div style="font-size:11px">${d.day} ${SESSION_TIMES[i % DAY]}</div>`,
           `<div style="color:${color};font-weight:600">价格 ${p.toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）</div>`,
           `<div>成交量 ${formatVol(volArr[i] ?? 0)} 手</div>`,
+          ...tradeLines(byIndex.get(i), palette),
         ].join('')
       },
     },
@@ -590,6 +671,19 @@ function buildFiveDayOption(days: IntradayQuote[], palette: ChartPalette, height
           data: days.slice(1).map((_, k) => ({ xAxis: (k + 1) * DAY })),
         },
       },
+      ...(marks.length
+        ? [
+            {
+              name: '买卖点',
+              type: 'scatter' as const,
+              data: marks,
+              symbol: 'triangle',
+              symbolSize: 9,
+              z: 20,
+              tooltip: { show: false },
+            },
+          ]
+        : []),
       {
         name: '成交量',
         type: 'bar',
@@ -602,6 +696,65 @@ function buildFiveDayOption(days: IntradayQuote[], palette: ChartPalette, height
       },
     ],
   }
+}
+
+/** 买卖点散点：三角形（买朝上、卖朝下）+ 文字标签，按分钟索引定位 */
+function buildTradeMarkers(
+  trades: TradeDetail[],
+  dayIndexOf: (day: string) => number,
+  palette: ChartPalette,
+) {
+  const timeIdx = new Map(SESSION_TIMES.map((t, i) => [t, i]))
+  const marks: Array<{
+    value: [number, number]
+    symbolRotate: number
+    itemStyle: { color: string }
+    label: Record<string, unknown>
+  }> = []
+  const byIndex = new Map<number, TradeDetail[]>()
+
+  for (const t of trades) {
+    const price = Number(t.price)
+    if (!Number.isFinite(price) || price <= 0) continue
+    const dayIdx = dayIndexOf(t.day)
+    if (dayIdx < 0) continue
+    const time = (t.tradeTime ?? '').slice(11, 16)
+    const ti = timeIdx.get(time)
+    if (ti == null) continue
+    const x = dayIdx * SESSION_TIMES.length + ti
+    const buy = !!t.opt
+    marks.push({
+      value: [x, price],
+      symbolRotate: buy ? 0 : 180,
+      itemStyle: { color: buy ? palette.up : palette.down },
+      label: {
+        show: true,
+        position: buy ? 'bottom' : 'top',
+        formatter: buy ? '买' : '卖',
+        color: buy ? palette.up : palette.down,
+        fontSize: 9,
+        distance: 3,
+        // 描边保证压在价格线上也看得清
+        textBorderColor: palette.axis,
+        textBorderWidth: 2,
+      },
+    })
+    const arr = byIndex.get(x) ?? []
+    arr.push(t)
+    byIndex.set(x, arr)
+  }
+  return { marks, byIndex }
+}
+
+/** tooltip 里的成交明细行 */
+function tradeLines(list: TradeDetail[] | undefined, palette: ChartPalette): string[] {
+  if (!list?.length) return []
+  return list.map(
+    (t) =>
+      `<div style="color:${t.opt ? palette.up : palette.down};font-weight:600">` +
+      `${t.opt ? '买入' : '卖出'} ${t.vol} 股 @ ${Number(t.price).toFixed(2)}` +
+      `</div>`,
+  )
 }
 
 function formatVol(v: number): string {
