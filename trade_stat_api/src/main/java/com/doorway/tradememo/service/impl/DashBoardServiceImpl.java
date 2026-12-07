@@ -88,7 +88,12 @@ public class DashBoardServiceImpl implements IDashBoardService {
         double currentProfit = 0;
         for (StockPosition p : positions) {
             marketValue += p.getVol() * p.getPrice().doubleValue();
-            currentProfit += p.getVol() * (p.getPrice().doubleValue() - p.getCost().doubleValue());
+            // 当前盈亏按「持仓成本」（移动加权）算；cost 是全历史保本价，
+            // 会把以前卖出/清仓的盈亏摊进来，和当前持仓页对不上
+            double base = p.getTermCost() != null && p.getTermCost().doubleValue() > 0
+                    ? p.getTermCost().doubleValue()
+                    : p.getCost().doubleValue();
+            currentProfit += p.getVol() * (p.getPrice().doubleValue() - base);
         }
 //        List<StockHistoryPosition> stockHistoryPositions = historyPositionMapper.getAll();
         double historyProfit = 0;

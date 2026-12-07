@@ -172,8 +172,14 @@ export interface Position {
   createdTime: string | null
   updatedTime: string | null
   lastClearTime: string | null
-  /** 后端直接返回的当前成本（已含手续费摊薄） */
+  /** 累计保本价（全历史 (买入−卖出)/股数，含以前卖出/清仓的盈亏） */
   currentCost?: number
+  /**
+   * 持仓成本（移动加权，含买入费用）：
+   * 当前手里这几股实际花的钱，卖出不改变单位成本、清仓后归零。
+   * 当前盈亏/盈亏比例/回本涨幅都用它。
+   */
+  termCost?: number | null
   /** 该期建仓时间 */
   buildPositionTime?: string | null
   name?: string | null

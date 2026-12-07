@@ -32,6 +32,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 
 /**
@@ -135,6 +136,10 @@ public class PositionServiceImpl implements IPositionService {
             stockPosition.setLastClearTime(lastClearTime);
             stockPosition.setBuildPositionTime(buildPositionTime);
 
+            // 持仓成本（移动加权）：当前这几股到底花了多少钱。
+            // stock_position.cost 是全历史累计的保本价，以前卖出/清仓的盈亏都会摊进来。
+            stockPosition.setTermCost(computeTermCost(tradeDetails));
+
             // 当前成本直接取计算任务产出的 stock_position.cost
             // （= stock_position_day.avg_cost，按持仓周期累计的加权成本）。
             // 旧实现按「上次清仓之后重新累加」计算，既依赖不可靠的 term 标记，
@@ -144,6 +149,52 @@ public class PositionServiceImpl implements IPositionService {
         return stockPositions;
     }
     
+    /**
+     * 持仓成本（移动加权平均，含买入费用）。
+     *
+     * 为什么不用 `stock_position.cost`：
+     * 它是全历史累计的「保本价」= (累计买入 − 累计卖出) / 当前股数，
+     * 以前卖出/清仓赚亏的钱都会摊到当前这几股上。002298 因此显示成本 123.84、
+     * 盈亏 -93%，而实际手里这 4,707 股的成本只有 7.86。
+     *
+     * 口径：
+     *   - 买入：(成本×股数 + 成交额 + 费用) / (股数 + 本次买入)，费用含佣金/过户费/印花税
+     *   - 卖出：只减股数，单位成本不变（已实现盈亏不进「当前盈亏」）
+     *   - 卖光后归零，下一次买入重新开始（清仓即重置，天然不跨周期）
+     */
+    private BigDecimal computeTermCost(List<TradeDetail> trades) {
+        double cost = 0;
+        int vol = 0;
+        for (TradeDetail td : trades) {
+            if (td.getPrice() == null || td.getVol() == null || td.getVol() <= 0) {
+                continue;
+            }
+            double price = td.getPrice().doubleValue();
+            if (Boolean.TRUE.equals(td.getOpt())) {
+                double fee = 0;
+                if (td.getCommission() != null) fee += td.getCommission().doubleValue();
+                if (td.getTransFee() != null) fee += td.getTransFee().doubleValue();
+                if (td.getTax() != null) fee += td.getTax().doubleValue();
+                int buyVol = td.getVol();
+                cost = (cost * vol + price * buyVol + fee) / (vol + buyVol);
+                vol += buyVol;
+            } else {
+                int sellVol = Math.min(td.getVol(), vol);
+                if (sellVol <= 0) {
+                    continue;
+                }
+                vol -= sellVol;
+                if (vol == 0) {
+                    cost = 0;
+                }
+            }
+        }
+        if (vol <= 0) {
+            return BigDecimal.ZERO;
+        }
+        return BigDecimal.valueOf(cost).setScale(4, RoundingMode.HALF_UP);
+    }
+
     @Override
     public void computeAllDayPosition() {
         computeAllDayPosition(ComputeProgressListener.NOOP, null);

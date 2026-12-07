@@ -47,6 +47,12 @@ public class StockPosition implements Serializable {
     //建仓时间
     /** build_position_time : 建仓时间**/
     private Date buildPositionTime;
+    //当期成本
+    /**
+     * 当期成本：只统计「上一次清仓之后」的成交，按 (买入额+费用-卖出额)/当期股数 折算。
+     * cost 是全历史累计的保本价（含以前各轮清仓的盈亏），当前盈亏应该用这个才对。
+     */
+    private BigDecimal termCost;
 
     @Override
     public String toString() {

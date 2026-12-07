@@ -38,6 +38,10 @@ type Row = Position & {
    * (保本价 − 现价) / 现价 × 100，≤ 0 表示已回本。
    */
   needPct: number
+  /** 持仓成本（移动加权，含买入费用）—— 当前盈亏按它算 */
+  costBasis: number
+  /** 全历史累计保本价（含以前卖出/清仓的盈亏），仅用于提示 */
+  cumulativeCost: number
 }
 
 const EMPTY_BASE_COST = 0
@@ -111,12 +115,17 @@ export default function Current() {
             ? p.price
             : 0
       const vol = typeof p.vol === 'number' ? p.vol : 0
-      const baseCost =
+      // 累计保本价（全历史口径，含以前卖出的盈亏）——只作参考
+      const cumulativeCost =
         typeof p.currentCost === 'number'
           ? p.currentCost
           : typeof p.cost === 'number'
             ? p.cost
             : EMPTY_BASE_COST
+      // 当前盈亏用「持仓成本」（移动加权）：只跟手里这几股有关，
+      // 不把以前清仓/卖出的盈亏摊进来（002298 累计保本价 123.84，实际持仓成本 7.86）
+      const baseCost =
+        typeof p.termCost === 'number' && p.termCost > 0 ? p.termCost : cumulativeCost
 
       // 当天清仓（vol = 0）：市值/成本都是 0，盈亏改用「当日已实现」，
       // 否则这一行全是 0，看不出结果
@@ -148,6 +157,8 @@ export default function Current() {
         todayProfit,
         todayProfitRate,
         needPct,
+        costBasis: baseCost,
+        cumulativeCost,
       }
     })
   }, [positions, livePrices, intraday?.todayProfits, intraday?.todayProfitRates])
@@ -167,7 +178,7 @@ export default function Current() {
       case 'marketValue':
         return r.marketValue
       case 'currentCost':
-        return r.currentCost ?? r.cost ?? 0
+        return r.costBasis
       case 'needPct':
         return r.needPct
       case 'profitRate':
@@ -247,7 +258,7 @@ export default function Current() {
     .join(',')
   // 成本变了（补仓/减仓）要同步止损止盈，所以成本也要进依赖
   const costKey = rows
-    .map((r) => `${r.code}:${r.currentCost ?? r.cost ?? 0}`)
+    .map((r) => `${r.code}:${r.costBasis}`)
     .sort()
     .join(';')
   useEffect(() => {
@@ -255,7 +266,7 @@ export default function Current() {
     const heldCodes = new Set(heldKey ? heldKey.split(',') : [])
     const costs: Record<string, number> = {}
     rows.forEach((r) => {
-      costs[r.code] = r.currentCost ?? r.cost ?? 0
+      costs[r.code] = r.costBasis
     })
     const { events, map } = evaluateAlerts(loadAlerts(), {
       prices: priceMap,
@@ -367,9 +378,21 @@ export default function Current() {
         width: 94,
         numeric: true,
         sortable: true,
-        render: (r) => (
-          <span className="num">{r.cleared ? '—' : fmtMoney(r.currentCost ?? r.cost ?? 0)}</span>
-        ),
+        render: (r) =>
+          r.cleared ? (
+            <span className="num text-muted">—</span>
+          ) : (
+            <span
+              className="num"
+              title={
+                Math.abs(r.cumulativeCost - r.costBasis) > 0.005
+                  ? `持仓成本（移动加权，含买入费用）\n累计保本价 ${r.cumulativeCost.toFixed(2)}（含以前卖出/清仓的盈亏）`
+                  : '持仓成本（移动加权，含买入费用）'
+              }
+            >
+              {fmtMoney(r.costBasis)}
+            </span>
+          ),
         rowKey: (r) => r.code,
       },
       {
@@ -718,7 +741,7 @@ export default function Current() {
         <AlertDialog
           code={alertFor.code}
           name={lookupName(codeMap, alertFor.code)}
-          cost={alertFor.currentCost ?? alertFor.cost ?? 0}
+          cost={alertFor.costBasis}
           price={alertFor.price ?? 0}
           rule={alerts[alertFor.code]}
           onSave={(rule) => {
