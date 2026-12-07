@@ -273,6 +273,25 @@ export interface StockQuotation {
   turnoverValue: number | null
 }
 
+/** 单只股票当日分时（分钟线） */
+export interface IntradayQuote {
+  code: string
+  /** 昨收 */
+  preClose: number
+  /** 是否取到了真实分时 */
+  available: boolean
+  /** 数据所属交易日 yyyy-MM-dd（未开盘时是上一个交易日） */
+  day: string
+  /** 数据源（东财/新浪） */
+  source: string
+  /** 时间 HH:mm */
+  times: string[]
+  /** 与 times 对应的价格 */
+  prices: number[]
+  /** 与 times 对应的成交量（手） */
+  volumes: number[]
+}
+
 export interface TradePoint {
   day: string
   vol: number
@@ -576,6 +595,8 @@ export const api = {
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
 
   // 行情
+  /** 当日分时（分钟线） */
+  intradayQuote: (code: string) => request<IntradayQuote>(`quota/intraday/${code}`),
   kline: (code: string, start: string, end: string) =>
     request<StockQuotation[]>(`quota/kline/day?code=${code}&start=${start}&end=${end}`),
 }

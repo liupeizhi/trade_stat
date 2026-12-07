@@ -5,6 +5,8 @@ import com.doorway.tradememo.mapper.TradeDetailMapper;
 import com.doorway.tradememo.resp.CommonResponse;
 import lombok.extern.slf4j.Slf4j;
 import com.doorway.tradememo.service.IStockInfoService;
+import com.doorway.tradememo.quotation.IntradayQuotationService;
+import com.doorway.tradememo.quotation.IntradaySeries;
 import com.doorway.tradememo.quotation.RealtimeQuoteService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import io.swagger.annotations.Api;
@@ -30,6 +32,19 @@ public class QuotaController {
 
     @Autowired
     private RealtimeQuoteService realtimeQuoteService;
+
+    @Autowired
+    private IntradayQuotationService intradayQuotationService;
+
+    /**
+     * 单只股票的当日分时（分钟线）：时间 / 价格 / 成交量（手）。
+     * 未开盘时返回上一个交易日；数据源 东财 → 新浪。
+     */
+    @ApiOperation(value="获取股票当日分时数据")
+    @GetMapping("/intraday/{code}")
+    public CommonResponse<IntradaySeries> intraday(@PathVariable("code") String code) {
+        return new CommonResponse<>(intradayQuotationService.fetch(code));
+    }
 
     @ApiOperation(value="获取股票日K线数据")
     @GetMapping("/kline/day")

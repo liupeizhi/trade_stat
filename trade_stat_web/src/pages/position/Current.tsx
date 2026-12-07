@@ -13,6 +13,7 @@ import { PageLoading } from '@/components/PageLoading'
 import { TradeFormDrawer, type TradeSide } from '@/components/TradeFormDrawer'
 import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
 import { KLineModal } from '@/components/KLineModal'
+import { StockChartModal } from '@/components/StockChartModal'
 import { AlertDialog } from '@/components/AlertDialog'
 import { toast } from '@/components/Toast'
 import { loadAlerts, saveAlerts, evaluateAlerts, fireNotification, type AlertMap } from '@/lib/alerts'
@@ -63,6 +64,8 @@ export default function Current() {
   /** 提醒规则（localStorage） */
   const [alerts, setAlerts] = useState<AlertMap>(() => loadAlerts())
   const [alertFor, setAlertFor] = useState<Row | null>(null)
+  /** 点股票名弹出的行情弹窗 */
+  const [chartFor, setChartFor] = useState<Row | null>(null)
 
   const [kline, setKline] = useState<{
     code: string
@@ -310,7 +313,13 @@ export default function Current() {
         fixed: 'left',
         render: (r) => (
           <span className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="font-medium">{lookupName(codeMap, r.code)}</span>
+            <button
+              onClick={() => setChartFor(r)}
+              title="查看行情"
+              className="font-medium text-left transition-colors hover:text-accent hover:underline"
+            >
+              {lookupName(codeMap, r.code)}
+            </button>
             {r.cleared && (
               <span className="rounded bg-elevated px-1 py-0.5 text-[9px] text-muted">已清仓</span>
             )}
@@ -694,6 +703,15 @@ export default function Current() {
         code={recordsFor ?? ''}
         onClose={() => setRecordsFor(null)}
       />
+
+      {/* 行情弹窗：分时 / 日K / 周K / 月K */}
+      {chartFor && (
+        <StockChartModal
+          code={chartFor.code}
+          name={lookupName(codeMap, chartFor.code)}
+          onClose={() => setChartFor(null)}
+        />
+      )}
 
       {/* 提醒设置弹窗 */}
       {alertFor && (

@@ -1,0 +1,382 @@
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import dayjs from 'dayjs'
+import { X } from 'lucide-react'
+import type { EChartsOption } from 'echarts'
+import { api, type IntradayQuote, type StockQuotation } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
+import { useChartTheme, type ChartPalette } from '@/lib/colors'
+import { aggregateBars, type KUnit } from '@/lib/kline'
+import { cn } from '@/lib/cn'
+import { Modal } from '@/components/Modal'
+import { EChart } from '@/components/EChart'
+import { KLineChart } from '@/components/KLineChart'
+import { PageLoading } from '@/components/PageLoading'
+
+type ViewMode = 'intraday' | 'day' | 'week' | 'month'
+
+const TABS: Array<{ key: ViewMode; label: string }> = [
+  { key: 'intraday', label: '分时' },
+  { key: 'day', label: '日K' },
+  { key: 'week', label: '周K' },
+  { key: 'month', label: '月K' },
+]
+
+const MA_LIST = [5, 10, 20] as const
+
+export interface StockChartModalProps {
+  code: string
+  name?: string
+  onClose: () => void
+}
+
+/**
+ * 个股行情弹窗：默认当日分时，可切 日/周/月 K。
+ *
+ * - 分时：价格线 + 均价线 + 昨收基准线，下方成交量
+ * - 日/周/月 K：蜡烛图 + 可选 MA5/MA10/MA20，下方成交量
+ * - 周/月 K 由日 K 在前端聚合（开=首日开，收=末日收，高/低取极值，量额求和）
+ */
+export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
+  const [mode, setMode] = useState<ViewMode>('intraday')
+  const [ma, setMa] = useState<Record<number, boolean>>({ 5: true, 10: true, 20: true })
+  const palette = useChartTheme()
+
+  const isIntraday = mode === 'intraday'
+
+  // 分时：盘中每 20 秒刷新一次
+  const intradayQuery = useQuery({
+    queryKey: QK.intradayQuote(code),
+    queryFn: () => api.intradayQuote(code),
+    enabled: isIntraday,
+    refetchInterval: isIntraday ? 20_000 : false,
+    staleTime: 10_000,
+  })
+
+  // 日 K 区间：周/月 K 需要更长的历史来聚合
+  const range = useMemo(() => {
+    const end = dayjs().format('YYYY-MM-DD')
+    if (mode === 'week') return { start: dayjs().subtract(3, 'year').format('YYYY-MM-DD'), end }
+    if (mode === 'month') return { start: dayjs().subtract(6, 'year').format('YYYY-MM-DD'), end }
+    return { start: dayjs().subtract(1, 'year').format('YYYY-MM-DD'), end }
+  }, [mode])
+
+  const klineQuery = useQuery({
+    queryKey: QK.kline(code, range.start, range.end),
+    queryFn: () => api.kline(code, range.start, range.end),
+    enabled: !isIntraday,
+    staleTime: 5 * 60_000,
+  })
+
+  const bars: StockQuotation[] = useMemo(() => {
+    const rows = klineQuery.data ?? []
+    if (mode === 'day' || isIntraday) return rows
+    return aggregateBars(rows, mode as KUnit)
+  }, [klineQuery.data, mode, isIntraday])
+
+  const maPeriods = useMemo(() => MA_LIST.filter((n) => ma[n]), [ma])
+
+  const intradayOption = useMemo(
+    () => (intradayQuery.data ? buildIntradayOption(intradayQuery.data, palette, 520) : null),
+    [intradayQuery.data, palette],
+  )
+
+  // 标题右侧的「现价 / 涨跌幅」
+  const quote = useMemo(() => {
+    if (isIntraday) {
+      const d = intradayQuery.data
+      if (!d || !d.prices.length) return null
+      const price = d.prices[d.prices.length - 1]
+      return { price, preClose: d.preClose, day: d.day }
+    }
+    // K 线的涨跌幅统一按「最新日K的收盘 vs 前一交易日收盘」算，
+    // 不能用聚合后的周/月 K（它的 lastClose 是区间第一天的，会把涨跌幅算错）
+    const rows = klineQuery.data ?? []
+    const last = rows[rows.length - 1]
+    if (!last) return null
+    const prev = rows[rows.length - 2]
+    const preClose =
+      typeof last.lastClose === 'number' && last.lastClose > 0
+        ? last.lastClose
+        : (prev?.close ?? last.open)
+    return { price: last.close, preClose, day: last.day }
+  }, [isIntraday, intradayQuery.data, klineQuery.data])
+
+  const changePct =
+    quote && quote.preClose > 0 ? ((quote.price - quote.preClose) / quote.preClose) * 100 : null
+
+  const loading = isIntraday ? intradayQuery.isLoading : klineQuery.isLoading
+  const empty = isIntraday ? !intradayQuery.data?.times?.length : !bars.length
+
+  return (
+    <Modal
+      onClose={onClose}
+      ariaLabel="个股行情"
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="w-[92vw] max-w-[1120px] rounded-dialog border border-border bg-surface p-0"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+        <div className="flex items-baseline gap-2 text-sm font-medium">
+          <span>{name ?? code}</span>
+          <span className="num text-[12px] font-normal text-secondary">{code}</span>
+          {quote && (
+            <>
+              <span
+                className={cn(
+                  'num text-[15px] font-semibold',
+                  changePct == null ? 'text-foreground' : changePct > 0 ? 'text-bull' : changePct < 0 ? 'text-bear' : 'text-foreground',
+                )}
+              >
+                {quote.price.toFixed(2)}
+              </span>
+              {changePct != null && (
+                <span
+                  className={cn(
+                    'num text-[12px]',
+                    changePct > 0 ? 'text-bull' : changePct < 0 ? 'text-bear' : 'text-muted',
+                  )}
+                >
+                  {changePct >= 0 ? '+' : ''}
+                  {changePct.toFixed(2)}%
+                </span>
+              )}
+              <span className="text-[11.5px] font-normal text-muted">{quote.day}</span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3">
+          {/* 周期切换 */}
+          <div className="flex items-center rounded-btn border border-border p-0.5">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                onClick={() => setMode(t.key)}
+                className={cn(
+                  'rounded-[5px] px-2.5 py-1 text-[12px] transition-colors',
+                  mode === t.key
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-secondary hover:bg-elevated hover:text-foreground',
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {/* 均线开关（K 线才有） */}
+          {!isIntraday && (
+            <div className="flex items-center gap-1 text-[12px]">
+              {MA_LIST.map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setMa((s) => ({ ...s, [n]: !s[n] }))}
+                  className={cn(
+                    'num rounded-btn border px-2 py-0.5 transition-colors',
+                    ma[n]
+                      ? 'border-accent/40 bg-accent/10 text-accent'
+                      : 'border-border text-muted hover:text-secondary',
+                  )}
+                >
+                  MA{n}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            onClick={onClose}
+            aria-label="关闭"
+            className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      </div>
+
+      <div className="p-3">
+        {loading && empty ? (
+          <PageLoading />
+        ) : empty ? (
+          <div className="flex h-64 items-center justify-center text-sm text-muted">
+            暂无行情数据（可能是停牌、非交易日或数据源暂不可用）
+          </div>
+        ) : isIntraday && intradayOption ? (
+          <EChart option={intradayOption} height={520} />
+        ) : (
+          <KLineChart
+            data={bars}
+            height={520}
+            maPeriods={maPeriods}
+            label={mode === 'week' ? '周K' : mode === 'month' ? '月K' : '日K'}
+          />
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+/**
+ * 分时图：上价格 + 均价 + 昨收基准，下成交量。
+ *
+ * 纵轴以昨收为中心左右对称（和常见行情软件一致），方便看出涨跌幅度。
+ */
+function buildIntradayOption(data: IntradayQuote, palette: ChartPalette, height: number): EChartsOption {
+  const { times, prices, volumes, preClose } = data
+  const valid = prices.filter((p) => p > 0)
+  const hi = Math.max(...valid, preClose)
+  const lo = Math.min(...valid, preClose)
+  const dev = Math.max(hi - preClose, preClose - lo, preClose * 0.003)
+  const yMin = preClose - dev * 1.1
+  const yMax = preClose + dev * 1.1
+
+  // 均价 = 累计成交额 / 累计成交量（用 price × volume 近似成交额）
+  let accAmount = 0
+  let accVol = 0
+  const avgLine = prices.map((p, i) => {
+    const v = volumes[i] ?? 0
+    accAmount += p * v
+    accVol += v
+    return accVol > 0 ? Number((accAmount / accVol).toFixed(3)) : p
+  })
+
+  const volBars = volumes.map((v, i) => {
+    const prev = i === 0 ? preClose : prices[i - 1]
+    const up = prices[i] >= prev
+    return {
+      value: v,
+      itemStyle: { color: up ? palette.up : palette.down, opacity: 0.75 },
+    }
+  })
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross' },
+      backgroundColor: palette.axis,
+      borderColor: palette.axis,
+      textStyle: { color: palette.text, fontSize: 11 },
+      formatter: (params: unknown) => {
+        const arr = Array.isArray(params) ? params : [params]
+        const first = arr[0] as { axisValue?: string; dataIndex?: number } | undefined
+        if (!first || first.dataIndex == null) return ''
+        const i = first.dataIndex
+        const p = prices[i]
+        const pct = preClose > 0 ? ((p - preClose) / preClose) * 100 : 0
+        const color = p > preClose ? palette.up : p < preClose ? palette.down : palette.text
+        return [
+          `<div style="font-size:11px">${times[i]}</div>`,
+          `<div style="color:${color};font-weight:600">价格 ${p.toFixed(2)}（${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%）</div>`,
+          `<div>均价 ${avgLine[i].toFixed(2)}</div>`,
+          `<div>成交量 ${formatVol(volumes[i] ?? 0)} 手</div>`,
+        ].join('')
+      },
+    },
+    grid: [
+      { left: 58, right: 18, top: 16, height: height * 0.6 },
+      { left: 58, right: 18, top: height * 0.71, height: height * 0.16 },
+    ],
+    xAxis: [
+      {
+        type: 'category',
+        data: times,
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisLabel: {
+          color: palette.text,
+          fontSize: 10,
+          interval: Math.max(0, Math.floor(times.length / 8) - 1),
+        },
+        splitLine: { show: false },
+      },
+      {
+        type: 'category',
+        gridIndex: 1,
+        data: times,
+        boundaryGap: false,
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisLabel: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+      },
+    ],
+    yAxis: [
+      {
+        type: 'value',
+        min: Number(yMin.toFixed(2)),
+        max: Number(yMax.toFixed(2)),
+        axisLine: { lineStyle: { color: palette.axis } },
+        axisLabel: { color: palette.text, fontSize: 10 },
+        splitLine: { lineStyle: { color: palette.splitLine } },
+      },
+      {
+        gridIndex: 1,
+        type: 'value',
+        splitNumber: 2,
+        axisLabel: { show: false },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: '价格',
+        type: 'line',
+        data: prices,
+        showSymbol: false,
+        lineStyle: { width: 1.4, color: palette.accent },
+        itemStyle: { color: palette.accent },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(59,130,246,0.22)' },
+              { offset: 1, color: 'rgba(59,130,246,0.02)' },
+            ],
+          },
+        },
+        markLine: {
+          symbol: 'none',
+          silent: true,
+          label: {
+            formatter: `昨收 ${preClose.toFixed(2)}`,
+            color: palette.text,
+            fontSize: 10,
+            position: 'insideStartTop',
+          },
+          lineStyle: { color: palette.text, type: 'dashed', width: 1, opacity: 0.7 },
+          data: [{ yAxis: preClose }],
+        },
+      },
+      {
+        name: '均价',
+        type: 'line',
+        data: avgLine,
+        showSymbol: false,
+        lineStyle: { width: 1, color: '#F79009' },
+        itemStyle: { color: '#F79009' },
+      },
+      {
+        name: '成交量',
+        type: 'bar',
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        data: volBars,
+        large: true,
+      },
+    ],
+  }
+}
+
+function formatVol(v: number): string {
+  if (v >= 1e8) return `${(v / 1e8).toFixed(2)} 亿`
+  if (v >= 1e4) return `${(v / 1e4).toFixed(2)} 万`
+  return v.toFixed(0)
+}

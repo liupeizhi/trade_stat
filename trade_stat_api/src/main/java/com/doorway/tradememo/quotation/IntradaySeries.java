@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * 单只股票的当日分时序列（分钟级）。
  *
- * 只保留「时间 + 价格」，不存成交量——本功能只用来算当日盈亏曲线。
+ * 时间 + 价格 + 成交量（手）。盈亏曲线只用价格，分时图要画成交量。
  */
 @Data
 public class IntradaySeries {
@@ -28,6 +28,9 @@ public class IntradaySeries {
     /** 与 times 一一对应的最新价 */
     private List<Double> prices = new ArrayList<>();
 
+    /** 与 times 一一对应的成交量（手，1 手 = 100 股） */
+    private List<Double> volumes = new ArrayList<>();
+
     /** 数据来源（日志/排查用） */
     private String source;
 
@@ -35,8 +38,13 @@ public class IntradaySeries {
     private String day;
 
     public void add(String time, double price) {
+        add(time, price, 0);
+    }
+
+    public void add(String time, double price, double volume) {
         times.add(time);
         prices.add(price);
+        volumes.add(volume);
     }
 
     /** 最新价；无数据时返回昨收 */

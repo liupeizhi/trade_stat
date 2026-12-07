@@ -197,7 +197,16 @@ public class IntradayQuotationService {
             try {
                 double price = Double.parseDouble(f[2]);
                 if (price > 0) {
-                    series.add(time, price);
+                    // f[5] = 成交量（手）
+                    double vol = 0;
+                    if (f.length > 5) {
+                        try {
+                            vol = Double.parseDouble(f[5]);
+                        } catch (NumberFormatException ignore) {
+                            // 成交量缺失不影响价格
+                        }
+                    }
+                    series.add(time, price, vol);
                 }
             } catch (NumberFormatException ignore) {
                 // 单条脏数据跳过
@@ -257,7 +266,9 @@ public class IntradayQuotationService {
             try {
                 double price = r.getDoubleValue("close");
                 if (price > 0) {
-                    series.add(day.substring(11, 16), price);
+                    // 新浪 volume 单位是股，统一成手
+                    double vol = r.getDoubleValue("volume") / 100.0;
+                    series.add(day.substring(11, 16), price, vol);
                 }
             } catch (Exception ignore) {
             }

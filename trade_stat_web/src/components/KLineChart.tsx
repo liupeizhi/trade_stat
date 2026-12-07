@@ -9,6 +9,10 @@ export interface KLineChartProps {
   height?: number
   /** 是否显示成交量副图 */
   showVolume?: boolean
+  /** 显示的均线周期，默认 [5, 10, 20]；传 [] 表示不画均线 */
+  maPeriods?: number[]
+  /** 主图系列名（日K / 周K / 月K） */
+  label?: string
   /** 买卖点标记（来自 trade_points，建仓点 O 已由调用方标记） */
   points?: TradePoint[]
   /** 点击买卖点标记时回调（参数为被点中的点，含当日成交明细） */
@@ -42,7 +46,16 @@ function buildMarkPoints(
  * 上：蜡烛图 + MA5/MA10/MA20
  * 下：成交量柱状图
  */
-export function KLineChart({ data, height = 420, showVolume = true, points, onPointClick, className }: KLineChartProps) {
+export function KLineChart({
+  data,
+  height = 420,
+  showVolume = true,
+  maPeriods = [5, 10, 20],
+  label = '日K',
+  points,
+  onPointClick,
+  className,
+}: KLineChartProps) {
   const elRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
   const palette = useChartTheme()
@@ -197,7 +210,7 @@ export function KLineChart({ data, height = 420, showVolume = true, points, onPo
         ],
         series: [
           {
-            name: '日K',
+            name: label,
             type: 'candlestick',
             data: candles,
             itemStyle: {
@@ -218,33 +231,15 @@ export function KLineChart({ data, height = 420, showVolume = true, points, onPo
                 }
               : undefined,
           },
-          {
-            name: 'MA5',
-            type: 'line',
-            data: ma(5),
+          ...maPeriods.map((n, i) => ({
+            name: `MA${n}`,
+            type: 'line' as const,
+            data: ma(n),
             smooth: true,
             showSymbol: false,
-            lineStyle: { width: 1, opacity: 0.8 },
-            itemStyle: { color: palette.series[0] },
-          },
-          {
-            name: 'MA10',
-            type: 'line',
-            data: ma(10),
-            smooth: true,
-            showSymbol: false,
-            lineStyle: { width: 1, opacity: 0.7 },
-            itemStyle: { color: palette.series[1] },
-          },
-          {
-            name: 'MA20',
-            type: 'line',
-            data: ma(20),
-            smooth: true,
-            showSymbol: false,
-            lineStyle: { width: 1, opacity: 0.6 },
-            itemStyle: { color: palette.series[2] },
-          },
+            lineStyle: { width: 1, opacity: 0.8 - i * 0.1 },
+            itemStyle: { color: palette.series[i % palette.series.length] },
+          })),
           ...(showVolume
             ? [
                 {
@@ -267,7 +262,7 @@ export function KLineChart({ data, height = 420, showVolume = true, points, onPo
       },
       true,
     )
-  }, [data, height, showVolume, palette, points])
+  }, [data, height, showVolume, maPeriods, label, palette, points])
 
   return (
     <div
