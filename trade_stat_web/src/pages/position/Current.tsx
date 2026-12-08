@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Plus, Minus, Bell } from 'lucide-react'
+import { Plus, Minus, Bell, RefreshCw } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma } from '@/lib/format'
@@ -70,6 +70,8 @@ export default function Current() {
   const [alertFor, setAlertFor] = useState<Row | null>(null)
   /** 点股票名弹出的行情弹窗 */
   const [chartFor, setChartFor] = useState<Row | null>(null)
+  /** 手动刷新中（按钮转圈用） */
+  const [refreshing, setRefreshing] = useState(false)
 
   const [kline, setKline] = useState<{
     code: string
@@ -581,6 +583,22 @@ export default function Current() {
     [codeMap, alerts],
   )
 
+  // 手动刷新：同时刷持仓和当日盈亏（表格价格其实来自 intraday，只刷持仓不会变价），
+  // 并保证转圈至少转 600ms，否则请求太快动画一闪而过看不见
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: QK.currentPositions }),
+        qc.invalidateQueries({ queryKey: QK.intradayProfit }),
+        new Promise((r) => setTimeout(r, 600)),
+      ])
+    } finally {
+      setRefreshing(false)
+    }
+  }, [qc, refreshing])
+
   return (
     <div className="flex flex-col gap-4">
       {/* 工具栏 */}
@@ -595,11 +613,12 @@ export default function Current() {
           卖出
         </Button>
         <Button
-          onClick={() => {
-            qc.invalidateQueries({ queryKey: QK.currentPositions })
-          }}
+          onClick={handleRefresh}
+          disabled={refreshing}
+          aria-busy={refreshing}
           title="刷新持仓"
         >
+          <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} />
           刷新
         </Button>
       </div>

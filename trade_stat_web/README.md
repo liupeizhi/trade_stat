@@ -1518,3 +1518,11 @@ day  = 区间第一个交易日（横轴标签，唯一且递增）
 - `src/components/KLineChart.tsx`：新增 `maPeriods` / `label` 属性（原调用不受影响）
 - `src/lib/kline.ts`：日→周/月聚合
 - `src/pages/position/Current.tsx`：股票名点击入口
+
+## 手动刷新（当前持仓）
+
+工具栏「刷新」按钮：
+- 同时 invalidate `currentPositions` 和 `intradayProfit`。
+  只刷持仓是没用的——表格里的价格来自 intraday 的 `prices`（腾讯批量快照）
+- 转圈用 `RefreshCw + animate-spin`，刷新期间按钮置灰（`disabled` + `aria-busy`）
+- 至少转 600ms：接口经常几十毫秒就回来，不兜底的话动画一闪而过，用户以为没反应
