@@ -7,6 +7,9 @@ import { QK } from '@/lib/queryKeys'
 import { fmtMoney, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Card } from '@/components/ui'
+import { EChart } from '@/components/EChart'
+import { useChartTheme } from '@/lib/colors'
+import { buildProfitPieOption } from '@/lib/chartOptions'
 import { cn } from '@/lib/cn'
 
 type Tab = 'day' | 'month' | 'year'
@@ -35,6 +38,7 @@ type DayPosition = ProfitDayStat & { code: string }
  */
 export default function ProfitCalendarPage() {
   const codeMap = useCodeMap()
+  const palette = useChartTheme()
   const today = dayjs()
   const [tab, setTab] = useState<Tab>('day')
   const [cursor, setCursor] = useState<Dayjs>(dayjs())
@@ -85,6 +89,20 @@ export default function ProfitCalendarPage() {
     staleTime: 60_000,
   })
   const detailRows = (detailQuery.data?.[selected] ?? []) as DayPosition[]
+
+  // 当天盈亏分布饼图（扇区面积按 |盈亏|，红=盈利 绿=亏损）
+  const profitPieData = useMemo(
+    () =>
+      detailRows.map((p) => ({
+        name: lookupName(codeMap, p.code) || p.code,
+        value: p.dayProfit ?? 0,
+      })),
+    [detailRows, codeMap],
+  )
+  const profitPieOption = useMemo(
+    () => buildProfitPieOption(profitPieData, palette),
+    [profitPieData, palette],
+  )
 
   // 年份下拉：数据里出现过的年份 + 今年，升序
   const yearOptions = useMemo(() => {
@@ -288,6 +306,18 @@ export default function ProfitCalendarPage() {
                 const isSelected = key === selected
                 const isToday = d.isSame(today, 'day')
                 if (!isTrading) {
+                  // 未来日期：还没到，不算「休市」
+                  if (d.isAfter(today, 'day')) {
+                    return (
+                      <div
+                        key={key}
+                        className="flex min-h-[78px] flex-col items-start gap-1 rounded-input border border-border/30 p-2 text-left"
+                      >
+                        <span className="num text-[12px] text-muted/40">{d.date()}</span>
+                        <span className="mt-auto text-[11px] text-muted/30">—</span>
+                      </div>
+                    )
+                  }
                   // 法定节假日 / 休市：只标日期，不显示盈亏
                   return (
                     <div
@@ -352,7 +382,8 @@ export default function ProfitCalendarPage() {
             ) : detailRows.length === 0 ? (
               <div className="flex h-24 items-center justify-center text-sm text-muted">该日无持仓记录</div>
             ) : (
-              <div className="max-h-[420px] overflow-y-auto">
+              <div className="flex flex-col gap-4 xl:flex-row">
+                <div className="min-h-0 flex-1 overflow-y-auto xl:max-h-[420px]">
                 <table className="w-full text-left">
                   <thead>
                     <tr className="border-b border-border text-[12px] text-muted">
@@ -386,6 +417,11 @@ export default function ProfitCalendarPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
+                {/* 当日盈亏分布 */}
+                <div className="shrink-0 rounded-input border border-border bg-base/40 p-2 xl:w-[340px]">
+                  <EChart option={profitPieOption} height={300} />
+                </div>
               </div>
             )}
           </Card>
