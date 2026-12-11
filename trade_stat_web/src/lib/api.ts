@@ -608,6 +608,9 @@ export const api = {
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
 
   // 行情
+  /** 区间内的交易日（盈亏日历用来标记休市） */
+  tradeDays: (start: string, end: string) =>
+    request<string[]>(`quota/trade_days?start=${start}&end=${end}`),
   /** 当日分时（分钟线） */
   intradayQuote: (code: string) => request<IntradayQuote>(`quota/intraday/${code}`),
   /** 最近 N 个交易日的分时（升序），用于 5 日连续走势 */

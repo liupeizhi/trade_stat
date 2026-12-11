@@ -43,6 +43,7 @@ export const QK = {
   profitStats:      (period: string) => ['profit-stats', period] as const,
   profitHistory:    (start: string, end: string) => ['profit-history', start, end] as const,
   profitCalendar:   (unit: string, key: string) => ['profit-calendar', unit, key] as const,
+  tradeDays:        (start: string, end: string) => ['trade-days', start, end] as const,
 
   scoreStats:       ['score-stats'] as const,
 

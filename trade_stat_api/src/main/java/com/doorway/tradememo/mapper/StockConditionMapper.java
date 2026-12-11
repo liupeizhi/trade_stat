@@ -17,6 +17,10 @@ import java.util.List;
 @Component
 public interface StockConditionMapper extends BaseMapper<StockQuotation, String> {
 
+    /** 区间内有行情数据的交易日（盈亏日历用来区分「休市」） */
+    @Select("select distinct day from stock_condition where day >= #{start} and day <= #{end} order by day asc")
+    List<String> getTradeDaysBetween(@Param("start") String start, @Param("end") String end);
+
     @Select("select * from stock_condition where code=#{code} and day<=#{end} and day >=#{start} order by day asc")
     List<StockQuotation> getByStartEnd(@Param("code") String code, @Param("start")String start, @Param("end")String end);
 

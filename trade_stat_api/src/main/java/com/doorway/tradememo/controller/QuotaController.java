@@ -1,6 +1,7 @@
 package com.doorway.tradememo.controller;
 
 import com.doorway.tradememo.domain.StockQuotation;
+import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.mapper.TradeDetailMapper;
 import com.doorway.tradememo.resp.CommonResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,9 @@ public class QuotaController {
     @Autowired
     private IntradayQuotationService intradayQuotationService;
 
+    @Autowired
+    private StockConditionMapper stockConditionMapper;
+
     /**
      * 单只股票的当日分时（分钟线）：时间 / 价格 / 成交量（手）。
      * 未开盘时返回上一个交易日；数据源 东财 → 新浪。
@@ -56,6 +60,16 @@ public class QuotaController {
             @PathVariable("code") String code,
             @RequestParam(value = "days", required = false, defaultValue = "5") Integer days) {
         return new CommonResponse<>(intradayQuotationService.fetchDays(code, days == null ? 5 : days));
+    }
+
+    /**
+     * 区间内的交易日（有行情数据的日期）。盈亏日历用它标记周末/法定节假日休市。
+     */
+    @ApiOperation(value="获取区间交易日")
+    @GetMapping("/trade_days")
+    public CommonResponse<List<String>> tradeDays(@RequestParam("start") String start,
+                                                  @RequestParam("end") String end) {
+        return new CommonResponse<>(stockConditionMapper.getTradeDaysBetween(start, end));
     }
 
     @ApiOperation(value="获取股票日K线数据")

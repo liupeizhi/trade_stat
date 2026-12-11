@@ -17,7 +17,10 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'year', label: '年' },
 ]
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+const WEEKDAYS = ['一', '二', '三', '四', '五']
+
+const dayRangeStart = (month: string) => `${month}-01`
+const dayRangeEnd = (month: string) => dayjs(`${month}-01`).endOf('month').format('YYYY-MM-DD')
 
 type DayPosition = ProfitDayStat & { code: string }
 
@@ -57,6 +60,15 @@ export default function ProfitCalendarPage() {
   })
   const dayData = dayQuery.data ?? {}
 
+  // 当月交易日：用来把周末/法定节假日标成「休市」并且不显示盈亏
+  const tradeDaysQuery = useQuery({
+    queryKey: QK.tradeDays(dayRangeStart(monthKey), dayRangeEnd(monthKey)),
+    queryFn: () => api.tradeDays(dayRangeStart(monthKey), dayRangeEnd(monthKey)),
+    enabled: tab === 'day',
+    staleTime: 10 * 60_000,
+  })
+  const tradeDaySet = useMemo(() => new Set(tradeDaysQuery.data ?? []), [tradeDaysQuery.data])
+
   const monthQuery = useQuery({
     queryKey: QK.profitCalendar('month', yearKey),
     queryFn: () => api.profitCalendar('month', `${yearKey}-01-01`, `${yearKey}-12-31`),
@@ -95,14 +107,23 @@ export default function ProfitCalendarPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, monthKey, dayQuery.isLoading, dayData])
 
-  // ===== 日视图：网格 =====
+  // ===== 日视图：网格（只排周一~周五，周末不显示）=====
   const dayCells = useMemo(() => {
     const first = cursor.startOf('month')
-    const offset = (first.day() + 6) % 7 // 周一为第一列
     const total = cursor.daysInMonth()
-    const cells: Array<Dayjs | null> = Array(offset).fill(null)
-    for (let d = 1; d <= total; d++) cells.push(first.date(d))
-    while (cells.length % 7 !== 0) cells.push(null)
+    const cells: Array<Dayjs | null> = []
+    for (let d = 1; d <= total; d++) {
+      const day = first.date(d)
+      const wd = day.day() // 0=周日 6=周六
+      if (wd === 0 || wd === 6) continue
+      if (cells.length === 0) {
+        // 月初是周几就先空几格（周一=0）
+        const offset = (day.day() + 6) % 7
+        for (let i = 0; i < offset; i++) cells.push(null)
+      }
+      cells.push(day)
+    }
+    while (cells.length % 5 !== 0) cells.push(null)
     return cells
   }, [cursor])
 
@@ -250,21 +271,34 @@ export default function ProfitCalendarPage() {
       {tab === 'day' && (
         <>
           <Card className="p-3">
-            <div className="mb-1 grid grid-cols-7 gap-1">
+            <div className="mb-1 grid grid-cols-5 gap-1">
               {WEEKDAYS.map((w) => (
                 <div key={w} className="py-1 text-center text-[11.5px] text-muted">
                   {w}
                 </div>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-1">
+            <div className="grid grid-cols-5 gap-1">
               {dayCells.map((d, i) => {
                 if (!d) return <div key={`empty-${i}`} className="min-h-[78px]" />
                 const key = d.format('YYYY-MM-DD')
+                const isTrading = tradeDaySet.has(key)
                 const value = dayData[key]
-                const has = value != null
+                const has = isTrading && value != null
                 const isSelected = key === selected
                 const isToday = d.isSame(today, 'day')
+                if (!isTrading) {
+                  // 法定节假日 / 休市：只标日期，不显示盈亏
+                  return (
+                    <div
+                      key={key}
+                      className="flex min-h-[78px] flex-col items-start gap-1 rounded-input border border-dashed border-border/60 p-2 text-left"
+                    >
+                      <span className="num text-[12px] text-muted/70">{d.date()}</span>
+                      <span className="mt-auto rounded bg-elevated px-1.5 py-0.5 text-[11px] text-muted">休市</span>
+                    </div>
+                  )
+                }
                 return (
                   <button
                     key={key}
@@ -313,7 +347,9 @@ export default function ProfitCalendarPage() {
                 </span>
               </div>
             </div>
-            {detailRows.length === 0 ? (
+            {detailQuery.isFetching && detailRows.length === 0 ? (
+              <div className="flex h-24 items-center justify-center text-sm text-muted">加载中…</div>
+            ) : detailRows.length === 0 ? (
               <div className="flex h-24 items-center justify-center text-sm text-muted">该日无持仓记录</div>
             ) : (
               <div className="max-h-[420px] overflow-y-auto">
