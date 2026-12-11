@@ -405,10 +405,14 @@ export function buildHoldPieOption(
         center: ['34%', '58%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
-        label: { color: p.text, fontSize: 9, formatter: '{d}%' },
-        labelLine: { length: 6, length2: 6, lineStyle: { color: p.axis } },
+        // 平时不画引线和标签（饼图本来就小，标签会糊成一团），
+        // 只有光标悬停到某个扇区时才显示该扇区的名称+占比
+        label: { show: false },
+        labelLine: { show: false },
         emphasis: {
           itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.4)' },
+          label: { show: true, color: p.text, fontSize: 11, formatter: '{b}\n{d}%' },
+          labelLine: { show: true, length: 8, length2: 8, lineStyle: { color: p.axis } },
         },
       },
     ],
@@ -512,10 +516,14 @@ export function buildProfitPieOption(
         center: wide ? ['50%', '55%'] : ['28%', '58%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
-        label: { color: p.text, fontSize: 9, formatter: '{d}%' },
-        labelLine: { length: 6, length2: 6, lineStyle: { color: p.axis } },
+        // 平时不画引线和标签（饼图本来就小，标签会糊成一团），
+        // 只有光标悬停到某个扇区时才显示该扇区的名称+占比
+        label: { show: false },
+        labelLine: { show: false },
         emphasis: {
           itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.4)' },
+          label: { show: true, color: p.text, fontSize: 11, formatter: '{b}\n{d}%' },
+          labelLine: { show: true, length: 8, length2: 8, lineStyle: { color: p.axis } },
         },
       },
     ],

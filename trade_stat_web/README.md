@@ -1593,3 +1593,5 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
   切换到月/年视图会自动取消最大化
 - 饼图居中策略：`buildProfitPieOption(..., { wide })`——窄面板（图例在右侧）饼心 28%
   给图例让位；最大化或把饼图拖宽（比例 ≤ 50%）时饼心回到 50%，避免看着偏左
+- 饼图**平时不画引线和百分比标签**（小面板上会糊成一团），只有悬停到扇区时
+  才通过 tooltip/emphasis 显示名称、金额和占比
