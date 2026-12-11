@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -97,6 +97,17 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
   const [form, setForm] = useState<FormState>({ ...EMPTY, opt: side === 'buy' })
   /** 正在拉取最新价 */
   const [priceLoading, setPriceLoading] = useState(false)
+
+  // 卖出时只看当前持仓（vol > 0）；买入保持全市场搜索
+  const { data: positions } = useQuery({
+    queryKey: QK.currentPositions,
+    queryFn: api.currentPositions,
+    enabled: open,
+    staleTime: 30_000,
+  })
+  const holdings = (positions ?? []).filter((p) => (p.vol ?? 0) > 0)
+  const sellableCodes = holdings.map((p) => p.code)
+  const holdingVol = holdings.find((p) => p.code === form.code)?.vol ?? 0
 
   // 打开时重置/预填表单
   useEffect(() => {
@@ -206,7 +217,8 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
               .finally(() => setPriceLoading(false))
           }}
           types="GP-A,GP-A-KCB,GP-B,ETF"
-          placeholder="输入代码、名称或拼音首字母"
+          allowedCodes={side === 'sell' ? sellableCodes : undefined}
+          placeholder={side === 'sell' ? '选择当前持仓的股票' : '输入代码、名称或拼音首字母'}
         />
       </Field>
 
@@ -232,6 +244,30 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
           addonAfter="股"
           className="w-[220px]"
         />
+        {side === 'sell' && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11.5px] text-muted">
+              {holdingVol > 0 ? `当前持仓 ${holdingVol} 股` : '请先选择持仓股票'}
+            </span>
+            {[2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                disabled={holdingVol <= 0}
+                onClick={() => {
+                  // 按比例向下取整到 100 股整数手；不足 100 股时按实际股数
+                  const raw = Math.floor((holdingVol * 1) / n)
+                  const vol = raw >= 100 ? Math.floor(raw / 100) * 100 : raw
+                  if (vol <= 0) return
+                  setForm((f) => withDefaultFees({ ...f, vol }))
+                }}
+                className="rounded-btn border border-border px-1.5 py-0.5 text-[11.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                1/{n}
+              </button>
+            ))}
+          </div>
+        )}
       </Field>
 
       {/* 价格 */}

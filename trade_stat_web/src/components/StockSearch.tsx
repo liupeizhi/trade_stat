@@ -18,6 +18,11 @@ export interface StockSearchProps {
   types?: string
   /** 下拉条数上限 */
   limit?: number
+  /**
+   * 只允许这些代码（如卖出时只看当前持仓）。
+   * 传入后：搜索结果会被过滤；输入框为空时也会直接列出这些标的。
+   */
+  allowedCodes?: string[]
 }
 
 /**
@@ -35,6 +40,7 @@ export function StockSearch({
   className,
   types,
   limit = 20,
+  allowedCodes,
 }: StockSearchProps) {
   const [keyword, setKeyword] = useState('')
   const [open, setOpen] = useState(false)
@@ -69,6 +75,25 @@ export function StockSearch({
     const fromResults = (results ?? []).find((s) => s.code === value)?.name
     return fromResults ?? codeMap[value]?.name ?? ''
   }, [results, value, codeMap])
+
+  // 传入 allowedCodes 时只保留允许的标的；输入为空时直接展示这份清单
+  const allowedSet = useMemo(
+    () => (allowedCodes ? new Set(allowedCodes) : null),
+    [allowedCodes],
+  )
+  const options = useMemo(() => {
+    if (!allowedSet) return results ?? []
+    if (!debounced) {
+      return allowedCodes!.map((code) => ({
+        code,
+        name: codeMap[code]?.name ?? '',
+        type: 'GP-A',
+      }))
+    }
+    return (results ?? []).filter((r) => allowedSet.has(r.code))
+  }, [allowedSet, allowedCodes, debounced, results, codeMap])
+
+  const showDropdown = open && (debounced || allowedSet)
 
   const displayText = open
     ? keyword
@@ -111,15 +136,15 @@ export function StockSearch({
         )}
       </div>
 
-      {open && debounced && (
+      {showDropdown && (
         <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-card border border-border bg-surface shadow-xl">
           <div className="max-h-72 overflow-y-auto py-1">
-            {(results ?? []).length === 0 ? (
+            {options.length === 0 ? (
               <div className="px-3 py-2 text-[12px] text-muted">
-                {isFetching ? '搜索中…' : '无匹配标的'}
+                {isFetching ? '搜索中…' : allowedSet ? '当前没有可卖持仓' : '无匹配标的'}
               </div>
             ) : (
-              (results ?? []).map((s) => (
+              options.map((s) => (
                 <button
                   key={`${s.code}|${s.type}|${s.name}`}
                   onMouseDown={() => {
