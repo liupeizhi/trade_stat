@@ -511,9 +511,10 @@ export function buildProfitPieOption(
       {
         name: '当日盈亏',
         type: 'pie',
-        radius: '56%',
-        // 窄面板：图例在右侧，饼图靠左让位；宽面板：居中
-        center: wide ? ['50%', '55%'] : ['28%', '58%'],
+        // 宽面板把饼放到接近满高，避免四周大片空白；
+        // 窄面板右侧有图例，半径不能太大，否则会压到图例
+        radius: wide ? '82%' : '58%',
+        center: wide ? ['50%', '52%'] : ['28%', '52%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
         // 平时不画引线和标签（饼图本来就小，标签会糊成一团），

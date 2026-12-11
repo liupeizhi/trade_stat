@@ -534,7 +534,7 @@ export default function ProfitCalendarPage() {
                   >
                     <EChart
                       option={profitPieOption}
-                      height={maximized === 'pie' ? 'calc(100vh - 360px)' : 300}
+                      height={maximized === 'pie' ? 'calc(100vh - 320px)' : 420}
                     />
                   </div>
                 )}
