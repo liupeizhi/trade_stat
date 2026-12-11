@@ -1664,3 +1664,19 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
   本地再做一次代码/名称包含匹配兜底
 - 交易明细：`GET /trade_details/raw_query?code=...`（`total` 是字符串，取 Number）
 - 印花税 / 佣金：`GET /profit/stock_stats` 里按股票汇总的 `tax` / `commission`
+
+## 费率设置（系统设置 → 费率设置）
+
+`/settings/fee`：印花税率、佣金费率、是否免五。保存在
+`localStorage['trade-stat:fee-settings']`，买卖表单计算费用时实时读取。
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| 印花税率 | 5‱（万分之五） | 仅卖出收取：成交额 × 费率 |
+| 佣金费率 | 0.8‱ | 佣金 = 成交额 × 费率 |
+| 免五 | 否 | 不勾选时佣金最低 5 元；勾选后按实际金额 |
+
+- 单位为「‱」，页面里按 1 万元成交额做了实时试算，改费率能立刻看到效果
+- 「恢复默认」一键还原 5‱ / 0.8‱ / 不免五
+- 计算逻辑抽到 `src/lib/feeSettings.ts` 的 `calcTradeFees()`（有单测覆盖：
+  最低 5 元、免五、大额、零成交额、自定义费率等）

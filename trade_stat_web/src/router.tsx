@@ -17,6 +17,7 @@ const TradeDetails = lazy(() => import('@/pages/trade/Details'))
 const TradeUpload = lazy(() => import('@/pages/trade/Upload'))
 const Compute = lazy(() => import('@/pages/settings/Compute'))
 const ScoreSettings = lazy(() => import('@/pages/settings/Score'))
+const FeeSettingsPage = lazy(() => import('@/pages/settings/FeeSettings'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
 function withSuspense(node: React.ReactNode) {
@@ -46,6 +47,7 @@ export const router = createBrowserRouter([
       { path: 'trade/upload', element: withSuspense(<TradeUpload />) },
       { path: 'settings/compute', element: withSuspense(<Compute />) },
       { path: 'settings/score', element: withSuspense(<ScoreSettings />) },
+      { path: 'settings/fee', element: withSuspense(<FeeSettingsPage />) },
       { path: '*', element: withSuspense(<NotFound />) },
     ],
   },

@@ -8,6 +8,7 @@ import { Drawer } from '@/components/Drawer'
 import { Button } from '@/components/ui'
 import { Field, NumberInput, DateTimeInput } from '@/components/form'
 import { StockSearch } from '@/components/StockSearch'
+import { calcTradeFees } from '@/lib/feeSettings'
 
 export type TradeSide = 'buy' | 'sell'
 
@@ -50,33 +51,17 @@ const EMPTY: Omit<FormState, 'opt'> = {
   tax: 0,
 }
 
-/** 默认手续费率：成交额 × 万分之 0.8 */
-const COMMISSION_RATE = 0.8 / 10000
-/** 手续费最低收取 5 元（成交额 5 万以内都按 5 元算） */
-const COMMISSION_MIN = 5
-/** 默认税率（仅卖出，印花税）：成交额 × 万分之五；买入为 0 */
-const SELL_TAX_RATE = 5 / 10000
-
-const round2 = (v: number) => Math.round(v * 100) / 100
-
 /**
- * 按「数量 × 价格」重算默认手续费 / 税费。
+ * 按「数量 × 价格」和费率设置重算默认佣金 / 印花税。
  *
- * 买入：手续费 = max(成交额 × 万分之 0.8, 5)，税费 = 0
- * 卖出：手续费 = max(成交额 × 万分之 0.8, 5)，税费 = 成交额 × 万分之五（印花税，只有卖出才收）
- *
- * 最低 5 元用 max 而不是「成交额 < 5 万就写死 5 元」：
- * 5 万的费率金额只有 4 元，写死会在 5 万处从 5 元跳到 4 元。
- *
+ * 费率来自「系统设置 → 费率设置」，默认印花税 5‱、佣金 0.8‱、不免五（最低 5 元）。
  * 数量或价格变化时调用；用户单独改过某一项后，下次改价仍会被重算覆盖（按需求「联动」）。
  */
 function withDefaultFees(f: FormState): FormState {
   const amount = (f.vol ?? 0) * (f.price ?? 0)
-  return {
-    ...f,
-    commission: amount > 0 ? Math.max(round2(amount * COMMISSION_RATE), COMMISSION_MIN) : 0,
-    tax: f.opt ? 0 : round2(amount * SELL_TAX_RATE),
-  }
+  // 费率取「系统设置 → 费率设置」的最新值（印花税、佣金、是否免五）
+  const { commission, tax } = calcTradeFees(amount, f.opt ? 'buy' : 'sell')
+  return { ...f, commission, tax }
 }
 
 /**
