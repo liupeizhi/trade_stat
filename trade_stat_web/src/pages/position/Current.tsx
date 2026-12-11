@@ -240,12 +240,10 @@ export default function Current() {
 
   const profitPieOption = useMemo(
     () =>
-      buildProfitPieOption(
-        profitPieData,
-        palette,
-        '当前盈亏占比',
-        '扇区按|盈亏|，红=盈利 绿=亏损',
-      ),
+      buildProfitPieOption(profitPieData, palette, {
+        title: '当前盈亏占比',
+        subtext: '扇区按|盈亏|，红=盈利 绿=亏损',
+      }),
     [profitPieData, palette],
   )
 

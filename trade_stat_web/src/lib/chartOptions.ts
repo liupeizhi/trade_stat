@@ -421,12 +421,26 @@ export function buildHoldPieOption(
  * 饼图不能画负值，所以扇区大小取|盈亏|，颜色区分盈利（红）/亏损（绿），
  * tooltip 里显示带符号的真实金额。
  */
+export interface ProfitPieOptions {
+  title?: string
+  subtext?: string
+  /**
+   * 宽面板（最大化 / 拖得很宽）：饼图居中显示。
+   * 窄面板图例在右侧，饼图要偏左让位，否则会压到图例上。
+   */
+  wide?: boolean
+}
+
 export function buildProfitPieOption(
   data: Array<{ name: string; value: number }>,
   p: ChartPalette,
-  title = '当日盈亏比例分布',
-  subtext = '扇区按|盈亏|，红=盈利 绿=亏损',
+  opts: ProfitPieOptions = {},
 ): EChartsOption {
+  const {
+    title = '当日盈亏比例分布',
+    subtext = '扇区按|盈亏|，红=盈利 绿=亏损',
+    wide = false,
+  } = opts
   // 同色系深浅区分个股：盈利统一用红色系、亏损统一用绿色系，
   // 再按大小依次降低不透明度，避免"全红一片"看不出是几只股票
   const INDEX_OPACITY = [1, 0.78, 0.6, 0.46, 0.36, 0.28]
@@ -494,7 +508,8 @@ export function buildProfitPieOption(
         name: '当日盈亏',
         type: 'pie',
         radius: '56%',
-        center: ['28%', '58%'],
+        // 窄面板：图例在右侧，饼图靠左让位；宽面板：居中
+        center: wide ? ['50%', '55%'] : ['28%', '58%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
         label: { color: p.text, fontSize: 9, formatter: '{d}%' },

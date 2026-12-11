@@ -139,9 +139,11 @@ export default function ProfitCalendarPage() {
       })),
     [detailRows, codeMap],
   )
+  // 最大化或把饼图拖得很宽时，饼图居中；窄面板仍靠左给图例让位
+  const pieWide = maximized === 'pie' || (!maximized && splitPct <= 50)
   const profitPieOption = useMemo(
-    () => buildProfitPieOption(profitPieData, palette),
-    [profitPieData, palette],
+    () => buildProfitPieOption(profitPieData, palette, { wide: pieWide }),
+    [profitPieData, palette, pieWide],
   )
 
   // 年份下拉：数据里出现过的年份 + 今年，升序
