@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Plus, Minus, Bell, RefreshCw } from 'lucide-react'
+import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma } from '@/lib/format'
@@ -15,6 +15,7 @@ import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
 import { KLineModal } from '@/components/KLineModal'
 import { StockChartModal } from '@/components/StockChartModal'
 import { AlertDialog } from '@/components/AlertDialog'
+import { Modal } from '@/components/Modal'
 import { toast } from '@/components/Toast'
 import { loadAlerts, saveAlerts, evaluateAlerts, fireNotification, type AlertMap } from '@/lib/alerts'
 import { EChart } from '@/components/EChart'
@@ -73,6 +74,8 @@ export default function Current() {
   const [chartFor, setChartFor] = useState<Row | null>(null)
   /** 手动刷新中（按钮转圈用） */
   const [refreshing, setRefreshing] = useState(false)
+  /** 图表弹窗：仓位占比 / 盈亏分布 */
+  const [chartsModal, setChartsModal] = useState<null | 'hold' | 'profit'>(null)
 
   const [kline, setKline] = useState<{
     code: string
@@ -239,6 +242,7 @@ export default function Current() {
       buildHoldPieOption(holdPieData, palette, {
         title: '当前仓位占比',
         subtext: '按持仓市值',
+        wide: true,
       }),
     [holdPieData, palette],
   )
@@ -607,6 +611,14 @@ export default function Current() {
           <Minus size={13} />
           卖出
         </Button>
+        <Button onClick={() => setChartsModal('hold')} title="查看当前仓位占比">
+          <PieChart size={13} />
+          仓位占比
+        </Button>
+        <Button onClick={() => setChartsModal('profit')} title="查看当前盈亏分布">
+          <LayoutGrid size={13} />
+          盈亏分布
+        </Button>
         <Button
           onClick={handleRefresh}
           disabled={refreshing}
@@ -672,24 +684,6 @@ export default function Current() {
         )}
       </div>
 
-      {/* 两个并排饼图：仓位占比 / 盈亏占比 */}
-      {rows.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          <div className="rounded-card border border-border bg-surface p-2">
-            <EChart option={holdPieOption} height={220} />
-          </div>
-          <div className="rounded-card border border-border bg-surface p-2">
-            <TreemapChart
-              items={profitPieData.map((d) => ({ ...d, signed: d.value }))}
-              height={220}
-              title="当前盈亏占比"
-              subtext="面积按|盈亏|，红=盈利 绿=亏损"
-              colorBy="sign"
-            />
-          </div>
-        </div>
-      )}
-
       {/* 持仓表 */}
       <div className="rounded-card border border-border bg-surface">
         {isLoading && rows.length === 0 ? (
@@ -746,6 +740,43 @@ export default function Current() {
         code={recordsFor ?? ''}
         onClose={() => setRecordsFor(null)}
       />
+
+      {/* 仓位占比 / 盈亏分布 弹窗 */}
+      {chartsModal && (
+        <Modal
+          onClose={() => setChartsModal(null)}
+          ariaLabel={chartsModal === 'hold' ? '当前仓位占比' : '当前盈亏分布'}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="w-[92vw] max-w-[1040px] rounded-dialog border border-border bg-surface p-0"
+        >
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div className="text-sm font-medium">
+              {chartsModal === 'hold' ? '当前仓位占比' : '当前盈亏分布'}
+              <span className="ml-2 text-[12px] font-normal text-muted">
+                {chartsModal === 'hold' ? '按持仓市值' : '面积按 |盈亏|，红=盈利 绿=亏损'}
+              </span>
+            </div>
+            <button
+              onClick={() => setChartsModal(null)}
+              aria-label="关闭"
+              className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="p-3">
+            {chartsModal === 'hold' ? (
+              <EChart option={holdPieOption} height={520} />
+            ) : (
+              <TreemapChart
+                items={profitPieData.map((d) => ({ ...d, signed: d.value }))}
+                height={520}
+                colorBy="sign"
+              />
+            )}
+          </div>
+        </Modal>
+      )}
 
       {/* 行情弹窗：分时 / 日K / 周K / 月K */}
       {chartFor && (
