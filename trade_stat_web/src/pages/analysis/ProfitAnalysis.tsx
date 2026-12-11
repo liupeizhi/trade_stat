@@ -48,6 +48,8 @@ export default function ProfitAnalysis() {
   const [unit, setUnit] = useState<Unit>('day')
   /** 「查看更多」弹窗（日/月 前 100 条） */
   const [moreOpen, setMoreOpen] = useState(false)
+  /** 「查看更多」弹窗（股票前 100 条） */
+  const [moreStocksOpen, setMoreStocksOpen] = useState(false)
 
   const dayQ = useQuery({
     queryKey: QK.profitCalendar('day', 'all'),
@@ -94,11 +96,12 @@ export default function ProfitAnalysis() {
     }))
     const byProfitDesc = [...withCode].sort((a, b) => b.profit - a.profit)
     return {
-      profitTop: byProfitDesc.filter((s) => s.profit > 0).slice(0, TOP_N).map((s) => ({ label: s.label, sub: s.sub, value: s.profit })),
+      profitTop: byProfitDesc
+        .filter((s) => s.profit > 0)
+        .map((s) => ({ label: s.label, sub: s.sub, value: s.profit })),
       lossTop: [...withCode]
         .sort((a, b) => a.profit - b.profit)
         .filter((s) => s.profit < 0)
-        .slice(0, TOP_N)
         .map((s) => ({ label: s.label, sub: s.sub, value: s.profit })),
       tradeCount: [...withCode]
         .sort((a, b) => b.tradeCount - a.tradeCount)
@@ -169,15 +172,26 @@ export default function ProfitAnalysis() {
           </Card>
 
           {/* 股票盈亏 */}
-          <Card className="p-0" title="盈亏最大的股票">
+          <Card
+            className="p-0"
+            title="盈亏最大的股票"
+            extra={
+              <button
+                onClick={() => setMoreStocksOpen(true)}
+                className="rounded-btn border border-border px-2.5 py-1 text-[12px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+              >
+                查看更多
+              </button>
+            }
+          >
             <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
               <div>
                 <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
-                <TopBar rows={stockRanks.profitTop} palette={palette} tone="profit" format={fmtShort} height={330} />
+                <TopBar rows={stockRanks.profitTop.slice(0, TOP_N)} palette={palette} tone="profit" format={fmtShort} height={330} />
               </div>
               <div>
                 <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
-                <TopBar rows={stockRanks.lossTop} palette={palette} tone="loss" format={fmtShort} height={330} />
+                <TopBar rows={stockRanks.lossTop.slice(0, TOP_N)} palette={palette} tone="loss" format={fmtShort} height={330} />
               </div>
             </div>
           </Card>
@@ -201,6 +215,42 @@ export default function ProfitAnalysis() {
             </Card>
           </div>
         </>
+      )}
+
+      {/* 查看更多：股票前 100 条 */}
+      {moreStocksOpen && (
+        <Modal
+          onClose={() => setMoreStocksOpen(false)}
+          ariaLabel="盈亏最大的股票 Top 100"
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="w-[92vw] max-w-[1040px] rounded-dialog border border-border bg-surface p-0"
+        >
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div className="text-sm font-medium">
+              盈亏最大的股票
+              <span className="ml-2 text-[12px] font-normal text-muted">按累计盈亏排序，盈利/亏损各取前 100 条</span>
+            </div>
+            <button
+              onClick={() => setMoreStocksOpen(false)}
+              aria-label="关闭"
+              className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="grid h-[70vh] grid-cols-1 grid-rows-2 gap-4 p-4 xl:h-[68vh] xl:grid-cols-2 xl:grid-rows-1">
+            <RankColumn
+              title={`盈利 Top 100（${Math.min(100, stockRanks.profitTop.length)}）`}
+              rows={stockRanks.profitTop.slice(0, 100)}
+              tone="profit"
+            />
+            <RankColumn
+              title={`亏损 Top 100（${Math.min(100, stockRanks.lossTop.length)}）`}
+              rows={stockRanks.lossTop.slice(0, 100)}
+              tone="loss"
+            />
+          </div>
+        </Modal>
       )}
 
       {/* 查看更多：日/月 前 100 条 */}
