@@ -141,7 +141,17 @@ export default function ProfitCalendarPage() {
       })),
     [detailRows, codeMap],
   )
-  const dayPieWide = maximized === 'pie' || (!maximized && splitPct <= 50)
+  // 当日盈亏热力图数据：面积按 |当日盈亏| 比例，红=盈利 绿=亏损
+  const heatItems = useMemo(
+    () =>
+      detailRows.map((p) => ({
+        name: lookupName(codeMap, p.code) || p.code,
+        value: p.dayProfit ?? 0,
+        signed: p.dayProfit ?? 0,
+      })),
+    [detailRows, codeMap],
+  )
+  const dayPieWide = maximized === 'table' || (!maximized && splitPct >= 55)
   const holdPieOption = useMemo(
     () => buildHoldPieOption(holdPieData, palette, { title: '当日持仓市值占比', subtext: '按持仓市值', wide: dayPieWide }),
     [holdPieData, palette, dayPieWide],
@@ -472,7 +482,7 @@ export default function ProfitCalendarPage() {
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => setMaximized((m) => (m === 'table' ? null : 'table'))}
-                    title={maximized === 'table' ? '还原表格' : '表格最大化'}
+                    title={maximized === 'table' ? '还原饼图' : '饼图最大化'}
                     className={cn(
                       'inline-flex items-center gap-1 rounded-btn border px-1.5 py-0.5 text-[11.5px] transition-colors',
                       maximized === 'table'
@@ -481,11 +491,11 @@ export default function ProfitCalendarPage() {
                     )}
                   >
                     {maximized === 'table' ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                    表格
+                    饼图
                   </button>
                   <button
                     onClick={() => setMaximized((m) => (m === 'pie' ? null : 'pie'))}
-                    title={maximized === 'pie' ? '还原饼图' : '饼图最大化'}
+                    title={maximized === 'pie' ? '还原热力图' : '热力图最大化'}
                     className={cn(
                       'inline-flex items-center gap-1 rounded-btn border px-1.5 py-0.5 text-[11.5px] transition-colors',
                       maximized === 'pie'
@@ -494,7 +504,7 @@ export default function ProfitCalendarPage() {
                     )}
                   >
                     {maximized === 'pie' ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                    饼图
+                    热力
                   </button>
                 </div>
               </div>
@@ -513,46 +523,17 @@ export default function ProfitCalendarPage() {
                 style={maximized ? undefined : { gridTemplateColumns: `${splitPct}% 8px minmax(0, 1fr)` }}
               >
                 {maximized !== 'pie' && (
-                <div
-                  className={cn(
-                    'min-h-0 overflow-y-auto',
-                    maximized === 'table' ? 'max-h-[calc(100vh-340px)]' : 'xl:max-h-[420px] xl:pr-3',
-                  )}
-                >
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="border-b border-border text-[12px] text-muted">
-                      <th className="py-1.5 font-medium">股票</th>
-                      <th className="py-1.5 text-right font-medium">数量</th>
-                      <th className="py-1.5 text-right font-medium">成本</th>
-                      <th className="py-1.5 text-right font-medium">现价</th>
-                      <th className="py-1.5 text-right font-medium">市值</th>
-                      <th className="py-1.5 text-right font-medium">当日盈亏</th>
-                      <th className="py-1.5 text-right font-medium">累计盈亏</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detailRows.map((p) => (
-                      <tr key={p.code} className="border-b border-border/50 last:border-0">
-                        <td className="py-2 text-[13px]">
-                          <div>{lookupName(codeMap, p.code)}</div>
-                          <div className="num text-[11px] text-muted">{p.code}</div>
-                        </td>
-                        <td className="num py-2 text-right text-[13px]">{p.vol}</td>
-                        <td className="num py-2 text-right text-[13px]">{p.cost?.toFixed(2)}</td>
-                        <td className="num py-2 text-right text-[13px]">{p.price?.toFixed(2)}</td>
-                        <td className="num py-2 text-right text-[13px]">{fmtMoney((p.vol ?? 0) * (p.price ?? 0))}</td>
-                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(p.dayProfit))}>
-                          {fmtMoney(p.dayProfit)}
-                        </td>
-                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(p.profit))}>
-                          {fmtMoney(p.profit)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </div>
+                  <div
+                    className={cn(
+                      'min-w-0 rounded-input border border-border bg-base/40 p-2',
+                      !maximized && 'xl:pr-3',
+                    )}
+                  >
+                    <EChart
+                      option={holdPieOption}
+                      height={maximized === 'table' ? 'calc(100vh - 320px)' : 420}
+                    />
+                  </div>
                 )}
 
                 {/* 拖拽分隔条：调表格/饼图宽度（双击恢复默认） */}
@@ -569,7 +550,7 @@ export default function ProfitCalendarPage() {
                   </div>
                 )}
 
-                {/* 当日持仓市值占比 */}
+                {/* 当日盈亏热力图 */}
                 {maximized !== 'table' && (
                   <div
                     className={cn(
@@ -577,8 +558,8 @@ export default function ProfitCalendarPage() {
                       !maximized && 'xl:pl-3',
                     )}
                   >
-                    <EChart
-                      option={holdPieOption}
+                    <TreemapChart
+                      items={heatItems}
                       height={maximized === 'pie' ? 'calc(100vh - 320px)' : 420}
                     />
                   </div>

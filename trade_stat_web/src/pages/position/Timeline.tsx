@@ -7,6 +7,9 @@ import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { DatePicker } from '@/components/DatePicker'
 import { Card } from '@/components/ui'
 import { TreemapChart } from '@/components/TreemapChart'
+import { EChart } from '@/components/EChart'
+import { useChartTheme } from '@/lib/colors'
+import { buildHoldPieOption } from '@/lib/chartOptions'
 
 /** 后端 profit/history 每条明细的字段（与 ProfitDayStat 同构，code/day 在此接口有值） */
 type DayPosition = ProfitDayStat & { code: string }
@@ -16,6 +19,7 @@ type DayPositionMap = Record<string, DayPosition[]>
 
 export default function Timeline() {
   const codeMap = useCodeMap()
+  const palette = useChartTheme()
   const [selected, setSelected] = useState<Dayjs>(dayjs())
 
   // 日历当前展示的月份（跟随左右切换）
@@ -109,6 +113,15 @@ export default function Timeline() {
     [selectedPositions, codeMap],
   )
 
+  const holdPieOption = useMemo(
+    () =>
+      buildHoldPieOption(holdPieData, palette, {
+        title: '当日持仓比例分布',
+        subtext: '按持仓市值',
+      }),
+    [holdPieData, palette],
+  )
+
   /** 当日盈亏比例分布：按当日盈亏 */
   const profitPieData = useMemo(
     () =>
@@ -192,13 +205,7 @@ export default function Timeline() {
               {/* 两个并排饼图：持仓比例 / 盈亏比例 */}
               <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
                 <div className="rounded-input border border-border bg-base/40 p-2">
-                  <TreemapChart
-                    items={holdPieData}
-                    height={260}
-                    title="当日持仓比例分布"
-                    subtext="面积按持仓市值"
-                    colorBy="series"
-                  />
+                  <EChart option={holdPieOption} height={260} />
                 </div>
                 <div className="rounded-input border border-border bg-base/40 p-2">
                   <TreemapChart
