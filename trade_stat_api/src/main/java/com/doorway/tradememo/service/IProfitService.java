@@ -49,6 +49,16 @@ public interface IProfitService {
 
     Map<String,List<ProfitVO>> getStockPositionDays(String code, String start, String end);
 
+    /**
+     * 盈亏日历：按 日/月/年 聚合当日盈亏。
+     *
+     * @param unit day / month / year
+     * @param start 起（含）
+     * @param end   止（含）
+     * @return key = yyyy-MM-dd / yyyy-MM / yyyy，value = 该周期盈亏合计
+     */
+    Map<String, Double> getProfitCalendar(String unit, String start, String end);
+
 
 
 }

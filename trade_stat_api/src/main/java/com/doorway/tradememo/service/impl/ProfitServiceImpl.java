@@ -84,6 +84,35 @@ public class ProfitServiceImpl implements IProfitService {
     }
 
     @Override
+    public Map<String, Double> getProfitCalendar(String unit, String start, String end) {
+        // 按日汇总即可：月/年用日数据累加，范围不大（十年也就两千多行）
+        Map<String, Double> result = new TreeMap<>();
+        if (start == null || end == null) {
+            return result;
+        }
+        String u = unit == null ? "day" : unit;
+        List<Map<String, Object>> rows = stockPositionDayMapper.sumProfitByDay(start, end);
+        for (Map<String, Object> row : rows) {
+            Object dayObj = row.get("day");
+            if (dayObj == null) {
+                continue;
+            }
+            String day = dayObj.toString();
+            double profit = row.get("profit") == null ? 0 : Double.parseDouble(row.get("profit").toString());
+            String key;
+            if ("month".equals(u)) {
+                key = day.length() >= 7 ? day.substring(0, 7) : day;
+            } else if ("year".equals(u)) {
+                key = day.length() >= 4 ? day.substring(0, 4) : day;
+            } else {
+                key = day;
+            }
+            result.merge(key, profit, Double::sum);
+        }
+        return result;
+    }
+
+    @Override
     public Map<String, Double> getStockProfits() {
         List<Map<String, Object>> maps = stockPositionDayMapper.getStockProfits();
         Map<String, Double> profits = new HashMap<>();

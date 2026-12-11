@@ -551,6 +551,11 @@ export const api = {
   profitStats: (period: string) => request<Record<string, ProfitDayStat>>(`profit/stats?period=${period}`),
   profitHistory: (start: string, end: string) =>
     request<Record<string, ProfitDayStat[]>>(`profit/history?start=${start}&end=${end}`),
+  /** 盈亏日历：按 日/月/年 聚合，返回 { 周期key: 盈亏 } */
+  profitCalendar: (unit: 'day' | 'month' | 'year', start: string, end: string) =>
+    request<Record<string, number>>(
+      `profit/calendar?unit=${unit}&start=${start}&end=${end}`,
+    ),
 
   // 评分
   tradeScoreStats: () => request<TradeScoreStats>('trade_score/get_stats'),

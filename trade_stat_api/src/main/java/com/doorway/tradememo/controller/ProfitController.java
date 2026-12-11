@@ -53,6 +53,14 @@ public class ProfitController {
         return new CommonResponse<>(profitService.getStockPeriodProfits(code,period,start,end));
     }
 
+    @ApiOperation(value="盈亏日历（日/月/年聚合）")
+    @GetMapping("/profit/calendar")
+    public CommonResponse<Map<String, Double>> profitCalendar(@RequestParam("unit") String unit,
+                                                              @RequestParam("start") String start,
+                                                              @RequestParam("end") String end) {
+        return new CommonResponse<>(profitService.getProfitCalendar(unit, start, end));
+    }
+
     @ApiOperation(value="历史仓位收益")
     @GetMapping("/profit/history")
     public CommonResponse<Map<String,List<ProfitVO>>> statProfitsDist(@RequestParam(value = "code",required = false)String code, @RequestParam(value = "start",required = false)String start, @RequestParam(value = "end",required = false)String end)  {

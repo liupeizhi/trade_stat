@@ -1566,3 +1566,20 @@ bash "$S" 2026-12-06   # 指定日期（周末应输出「没有买卖操作，�
 ~/Library/Logs/tradestat_backup.log
 last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbackup
 ```
+
+## 盈亏日历（仓位 → 盈亏日历）
+
+`/position/calendar`，三个粒度，都可以自由跳转：
+
+| 标签 | 展示 | 交互 |
+|---|---|---|
+| 日 | 当月日历，每天一格显示当日盈亏（红盈绿亏）+ 当月合计、盈利/亏损天数 | 年月下拉、左右翻月；点某天看当天各持仓明细 |
+| 月 | 当年 12 个月各一格 + 全年合计、盈利/亏损月数 | 年份下拉、左右翻年；点某月直接跳到该月的日视图 |
+| 年 | 所有有数据的年份各一格 + 整体总盈亏 | 点某年跳到该年的月视图；「今天」一键回到日视图 |
+
+数据源：`GET /profit/calendar?unit=day|month|year&start=&end=`
+
+- 后端按天 `sum(day_profit)` 汇总（`stock_position_day`），月/年在 Java 里按前缀累加
+- 返回 `{ 周期: 盈亏 }`，如 `{"2026-12-11": -54116.51}` / `{"2026-12": -339619.07}` / `{"2026": -538975.82}`
+- 周末在 `stock_position_day` 里有 0 值行，会显示 `¥ 0.00`；`盈利/亏损天数` 只统计非零天
+- 当天明细复用 `profit/history?start=当天&end=当天`

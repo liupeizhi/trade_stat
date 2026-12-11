@@ -7,6 +7,7 @@ import {
   Wallet,
   History,
   CalendarDays,
+  CalendarRange,
   Sun,
   Moon,
   ListOrdered,
@@ -37,6 +38,7 @@ const NAV = [
       { to: '/position/current', label: '当前持仓', icon: Wallet },
       { to: '/position/history', label: '历史清仓', icon: History },
       { to: '/position/timeline', label: '历史持仓', icon: CalendarDays },
+      { to: '/position/calendar', label: '盈亏日历', icon: CalendarRange },
     ],
   },
   {

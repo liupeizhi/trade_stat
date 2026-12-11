@@ -1,0 +1,454 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import dayjs, { type Dayjs } from 'dayjs'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { api, type ProfitDayStat } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
+import { fmtMoney, profitColorClass } from '@/lib/format'
+import { lookupName, useCodeMap } from '@/lib/codeMap'
+import { Card } from '@/components/ui'
+import { cn } from '@/lib/cn'
+
+type Tab = 'day' | 'month' | 'year'
+
+const TABS: Array<{ key: Tab; label: string }> = [
+  { key: 'day', label: '日' },
+  { key: 'month', label: '月' },
+  { key: 'year', label: '年' },
+]
+
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+
+type DayPosition = ProfitDayStat & { code: string }
+
+/**
+ * 盈亏日历：日 / 月 / 年 三个粒度看盈亏。
+ *
+ * - 日：当月每天一格（红色盈利、绿色亏损），右侧/下方显示当天各持仓明细
+ * - 月：当年 12 个月一格，点某月直接跳到该月的日视图
+ * - 年：所有有数据的年份一格，点某年跳到该年的月视图
+ *
+ * 数据源：/profit/calendar（stock_position_day.day_profit 按周期汇总）
+ */
+export default function ProfitCalendarPage() {
+  const codeMap = useCodeMap()
+  const today = dayjs()
+  const [tab, setTab] = useState<Tab>('day')
+  const [cursor, setCursor] = useState<Dayjs>(dayjs())
+  const [selected, setSelected] = useState(dayjs().format('YYYY-MM-DD'))
+
+  const monthKey = cursor.format('YYYY-MM')
+  const yearKey = cursor.format('YYYY')
+
+  // 年视图（也用来给年份下拉提供可选项）
+  const yearQuery = useQuery({
+    queryKey: QK.profitCalendar('year', 'all'),
+    queryFn: () => api.profitCalendar('year', '2000-01-01', today.format('YYYY-MM-DD')),
+    staleTime: 5 * 60_000,
+  })
+  const yearData = yearQuery.data ?? {}
+
+  const dayQuery = useQuery({
+    queryKey: QK.profitCalendar('day', monthKey),
+    queryFn: () =>
+      api.profitCalendar('day', cursor.startOf('month').format('YYYY-MM-DD'), cursor.endOf('month').format('YYYY-MM-DD')),
+    enabled: tab === 'day',
+    staleTime: 60_000,
+  })
+  const dayData = dayQuery.data ?? {}
+
+  const monthQuery = useQuery({
+    queryKey: QK.profitCalendar('month', yearKey),
+    queryFn: () => api.profitCalendar('month', `${yearKey}-01-01`, `${yearKey}-12-31`),
+    enabled: tab === 'month',
+    staleTime: 60_000,
+  })
+  const monthData = monthQuery.data ?? {}
+
+  // 选中日的持仓明细
+  const detailQuery = useQuery({
+    queryKey: ['calendar-day-detail', selected],
+    queryFn: () => api.profitHistory(selected, selected),
+    enabled: tab === 'day',
+    staleTime: 60_000,
+  })
+  const detailRows = (detailQuery.data?.[selected] ?? []) as DayPosition[]
+
+  // 年份下拉：数据里出现过的年份 + 今年，升序
+  const yearOptions = useMemo(() => {
+    const set = new Set<string>(Object.keys(yearData))
+    set.add(today.format('YYYY'))
+    set.add(cursor.format('YYYY'))
+    return [...set].sort()
+  }, [yearData, cursor, today])
+
+  // 翻月份/首次加载后，自动选中当月最后一个有数据的日子
+  useEffect(() => {
+    if (tab !== 'day' || dayQuery.isLoading) return
+    const days = Object.keys(dayData).filter((d) => d.startsWith(monthKey))
+    if (!days.length) return
+    if (!selected.startsWith(monthKey) || dayData[selected] == null) {
+      const meaningful = days.filter((d) => (dayData[d] ?? 0) !== 0)
+      const list = meaningful.length ? meaningful : days
+      setSelected(list[list.length - 1])
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, monthKey, dayQuery.isLoading, dayData])
+
+  // ===== 日视图：网格 =====
+  const dayCells = useMemo(() => {
+    const first = cursor.startOf('month')
+    const offset = (first.day() + 6) % 7 // 周一为第一列
+    const total = cursor.daysInMonth()
+    const cells: Array<Dayjs | null> = Array(offset).fill(null)
+    for (let d = 1; d <= total; d++) cells.push(first.date(d))
+    while (cells.length % 7 !== 0) cells.push(null)
+    return cells
+  }, [cursor])
+
+  const dayStats = useMemo(() => {
+    const values = Object.entries(dayData).filter(([d]) => d.startsWith(monthKey))
+    const total = values.reduce((s, [, v]) => s + v, 0)
+    const profitDays = values.filter(([, v]) => v > 0).length
+    const lossDays = values.filter(([, v]) => v < 0).length
+    return { total, profitDays, lossDays, tradeDays: profitDays + lossDays }
+  }, [dayData, monthKey])
+
+  const monthStats = useMemo(() => {
+    const values = Object.entries(monthData).filter(([k]) => k.startsWith(yearKey))
+    const total = values.reduce((s, [, v]) => s + v, 0)
+    const profitMonths = values.filter(([, v]) => v > 0).length
+    const lossMonths = values.filter(([, v]) => v < 0).length
+    return { total, profitMonths, lossMonths, months: values.length }
+  }, [monthData, yearKey])
+
+  const yearStats = useMemo(() => {
+    const values = Object.entries(yearData)
+    const total = values.reduce((s, [, v]) => s + v, 0)
+    const profitYears = values.filter(([, v]) => v > 0).length
+    const lossYears = values.filter(([, v]) => v < 0).length
+    const years = values.map(([k]) => k).sort()
+    return { total, profitYears, lossYears, years }
+  }, [yearData])
+
+  const step = (n: number) => {
+    setCursor((c) => (tab === 'month' ? c.add(n, 'year') : c.add(n, 'month')))
+  }
+
+  const goToday = () => {
+    setCursor(dayjs())
+    setSelected(today.format('YYYY-MM-DD'))
+    // 无论当前在月/年视图，都回到「今天」所在的日视图
+    setTab('day')
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* 标题 + 粒度切换 */}
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="mr-auto text-lg font-semibold">盈亏日历</h1>
+        <div className="flex items-center rounded-btn border border-border p-0.5">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={cn(
+                'rounded-[5px] px-3 py-1 text-[12.5px] transition-colors',
+                tab === t.key ? 'bg-accent/15 text-accent' : 'text-secondary hover:bg-elevated hover:text-foreground',
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 汇总 + 日期切换 */}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-baseline gap-x-10 gap-y-3">
+            <Stat
+              label={tab === 'day' ? `${cursor.format('YYYY年M月')}盈亏` : tab === 'month' ? `${yearKey}年盈亏` : '整体总盈亏'}
+              value={tab === 'day' ? dayStats.total : tab === 'month' ? monthStats.total : yearStats.total}
+              big
+            />
+            {tab === 'day' && (
+              <>
+                <Stat label="盈利 / 亏损" value={`${dayStats.profitDays} / ${dayStats.lossDays} 天`} />
+                <Stat label="有数据交易日" value={`${dayStats.tradeDays} 天`} />
+              </>
+            )}
+            {tab === 'month' && (
+              <>
+                <Stat label="盈利 / 亏损" value={`${monthStats.profitMonths} / ${monthStats.lossMonths} 月`} />
+                <Stat label="有数据月份" value={`${monthStats.months} 月`} />
+              </>
+            )}
+            {tab === 'year' && (
+              <>
+                <Stat label="盈利 / 亏损" value={`${yearStats.profitYears} / ${yearStats.lossYears} 年`} />
+                <Stat label="有数据年份" value={`${yearStats.years.length} 年`} />
+              </>
+            )}
+          </div>
+
+          {/* 日期导航 */}
+          <div className="flex items-center gap-2">
+            {tab !== 'year' && (
+              <>
+                <button
+                  onClick={() => step(-1)}
+                  className="rounded-btn border border-border p-1 text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                  aria-label="上一期"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <select
+                  value={cursor.format('YYYY')}
+                  onChange={(e) => setCursor(dayjs(`${e.target.value}-01-01`))}
+                  className="rounded-btn border border-border bg-surface px-2 py-1 text-[12.5px] text-foreground"
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y} 年
+                    </option>
+                  ))}
+                </select>
+                {tab === 'day' && (
+                  <select
+                    value={cursor.format('M')}
+                    onChange={(e) => setCursor(dayjs(`${cursor.format('YYYY')}-${e.target.value.padStart(2, '0')}-01`))}
+                    className="rounded-btn border border-border bg-surface px-2 py-1 text-[12.5px] text-foreground"
+                  >
+                    {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((m) => (
+                      <option key={m} value={m}>
+                        {m} 月
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  onClick={() => step(1)}
+                  className="rounded-btn border border-border p-1 text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                  aria-label="下一期"
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </>
+            )}
+            <button
+              onClick={goToday}
+              className="rounded-btn border border-border px-2.5 py-1 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              今天
+            </button>
+          </div>
+        </div>
+      </Card>
+
+      {/* ===== 日视图：月历 ===== */}
+      {tab === 'day' && (
+        <>
+          <Card className="p-3">
+            <div className="mb-1 grid grid-cols-7 gap-1">
+              {WEEKDAYS.map((w) => (
+                <div key={w} className="py-1 text-center text-[11.5px] text-muted">
+                  {w}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {dayCells.map((d, i) => {
+                if (!d) return <div key={`empty-${i}`} className="min-h-[78px]" />
+                const key = d.format('YYYY-MM-DD')
+                const value = dayData[key]
+                const has = value != null
+                const isSelected = key === selected
+                const isToday = d.isSame(today, 'day')
+                return (
+                  <button
+                    key={key}
+                    onClick={() => setSelected(key)}
+                    className={cn(
+                      'flex min-h-[78px] flex-col items-start gap-1 rounded-input border p-2 text-left transition-colors',
+                      has
+                        ? value > 0
+                          ? 'border-bull/25 bg-bull/10 hover:bg-bull/15'
+                          : value < 0
+                            ? 'border-bear/25 bg-bear/10 hover:bg-bear/15'
+                            : 'border-border bg-elevated/40 hover:bg-elevated/70'
+                        : 'border-border/50 hover:bg-elevated/40',
+                      isSelected && 'ring-2 ring-accent/70',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'num text-[12px]',
+                        isToday ? 'rounded bg-accent px-1 font-semibold text-white' : 'text-secondary',
+                      )}
+                    >
+                      {d.date()}
+                    </span>
+                    {has ? (
+                      <span className={cn('num mt-auto text-[13px] font-medium', profitColorClass(value))}>
+                        {fmtMoney(value)}
+                      </span>
+                    ) : (
+                      <span className="mt-auto text-[11px] text-muted/50">—</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </Card>
+
+          {/* 当天明细 */}
+          <Card className="p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-sm font-medium">{selected} 持仓盈亏</div>
+              <div className="text-[12px]">
+                <span className="text-muted">当日盈亏 </span>
+                <span className={cn('num font-medium', profitColorClass(dayData[selected]))}>
+                  {fmtMoney(dayData[selected] ?? 0)}
+                </span>
+              </div>
+            </div>
+            {detailRows.length === 0 ? (
+              <div className="flex h-24 items-center justify-center text-sm text-muted">该日无持仓记录</div>
+            ) : (
+              <div className="max-h-[420px] overflow-y-auto">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-border text-[12px] text-muted">
+                      <th className="py-1.5 font-medium">股票</th>
+                      <th className="py-1.5 text-right font-medium">数量</th>
+                      <th className="py-1.5 text-right font-medium">成本</th>
+                      <th className="py-1.5 text-right font-medium">现价</th>
+                      <th className="py-1.5 text-right font-medium">市值</th>
+                      <th className="py-1.5 text-right font-medium">当日盈亏</th>
+                      <th className="py-1.5 text-right font-medium">累计盈亏</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detailRows.map((p) => (
+                      <tr key={p.code} className="border-b border-border/50 last:border-0">
+                        <td className="py-2 text-[13px]">
+                          <div>{lookupName(codeMap, p.code)}</div>
+                          <div className="num text-[11px] text-muted">{p.code}</div>
+                        </td>
+                        <td className="num py-2 text-right text-[13px]">{p.vol}</td>
+                        <td className="num py-2 text-right text-[13px]">{p.cost?.toFixed(2)}</td>
+                        <td className="num py-2 text-right text-[13px]">{p.price?.toFixed(2)}</td>
+                        <td className="num py-2 text-right text-[13px]">{fmtMoney((p.vol ?? 0) * (p.price ?? 0))}</td>
+                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(p.dayProfit))}>
+                          {fmtMoney(p.dayProfit)}
+                        </td>
+                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(p.profit))}>
+                          {fmtMoney(p.profit)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+
+      {/* ===== 月视图：12 个月 ===== */}
+      {tab === 'month' && (
+        <Card className="p-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {Array.from({ length: 12 }, (_, i) => {
+              const m = String(i + 1).padStart(2, '0')
+              const key = `${yearKey}-${m}`
+              const value = monthData[key]
+              const has = value != null
+              return (
+                <button
+                  key={key}
+                  onClick={() => {
+                    setCursor(dayjs(`${key}-01`))
+                    setTab('day')
+                  }}
+                  className={cn(
+                    'flex min-h-[104px] flex-col rounded-input border p-3 text-left transition-colors',
+                    has
+                      ? value > 0
+                        ? 'border-bull/25 bg-bull/10 hover:bg-bull/15'
+                        : value < 0
+                          ? 'border-bear/25 bg-bear/10 hover:bg-bear/15'
+                          : 'border-border bg-elevated/40 hover:bg-elevated/70'
+                      : 'border-border/50 hover:bg-elevated/40',
+                  )}
+                >
+                  <span className="text-[13px] text-secondary">{i + 1} 月</span>
+                  <span className={cn('num mt-auto text-[16px] font-semibold', profitColorClass(value))}>
+                    {has ? fmtMoney(value) : '—'}
+                  </span>
+                  {has && (
+                    <span className={cn('text-[11px]', value === 0 ? 'text-muted' : profitColorClass(value))}>
+                      {value > 0 ? '盈利' : value < 0 ? '亏损' : '持平'}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* ===== 年视图：所有年份 ===== */}
+      {tab === 'year' && (
+        <Card className="p-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            {yearStats.years
+              .slice()
+              .reverse()
+              .map((y) => {
+                const value = yearData[y]
+                return (
+                  <button
+                    key={y}
+                    onClick={() => {
+                      setCursor(dayjs(`${y}-01-01`))
+                      setTab('month')
+                    }}
+                    className={cn(
+                      'flex min-h-[104px] flex-col rounded-input border p-3 text-left transition-colors',
+                      value > 0
+                        ? 'border-bull/25 bg-bull/10 hover:bg-bull/15'
+                        : value < 0
+                          ? 'border-bear/25 bg-bear/10 hover:bg-bear/15'
+                          : 'border-border bg-elevated/40 hover:bg-elevated/70',
+                    )}
+                  >
+                    <span className="num text-[13px] text-secondary">{y} 年</span>
+                    <span className={cn('num mt-auto text-[16px] font-semibold', profitColorClass(value))}>
+                      {fmtMoney(value)}
+                    </span>
+                    <span className={cn('text-[11px]', value === 0 ? 'text-muted' : profitColorClass(value))}>
+                      {value > 0 ? '盈利' : value < 0 ? '亏损' : '持平'}
+                    </span>
+                  </button>
+                )
+              })}
+          </div>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+function Stat({ label, value, big = false }: { label: string; value: React.ReactNode; big?: boolean }) {
+  const isNumber = typeof value === 'number'
+  return (
+    <div>
+      <div className="mb-1 text-[12px] text-muted">{label}</div>
+      <div className={cn('num font-semibold', big ? 'text-[20px]' : 'text-[14px]', isNumber && profitColorClass(value as number))}>
+        {isNumber ? fmtMoney(value as number) : value}
+      </div>
+    </div>
+  )
+}

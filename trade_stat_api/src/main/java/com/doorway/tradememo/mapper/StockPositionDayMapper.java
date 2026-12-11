@@ -80,6 +80,11 @@ public interface StockPositionDayMapper extends BaseMapper<StockPositionDay, Str
     @Select("select sum(day_profit) from stock_position_day ")
     Double getTotalProfit();
 
+    /** 按天汇总盈亏（盈亏日历用），返回 [{"day": "2026-12-11", "profit": 123.45}] */
+    @Select("select day, sum(day_profit) as profit from stock_position_day "
+            + "where day >= #{start} and day <= #{end} group by day order by day asc")
+    List<Map<String, Object>> sumProfitByDay(@Param("start") String start, @Param("end") String end);
+
     @Select("select code,sum(day_profit) profit from stock_position_day group by code")
     List<Map<String, Object>> getStockProfits();
 
