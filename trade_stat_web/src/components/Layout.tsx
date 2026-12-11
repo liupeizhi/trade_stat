@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   BarChart3,
+  TrendingUp,
   LineChart,
   Upload,
   Wallet,
@@ -30,6 +31,7 @@ const NAV = [
     items: [
       { to: '/analysis/dashboard', label: '分析总览', icon: LineChart },
       { to: '/analysis/score', label: '交易评分', icon: BarChart3 },
+      { to: '/analysis/profit', label: '盈亏分析', icon: TrendingUp },
     ],
   },
   {

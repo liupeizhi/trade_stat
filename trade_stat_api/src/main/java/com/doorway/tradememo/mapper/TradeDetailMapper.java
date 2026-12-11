@@ -57,6 +57,13 @@ public interface TradeDetailMapper extends BaseMapper<TradeDetail, String> {
     @Select("select code,count(1) times  from trade_detail group by code order by times desc")
     List<Map<String,Object>> getAllStockTradeCounts();
 
+    /** 每只股票的成交笔数与买卖流水（盈亏分析页） */
+    @Select("select code, count(1) as cnt, "
+            + "sum(case when opt=1 then vol*price else 0 end) as buy_amt, "
+            + "sum(case when opt=0 then vol*price else 0 end) as sell_amt "
+            + "from trade_detail group by code")
+    List<Map<String,Object>> getStockTradeStats();
+
 
     List<CapitalFlowVO> getSumStockFlows(@Param("period") String period, @Param("code") String code, @Param("start") String start, @Param("end") String end,@Param("opt") Boolean opt);
 

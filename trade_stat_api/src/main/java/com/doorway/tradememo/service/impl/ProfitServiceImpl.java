@@ -6,6 +6,9 @@ import com.doorway.tradememo.domain.StockQuotation;
 import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.mapper.StockPositionDayMapper;
 import com.doorway.tradememo.mapper.StockPositionMapper;
+import com.doorway.tradememo.mapper.TradeDetailMapper;
+import com.doorway.tradememo.service.IHoldDaysService;
+import com.doorway.tradememo.vo.StockStatVO;
 import com.doorway.tradememo.service.IProfitService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import com.doorway.tradememo.utils.DateUtils;
@@ -33,6 +36,10 @@ public class ProfitServiceImpl implements IProfitService {
     IStockQuotationService stockQuotationService;
     @Autowired
     StockConditionMapper stockConditionMapper;
+    @Autowired
+    TradeDetailMapper tradeDetailMapper;
+    @Autowired
+    IHoldDaysService holdDaysService;
 
 
     @Override
@@ -110,6 +117,40 @@ public class ProfitServiceImpl implements IProfitService {
             result.merge(key, profit, Double::sum);
         }
         return result;
+    }
+
+    @Override
+    public List<StockStatVO> getStockStats() {
+        Map<String, Double> profits = getStockProfits();
+        Map<String, Integer> holdDays = holdDaysService.getAllStockHoldDays();
+        Map<String, StockStatVO> stats = new LinkedHashMap<>();
+        for (Map<String, Object> row : tradeDetailMapper.getStockTradeStats()) {
+            String code = String.valueOf(row.get("code"));
+            StockStatVO vo = new StockStatVO();
+            vo.setCode(code);
+            vo.setTradeCount(row.get("cnt") == null ? 0 : Integer.parseInt(row.get("cnt").toString()));
+            double buy = row.get("buy_amt") == null ? 0 : Double.parseDouble(row.get("buy_amt").toString());
+            double sell = row.get("sell_amt") == null ? 0 : Double.parseDouble(row.get("sell_amt").toString());
+            vo.setTurnover(buy + sell);
+            stats.put(code, vo);
+        }
+        // 持仓天数 / 盈亏可能来自没有成交的代码（理论上不会），统一补进去
+        for (Map.Entry<String, Integer> e : holdDays.entrySet()) {
+            stats.computeIfAbsent(e.getKey(), k -> {
+                StockStatVO vo = new StockStatVO();
+                vo.setCode(k);
+                return vo;
+            }).setHoldDays(e.getValue());
+        }
+        for (Map.Entry<String, Double> e : profits.entrySet()) {
+            StockStatVO vo = stats.computeIfAbsent(e.getKey(), k -> {
+                StockStatVO v = new StockStatVO();
+                v.setCode(k);
+                return v;
+            });
+            vo.setProfit(e.getValue());
+        }
+        return new ArrayList<>(stats.values());
     }
 
     @Override

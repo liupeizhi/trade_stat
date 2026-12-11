@@ -4,6 +4,7 @@ import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.service.IProfitService;
 import com.doorway.tradememo.service.ITradeDetailService;
 import com.doorway.tradememo.vo.ProfitVO;
+import com.doorway.tradememo.vo.StockStatVO;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,12 @@ public class ProfitController {
     @GetMapping("/profit/stats")
     public CommonResponse<Map<String,ProfitVO>> statProfits(@RequestParam(value = "code",required = false)String code, @RequestParam("period")String period, @RequestParam(value = "start",required = false)String start, @RequestParam(value = "end",required = false)String end)  {
         return new CommonResponse<>(profitService.getStockPeriodProfits(code,period,start,end));
+    }
+
+    @ApiOperation(value="每只股票的综合统计（盈亏分析页）")
+    @GetMapping("/profit/stock_stats")
+    public CommonResponse<List<StockStatVO>> stockStats() {
+        return new CommonResponse<>(profitService.getStockStats());
     }
 
     @ApiOperation(value="盈亏日历（日/月/年聚合）")

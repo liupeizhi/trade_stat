@@ -246,6 +246,19 @@ export interface ProfitDayStat {
   date?: string | null
 }
 
+/** 盈亏分析页：单只股票综合统计 */
+export interface StockStat {
+  code: string
+  /** 累计盈亏 */
+  profit: number
+  /** 成交笔数 */
+  tradeCount: number
+  /** 交易流水（买入额 + 卖出额） */
+  turnover: number
+  /** 累计持股天数 */
+  holdDays: number
+}
+
 export interface TradeScoreStats {
   /** 以下字段仅在查询单笔评分时有值；get_stats 返回聚合统计时为 null */
   tradeId: string | null
@@ -551,6 +564,8 @@ export const api = {
   profitStats: (period: string) => request<Record<string, ProfitDayStat>>(`profit/stats?period=${period}`),
   profitHistory: (start: string, end: string) =>
     request<Record<string, ProfitDayStat[]>>(`profit/history?start=${start}&end=${end}`),
+  /** 每只股票的综合统计（盈亏分析页） */
+  stockStats: () => request<StockStat[]>('profit/stock_stats'),
   /** 盈亏日历：按 日/月/年 聚合，返回 { 周期key: 盈亏 } */
   profitCalendar: (unit: 'day' | 'month' | 'year', start: string, end: string) =>
     request<Record<string, number>>(

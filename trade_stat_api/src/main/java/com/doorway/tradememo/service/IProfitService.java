@@ -1,6 +1,7 @@
 package com.doorway.tradememo.service;
 
 import com.doorway.tradememo.vo.ProfitVO;
+import com.doorway.tradememo.vo.StockStatVO;
 
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,11 @@ public interface IProfitService {
      * @return key = yyyy-MM-dd / yyyy-MM / yyyy，value = 该周期盈亏合计
      */
     Map<String, Double> getProfitCalendar(String unit, String start, String end);
+
+    /**
+     * 每只股票的综合统计（累计盈亏 / 成交笔数 / 交易流水 / 持仓天数），用于盈亏分析页。
+     */
+    List<StockStatVO> getStockStats();
 
 
 

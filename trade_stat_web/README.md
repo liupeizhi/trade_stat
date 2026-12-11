@@ -1619,3 +1619,22 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 - 数量下方有 `1/2 1/3 1/4 1/5` 快捷按钮：按当前持仓数量计算并向下取整到 100 股整数手
   （不足 100 股时按实际股数），数量变化会同步重算手续费和印花税
 - 买入抽屉不受影响，仍可搜索全市场
+
+## 盈亏分析（分析 → 盈亏分析）
+
+`/analysis/profit`，五组 Top 10：
+
+| 板块 | 数据来源 | 说明 |
+|---|---|---|
+| 盈亏最大的日期（日/月/年） | `GET /profit/calendar`（全历史区间） | 日/月/年三个粒度切换，盈利榜只放正数、亏损榜只放负数 |
+| 盈亏最大的股票 | 同上 + `/profit/stock_stats` | 累计盈亏（`sum(day_profit)`）排序 |
+| 操作次数最多 | `/profit/stock_stats` | `count(*)` per code |
+| 持股时长最长 | `/profit/stock_stats` | 历次清仓周期持天数之和 + 当前持仓天数 |
+| 交易流水最大 | `/profit/stock_stats` | 买入额 + 卖出额（不含费用） |
+
+后端新增 `GET /profit/stock_stats`，返回每只股票的
+`{code, profit, tradeCount, turnover, holdDays}`：
+
+- `profit` 来自 `stock_position_day` 按代码汇总
+- `tradeCount` / `turnover` 来自 `trade_detail` 分组统计
+- `holdDays` 复用 `HoldDaysService.getAllStockHoldDays()`

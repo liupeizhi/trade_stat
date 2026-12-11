@@ -7,6 +7,7 @@ import { PageLoading } from '@/components/PageLoading'
 const Dashboard = lazy(() => import('@/pages/analysis/Dashboard'))
 const Score = lazy(() => import('@/pages/analysis/Score'))
 const Backtest = lazy(() => import('@/pages/analysis/Backtest'))
+const ProfitAnalysis = lazy(() => import('@/pages/analysis/ProfitAnalysis'))
 const Current = lazy(() => import('@/pages/position/Current'))
 const History = lazy(() => import('@/pages/position/History'))
 const Timeline = lazy(() => import('@/pages/position/Timeline'))
@@ -34,6 +35,7 @@ export const router = createBrowserRouter([
       { path: 'analysis/dashboard', element: withSuspense(<Dashboard />) },
       { path: 'analysis/score', element: withSuspense(<Score />) },
       { path: 'analysis/backtest', element: withSuspense(<Backtest />) },
+      { path: 'analysis/profit', element: withSuspense(<ProfitAnalysis />) },
       { path: 'position/current', element: withSuspense(<Current />) },
       { path: 'position/history', element: withSuspense(<History />) },
       { path: 'position/timeline', element: withSuspense(<Timeline />) },
