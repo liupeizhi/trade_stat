@@ -109,40 +109,41 @@ src/
 /settings/compute        系统设置 → 交易计算（异步任务 + 实时进度）
 ```
 
-## 分析总览页（已 1:1 复刻旧版）
+## 分析总览页
 
 ### 页面结构
 
 ```
-┌─ 当前市值 ─┬─ 总收益 ──┬─ 总流水 ──┬─ 总次数 ─┐   ← 4 个统计卡（右上角有说明 tooltip）
-│  ¥ 3,202,843.32 │ ...    │ ...      │ 4670     │
-│  持仓收益: ...   │ 本周/本月 │ 本周/本月 │ 本周/本月 │
-└───────────┴──────────┴──────────┴─────────┘
-┌─ 累计收益趋势 │ 每日收益 │ 每月收益 │ 每年收益 ──────┐  ← 4 个 Tab
-│        折线+渐变面积  或  柱状图（红涨绿跌）           │
-└─────────────────────────────────────────┘
-┌─ 数据分布 ─────────────────────────────────┐
-│  资金流水分布(饼)      │  利润排名(柱)         │
-│  交易次数分布(环)      │  持股时长排名(横向柱)   │
+┌─ 当前市值 ─┬─ 总收益 ──┬─ 总流水 ─┐   ← 6 个统计卡（右上角有说明 tooltip）
+│  持仓收益   │ 本周/本月  │ 本周/本月 │
+├─ 总次数 ───┼─ 总印花税 ─┼─ 总佣金 ─┤
+│ 本周/本月   │ 占总流水%  │ 占总流水% │
+└───────────┴──────────┴─────────┘
+┌─ 盈亏水位（累计收益曲线）─────────────────┐
+│            折线 + 渐变面积                      │
 └─────────────────────────────────────────┘
 ```
+
+- 已去掉「每日收益 / 每月收益 / 每年收益」三个 Tab 和「数据分布」面板
+- 累计收益趋势改名为 **盈亏水位**，曲线填充按 0 轴分色：上方红、下方绿
+  （固定 y 轴 min/max 后计算 0 轴在渐变中的位置，在 `zeroOffset` 处硬切换）
+- 印花税 / 佣金来自 `GET /profit/stock_stats` 按股票求和
 
 ### 接口与字段
 
 | 接口 | 用途 | 关键字段 |
 |---|---|---|
-| `GET /dashboard` | 4 张统计卡 + 4 个分布图 | `marketValue` `currentProfit` `totalProfit` `weekProfit` `monthProfit` `capitalFlow` `weekCapitalFlow` `monthCapitalFlow` `tradeCount` `weekTradeCount` `monthTradeCount`<br>`capitalFlows` `profitRanks` `tradeCounts` `holdTimes` |
-| `GET /profit/stats?period=day\|month\|year` | 收益趋势与周期柱状图 | `profit`（当期盈亏）、`sumProfit`（累计） |
+| `GET /dashboard` | 6 张统计卡中的前 4 张 | `marketValue` `currentProfit` `totalProfit` `weekProfit` `monthProfit` `capitalFlow` `weekCapitalFlow` `monthCapitalFlow` `tradeCount` `weekTradeCount` `monthTradeCount` |
+| `GET /profit/stats?period=day` | 盈亏水位（累计收益曲线） | `profit`、`sumProfit` |
+| `GET /profit/stock_stats` | 总印花税 / 总佣金 | `tax`、`commission`（前端求和） |
 | `GET /stockInfo` | 代码 → 名称映射 | `code` `name` |
 
-### 交互清单（与旧版一致）
+### 交互清单
 
-| 交互 | 旧版 | 新版 |
-|---|---|---|
-| 4 个说明 tooltip（悬停） | ✅ | ✅ 文案完全相同 |
-| 4 个周期 Tab（点击切换） | ✅ | ✅ |
-| 图表 dataZoom 缩放 | ✅ | ✅ |
-| 图表 toolbox（保存图片等） | ✅ | 保留缩放，去掉 toolbox |
+| 交互 | 说明 |
+|---|---|
+| 6 个说明 tooltip（悬停） | ✅ |
+| 图表 dataZoom 缩放 | ✅ |
 
 ### 已修正的旧版缺陷
 

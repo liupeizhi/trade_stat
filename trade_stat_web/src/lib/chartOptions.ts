@@ -39,20 +39,27 @@ function money2(v: number): string {
 
 /** 1. 累计收益趋势（折线 + 渐变面积） */
 export function buildProfitTrendOption(days: string[], values: number[], p: ChartPalette): EChartsOption {
+  // 固定 y 轴范围，才能算出「0 轴」在渐变里的位置：
+  // 0 以上填充红色、0 以下填充绿色
+  const rawMin = Math.min(0, ...values)
+  const rawMax = Math.max(0, ...values)
+  const pad = (rawMax - rawMin) * 0.08 || 1
+  const yMin = Number((rawMin - pad).toFixed(2))
+  const yMax = Number((rawMax + pad).toFixed(2))
+  const zeroOffset = Math.min(0.999, Math.max(0.001, (yMax - 0) / (yMax - yMin)))
+
   return {
     animation: false,
     backgroundColor: 'transparent',
     title: {
-      text: '累计收益趋势',
-      left: 'center',
-      textStyle: { color: p.text, fontSize: 13, fontWeight: 'normal' },
+      show: false,
     },
     tooltip: {
       trigger: 'axis',
       formatter: (params: unknown) => {
         const arr = params as Array<{ axisValue: string; value: number }>
         if (!arr || !arr.length) return ''
-        return `${arr[0].axisValue}<br/>累计收益 ${money2(arr[0].value ?? 0)}`
+        return `${arr[0].axisValue}<br/>盈亏水位 ${money2(arr[0].value ?? 0)}`
       },
       ...baseTooltip(p),
     },
@@ -66,6 +73,8 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
     },
     yAxis: {
       type: 'value',
+      min: yMin,
+      max: yMax,
       ...axisCommon(p),
       axisLine: { show: false },
       // 坐标轴刻度统一保留两位小数
@@ -92,9 +101,10 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
         type: 'line',
         symbol: 'none',
         sampling: 'lttb',
-        itemStyle: { color: p.series[0] },
-        lineStyle: { width: 1.6, color: p.series[0] },
+        itemStyle: { color: p.accent },
+        lineStyle: { width: 1.6, color: p.accent },
         areaStyle: {
+          // 0 轴以上红、以下绿（渐变在 zeroOffset 处硬切换）
           color: {
             type: 'linear',
             x: 0,
@@ -102,8 +112,10 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
             x2: 0,
             y2: 1,
             colorStops: [
-              { offset: 0, color: 'rgba(59,130,246,0.42)' },
-              { offset: 1, color: 'rgba(59,130,246,0.02)' },
+              { offset: 0, color: 'rgba(240,68,56,0.34)' },
+              { offset: zeroOffset, color: 'rgba(240,68,56,0.10)' },
+              { offset: zeroOffset, color: 'rgba(18,183,106,0.10)' },
+              { offset: 1, color: 'rgba(18,183,106,0.34)' },
             ],
           },
         },
