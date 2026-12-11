@@ -9,7 +9,7 @@ import { Card } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { EChart } from '@/components/EChart'
 import { TreemapChart } from '@/components/TreemapChart'
-import { buildHoldPieOption } from '@/lib/chartOptions'
+import { buildHoldPieOption, buildProfitTimelineOption } from '@/lib/chartOptions'
 import { useChartTheme, type ChartPalette } from '@/lib/colors'
 import { cn } from '@/lib/cn'
 import type { EChartsOption } from 'echarts'
@@ -141,6 +141,20 @@ export default function ProfitAnalysis() {
     }
   }, [statsQ.data, clearedProfit, codeMap])
 
+  // 时间轴：盈利/亏损各取前 10，合并成一条轴（按时间排序）
+  // 与 buildProfitTimelineOption 内部同样的排序，保证点击下标能对上
+  const timelineItems = useMemo(
+    () =>
+      [...periodRanks.profit.slice(0, TOP_N), ...periodRanks.loss.slice(0, TOP_N)].sort((a, b) =>
+        a.label.localeCompare(b.label),
+      ),
+    [periodRanks],
+  )
+  const timelineOption = useMemo(
+    () => buildProfitTimelineOption(timelineItems.map((i) => ({ label: i.label, value: i.value })), palette),
+    [timelineItems, palette],
+  )
+
   const loading =
     statsQ.isLoading ||
     clearedQ.isLoading ||
@@ -185,29 +199,20 @@ export default function ProfitAnalysis() {
               </div>
             }
           >
-            <div className="grid grid-cols-1 gap-4 p-4 pt-2 xl:grid-cols-2">
-              <div>
-                <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
-                <TopBar
-                  rows={periodRanks.profit.slice(0, TOP_N)}
-                  palette={palette}
-                  tone="profit"
-                  format={fmtShort}
-                  height={330}
-                  onBarClick={(row) => setPeriodDetail({ unit, key: String(row.rawKey ?? '') })}
-                />
+            <div className="p-4 pt-2">
+              <div className="mb-2 text-[12.5px] font-medium text-secondary">
+                盈利 / 亏损 Top {TOP_N} 时间轴（间隔为近似表示）
               </div>
-              <div>
-                <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
-                <TopBar
-                  rows={periodRanks.loss.slice(0, TOP_N)}
-                  palette={palette}
-                  tone="loss"
-                  format={fmtShort}
-                  height={330}
-                  onBarClick={(row) => setPeriodDetail({ unit, key: String(row.rawKey ?? '') })}
-                />
-              </div>
+              <EChart
+                option={timelineOption}
+                height={380}
+                onClick={(params) => {
+                  const idx = (params as { dataIndex?: number } | undefined)?.dataIndex
+                  if (idx == null) return
+                  const it = timelineItems[idx]
+                  if (it?.rawKey) setPeriodDetail({ unit, key: String(it.rawKey) })
+                }}
+              />
             </div>
           </Card>
 

@@ -172,6 +172,74 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
   }
 }
 
+/**
+ * 盈亏时间轴：把盈利/亏损最大的日子按时间排成一条轴。
+ *
+ * 横轴是「事件序列」而不是真实时间间隔（近似表示），
+ * 柱子高度按盈亏绝对值成比例，盈利向上红色、亏损向下绿色。
+ */
+export function buildProfitTimelineOption(
+  items: Array<{ label: string; value: number }>,
+  p: ChartPalette,
+): EChartsOption {
+  const sorted = [...items].sort((a, b) => a.label.localeCompare(b.label))
+  const labels = sorted.map((i) => i.label)
+  const data = sorted.map((i) => ({
+    value: i.value,
+    itemStyle: {
+      color: i.value >= 0 ? p.up : p.down,
+      borderRadius: (i.value >= 0 ? [3, 3, 0, 0] : [0, 0, 3, 3]) as number[],
+    },
+    label: {
+      show: true,
+      position: (i.value >= 0 ? 'top' : 'bottom') as 'top' | 'bottom',
+      color: i.value >= 0 ? p.up : p.down,
+      fontSize: 9,
+      formatter: compactMoney(i.value),
+    },
+  }))
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params: unknown) => {
+        const arr = params as Array<{ axisValue: string; dataIndex: number }>
+        if (!arr || !arr.length) return ''
+        const i = arr[0].dataIndex
+        const v = sorted[i]?.value ?? 0
+        return `${arr[0].axisValue}<br/>${v >= 0 ? '盈利' : '亏损'} ${compactMoney(v)}`
+      },
+      ...baseTooltip(p),
+    },
+    grid: { left: 76, right: 24, top: 34, bottom: 78 },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisLine: { onZero: true, lineStyle: { color: p.axis } },
+      axisTick: { show: false },
+      axisLabel: { color: p.text, fontSize: 10, interval: 0, rotate: 40 },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: p.text, fontSize: 10, formatter: compactMoney },
+      splitLine: { lineStyle: { color: p.splitLine } },
+    },
+    series: [
+      {
+        type: 'bar',
+        barWidth: 9,
+        data,
+      },
+    ],
+  }
+}
+
 /** 2. 每日 / 每月 / 每年收益（柱状图） */
 export function buildProfitBarOption(
   days: string[],
