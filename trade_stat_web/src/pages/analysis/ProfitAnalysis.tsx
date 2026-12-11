@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Card } from '@/components/ui'
+import { Modal } from '@/components/Modal'
 import { EChart } from '@/components/EChart'
 import { useChartTheme, type ChartPalette } from '@/lib/colors'
 import { cn } from '@/lib/cn'
@@ -45,6 +46,8 @@ export default function ProfitAnalysis() {
   const palette = useChartTheme()
   const today = dayjs().format('YYYY-MM-DD')
   const [unit, setUnit] = useState<Unit>('day')
+  /** 「查看更多」弹窗（日/月 前 100 条） */
+  const [moreOpen, setMoreOpen] = useState(false)
 
   const dayQ = useQuery({
     queryKey: QK.profitCalendar('day', 'all'),
@@ -75,8 +78,8 @@ export default function ProfitAnalysis() {
       .filter(([, v]) => v !== 0)
       .map(([k, v]) => ({ label: fmtPeriod(k, unit), value: v }))
     // 盈利榜只放正数、亏损榜只放负数（年份少的时候不会把亏损年份混进盈利榜）
-    const profit = entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value).slice(0, TOP_N)
-    const loss = entries.filter((e) => e.value < 0).sort((a, b) => a.value - b.value).slice(0, TOP_N)
+    const profit = entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value)
+    const loss = entries.filter((e) => e.value < 0).sort((a, b) => a.value - b.value)
     return { profit, loss, count: entries.length }
   }, [periodMap, unit])
 
@@ -127,30 +130,40 @@ export default function ProfitAnalysis() {
             className="p-4"
             title="盈亏最大的日期"
             extra={
-              <div className="flex items-center rounded-btn border border-border p-0.5">
-                {UNITS.map((u) => (
+              <div className="flex items-center gap-2">
+                <div className="flex items-center rounded-btn border border-border p-0.5">
+                  {UNITS.map((u) => (
+                    <button
+                      key={u.key}
+                      onClick={() => setUnit(u.key)}
+                      className={cn(
+                        'rounded-[5px] px-2.5 py-0.5 text-[12px] transition-colors',
+                        unit === u.key ? 'bg-accent/15 text-accent' : 'text-secondary hover:bg-elevated hover:text-foreground',
+                      )}
+                    >
+                      {u.label}
+                    </button>
+                  ))}
+                </div>
+                {unit !== 'year' && (
                   <button
-                    key={u.key}
-                    onClick={() => setUnit(u.key)}
-                    className={cn(
-                      'rounded-[5px] px-2.5 py-0.5 text-[12px] transition-colors',
-                      unit === u.key ? 'bg-accent/15 text-accent' : 'text-secondary hover:bg-elevated hover:text-foreground',
-                    )}
+                    onClick={() => setMoreOpen(true)}
+                    className="rounded-btn border border-border px-2.5 py-1 text-[12px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
                   >
-                    {u.label}
+                    查看更多
                   </button>
-                ))}
+                )}
               </div>
             }
           >
             <div className="grid grid-cols-1 gap-4 p-4 pt-2 xl:grid-cols-2">
               <div>
                 <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
-                <TopBar rows={periodRanks.profit} palette={palette} tone="profit" format={fmtShort} height={330} />
+                <TopBar rows={periodRanks.profit.slice(0, TOP_N)} palette={palette} tone="profit" format={fmtShort} height={330} />
               </div>
               <div>
                 <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
-                <TopBar rows={periodRanks.loss} palette={palette} tone="loss" format={fmtShort} height={330} />
+                <TopBar rows={periodRanks.loss.slice(0, TOP_N)} palette={palette} tone="loss" format={fmtShort} height={330} />
               </div>
             </div>
           </Card>
@@ -189,6 +202,84 @@ export default function ProfitAnalysis() {
           </div>
         </>
       )}
+
+      {/* 查看更多：日/月 前 100 条 */}
+      {moreOpen && (
+        <Modal
+          onClose={() => setMoreOpen(false)}
+          ariaLabel="盈亏最大的日期 Top 100"
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="w-[92vw] max-w-[1040px] rounded-dialog border border-border bg-surface p-0"
+        >
+          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div className="text-sm font-medium">
+              盈亏最大的日期（{unit === 'day' ? '日' : '月'}）
+              <span className="ml-2 text-[12px] font-normal text-muted">按盈亏排序，盈利/亏损各取前 100 条</span>
+            </div>
+            <button
+              onClick={() => setMoreOpen(false)}
+              aria-label="关闭"
+              className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="grid max-h-[70vh] grid-cols-1 gap-4 overflow-hidden p-4 xl:grid-cols-2">
+            <RankColumn
+              title={`盈利 Top 100（${Math.min(100, periodRanks.profit.length)}）`}
+              rows={periodRanks.profit.slice(0, 100)}
+              tone="profit"
+            />
+            <RankColumn
+              title={`亏损 Top 100（${Math.min(100, periodRanks.loss.length)}）`}
+              rows={periodRanks.loss.slice(0, 100)}
+              tone="loss"
+            />
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+/** 弹窗里的纯列表（100 条用列表比柱状图更紧凑） */
+function RankColumn({
+  title,
+  rows,
+  tone,
+}: {
+  title: string
+  rows: Array<{ label: string; value: number }>
+  tone: 'profit' | 'loss'
+}) {
+  return (
+    <div className="flex min-h-0 flex-col">
+      <div className="mb-2 text-[12.5px] font-medium text-secondary">{title}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        {rows.length === 0 ? (
+          <div className="flex h-24 items-center justify-center text-[12px] text-muted">暂无数据</div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {rows.map((r, i) => (
+              <div
+                key={`${r.label}-${i}`}
+                className="flex items-center gap-2 rounded-input border border-border/60 bg-base/30 px-2.5 py-1"
+              >
+                <span className="num w-8 shrink-0 text-[11px] text-muted">{i + 1}</span>
+                <span className="num min-w-0 flex-1 truncate text-[12.5px]">{r.label}</span>
+                <span
+                  className={cn(
+                    'num shrink-0 text-[12.5px] font-medium',
+                    tone === 'profit' ? 'text-bull' : 'text-bear',
+                  )}
+                >
+                  {fmtShort(r.value)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
