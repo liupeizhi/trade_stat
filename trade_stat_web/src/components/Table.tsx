@@ -39,6 +39,8 @@ export interface TableProps<T> {
   total?: number
   onPageChange?: (page: number) => void
   onPageSizeChange?: (size: number) => void
+  /** 每页条数可选项，默认 [10, 20, 50, 100] */
+  pageSizeOptions?: number[]
   empty?: React.ReactNode
   /** 是否启用虚拟滚动（数据量大时开启） */
   virtualized?: boolean
@@ -87,6 +89,7 @@ export function Table<T>({
   total,
   onPageChange,
   onPageSizeChange,
+  pageSizeOptions = [10, 20, 50, 100],
   empty,
   virtualized = false,
   maxHeight = 600,
@@ -417,7 +420,7 @@ export function Table<T>({
                 onChange={(e) => onPageSizeChange(Number(e.target.value))}
                 className="rounded-input border border-border bg-elevated px-1.5 py-0.5 text-[12px] text-foreground outline-none focus:border-accent"
               >
-                {[10, 20, 50, 100].map((n) => (
+                {pageSizeOptions.map((n) => (
                   <option key={n} value={n}>
                     {n} 条/页
                   </option>

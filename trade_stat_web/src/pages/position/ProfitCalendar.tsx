@@ -12,6 +12,8 @@ import { TreemapChart } from '@/components/TreemapChart'
 import { useChartTheme } from '@/lib/colors'
 import { buildHoldPieOption } from '@/lib/chartOptions'
 import { cn } from '@/lib/cn'
+import { Table, type Column } from '@/components/Table'
+import type { TradeDetail } from '@/lib/api'
 
 type Tab = 'day' | 'month' | 'year'
 
@@ -151,6 +153,107 @@ export default function ProfitCalendarPage() {
       })),
     [detailRows, codeMap],
   )
+  // ===== 当天操作记录（分页，默认 20 条/页）=====
+  const [tradePage, setTradePage] = useState(1)
+  const [tradePageSize, setTradePageSize] = useState(20)
+  useEffect(() => {
+    setTradePage(1)
+  }, [selected])
+
+  const tradeParams = useMemo(
+    () => ({
+      results: tradePageSize,
+      page: tradePage,
+      pageSize: tradePageSize,
+      pageNo: tradePage,
+      startTime: `${selected} 00:00:00`,
+      endTime: `${selected} 23:59:59`,
+      field: 'tradeTime',
+      order: 'asc',
+    }),
+    [tradePage, tradePageSize, selected],
+  )
+
+  const dayTradesQuery = useQuery({
+    queryKey: QK.tradeDetails(tradeParams),
+    queryFn: () => api.tradeDetails(tradeParams),
+    enabled: tab === 'day' && !!selected,
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  })
+
+  const tradeColumns: Column<TradeDetail>[] = useMemo(
+    () => [
+      {
+        key: 'tradeTime',
+        title: '时间',
+        width: 150,
+        render: (r) => <span className="num whitespace-nowrap">{r.tradeTime}</span>,
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'name',
+        title: '股票',
+        width: 150,
+        render: (r) => (
+          <span className="whitespace-nowrap">
+            {lookupName(codeMap, r.code)}
+            <span className="num ml-1.5 text-[11px] text-muted">{r.code}</span>
+          </span>
+        ),
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'opt',
+        title: '方向',
+        width: 70,
+        render: (r) => <span className={r.opt ? 'text-bull' : 'text-bear'}>{r.opt ? '买入' : '卖出'}</span>,
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'price',
+        title: '价格',
+        width: 90,
+        numeric: true,
+        render: (r) => <span className="num">{r.price.toFixed(2)}</span>,
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'vol',
+        title: '数量',
+        width: 90,
+        numeric: true,
+        render: (r) => <span className="num">{r.vol}</span>,
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'amount',
+        title: '成交额',
+        width: 120,
+        numeric: true,
+        render: (r) => <span className="num">{fmtMoney(r.price * r.vol)}</span>,
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'fee',
+        title: '佣金',
+        width: 90,
+        numeric: true,
+        render: (r) => <span className="num text-secondary">{r.commission?.toFixed(2) ?? '—'}</span>,
+        rowKey: (r) => r.id,
+      },
+      {
+        key: 'tax',
+        title: '印花税',
+        width: 90,
+        numeric: true,
+        render: (r) => <span className="num text-secondary">{r.tax?.toFixed(2) ?? '—'}</span>,
+        rowKey: (r) => r.id,
+      },
+    ],
+    [codeMap],
+  )
+
   const dayPieWide = maximized === 'table' || (!maximized && splitPct >= 55)
   const holdPieOption = useMemo(
     () => buildHoldPieOption(holdPieData, palette, { title: '当日持仓市值占比', subtext: '按持仓市值', wide: dayPieWide }),
@@ -566,6 +669,27 @@ export default function ProfitCalendarPage() {
                 )}
               </div>
             )}
+          </Card>
+
+          {/* 操作记录 */}
+          <Card className="p-4" title={`${selected} 操作记录`}>
+            <div className="mt-2">
+              <Table
+                dense
+                columns={tradeColumns}
+                data={dayTradesQuery.data?.data ?? []}
+                empty="该日没有操作记录"
+                page={tradePage}
+                pageSize={tradePageSize}
+                pageSizeOptions={[10, 20, 50]}
+                total={Number(dayTradesQuery.data?.total ?? 0)}
+                onPageChange={setTradePage}
+                onPageSizeChange={(size) => {
+                  setTradePageSize(size)
+                  setTradePage(1)
+                }}
+              />
+            </div>
           </Card>
         </>
       )}
