@@ -239,14 +239,16 @@ export default function ProfitAnalysis() {
             </button>
           </div>
           <div className="grid h-[70vh] grid-cols-1 grid-rows-2 gap-4 p-4 xl:h-[68vh] xl:grid-cols-2 xl:grid-rows-1">
-            <RankColumn
+            <RankBarColumn
               title={`盈利 Top 100（${Math.min(100, stockRanks.profitTop.length)}）`}
               rows={stockRanks.profitTop.slice(0, 100)}
+              palette={palette}
               tone="profit"
             />
-            <RankColumn
+            <RankBarColumn
               title={`亏损 Top 100（${Math.min(100, stockRanks.lossTop.length)}）`}
               rows={stockRanks.lossTop.slice(0, 100)}
+              palette={palette}
               tone="loss"
             />
           </div>
@@ -275,14 +277,16 @@ export default function ProfitAnalysis() {
             </button>
           </div>
           <div className="grid h-[70vh] grid-cols-1 grid-rows-2 gap-4 p-4 xl:h-[68vh] xl:grid-cols-2 xl:grid-rows-1">
-            <RankColumn
+            <RankBarColumn
               title={`盈利 Top 100（${Math.min(100, periodRanks.profit.length)}）`}
               rows={periodRanks.profit.slice(0, 100)}
+              palette={palette}
               tone="profit"
             />
-            <RankColumn
+            <RankBarColumn
               title={`亏损 Top 100（${Math.min(100, periodRanks.loss.length)}）`}
               rows={periodRanks.loss.slice(0, 100)}
+              palette={palette}
               tone="loss"
             />
           </div>
@@ -292,43 +296,29 @@ export default function ProfitAnalysis() {
   )
 }
 
-/** 弹窗里的纯列表（100 条用列表比柱状图更紧凑） */
-function RankColumn({
+/** 弹窗里的柱状图列：100 条竖向滚动，图本身按行数撑高 */
+function RankBarColumn({
   title,
   rows,
+  palette,
   tone,
 }: {
   title: string
-  rows: Array<{ label: string; value: number }>
+  rows: Array<{ label: string; sub?: string; value: number }>
+  palette: ChartPalette
   tone: 'profit' | 'loss'
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-2 text-[12.5px] font-medium text-secondary">{title}</div>
+      <div className="mb-2 shrink-0 text-[12.5px] font-medium text-secondary">{title}</div>
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        {rows.length === 0 ? (
-          <div className="flex h-24 items-center justify-center text-[12px] text-muted">暂无数据</div>
-        ) : (
-          <div className="flex flex-col gap-1">
-            {rows.map((r, i) => (
-              <div
-                key={`${r.label}-${i}`}
-                className="flex items-center gap-2 rounded-input border border-border/60 bg-base/30 px-2.5 py-1"
-              >
-                <span className="num w-8 shrink-0 text-[11px] text-muted">{i + 1}</span>
-                <span className="num min-w-0 flex-1 truncate text-[12.5px]">{r.label}</span>
-                <span
-                  className={cn(
-                    'num shrink-0 text-[12.5px] font-medium',
-                    tone === 'profit' ? 'text-bull' : 'text-bear',
-                  )}
-                >
-                  {fmtShort(r.value)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+        <TopBar
+          rows={rows}
+          palette={palette}
+          tone={tone}
+          format={fmtShort}
+          height={Math.max(1, rows.length) * 22 + 16}
+        />
       </div>
     </div>
   )
@@ -393,7 +383,7 @@ function TopBar({
       {
         type: 'bar' as const,
         data: rev.map((r) => Math.abs(r.value)),
-        barWidth: 12,
+        barWidth: 10,
         itemStyle: { color, borderRadius: [0, 4, 4, 0] },
         label: {
           show: true,
