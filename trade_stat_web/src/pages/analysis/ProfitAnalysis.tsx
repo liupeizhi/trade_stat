@@ -224,7 +224,7 @@ export default function ProfitAnalysis() {
               ✕
             </button>
           </div>
-          <div className="grid max-h-[70vh] grid-cols-1 gap-4 overflow-hidden p-4 xl:grid-cols-2">
+          <div className="grid h-[70vh] grid-cols-1 grid-rows-2 gap-4 p-4 xl:h-[68vh] xl:grid-cols-2 xl:grid-rows-1">
             <RankColumn
               title={`盈利 Top 100（${Math.min(100, periodRanks.profit.length)}）`}
               rows={periodRanks.profit.slice(0, 100)}
@@ -253,7 +253,7 @@ function RankColumn({
   tone: 'profit' | 'loss'
 }) {
   return (
-    <div className="flex min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="mb-2 text-[12.5px] font-medium text-secondary">{title}</div>
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {rows.length === 0 ? (
