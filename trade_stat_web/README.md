@@ -1622,7 +1622,8 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 
 ## 盈亏分析（分析 → 盈亏分析）
 
-`/analysis/profit`，五组 Top 10：
+`/analysis/profit`，五组 Top 10，全部用**横向柱状图**展示
+（第 1 名在最上方，柱长按 |值|，数值标在柱尾；盈利红、亏损绿、其他指标用主题色）：
 
 | 板块 | 数据来源 | 说明 |
 |---|---|---|

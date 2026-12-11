@@ -3,10 +3,12 @@ import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Card } from '@/components/ui'
+import { EChart } from '@/components/EChart'
+import { useChartTheme, type ChartPalette } from '@/lib/colors'
 import { cn } from '@/lib/cn'
+import type { EChartsOption } from 'echarts'
 
 type Unit = 'day' | 'month' | 'year'
 const UNITS: Array<{ key: Unit; label: string }> = [
@@ -40,6 +42,7 @@ function fmtPeriod(key: string, unit: Unit): string {
  */
 export default function ProfitAnalysis() {
   const codeMap = useCodeMap()
+  const palette = useChartTheme()
   const today = dayjs().format('YYYY-MM-DD')
   const [unit, setUnit] = useState<Unit>('day')
 
@@ -141,16 +144,28 @@ export default function ProfitAnalysis() {
             }
           >
             <div className="grid grid-cols-1 gap-4 p-4 pt-2 xl:grid-cols-2">
-              <RankList title={`盈利 Top ${TOP_N}`} rows={periodRanks.profit} format={fmtShort} tone="profit" />
-              <RankList title={`亏损 Top ${TOP_N}`} rows={periodRanks.loss} format={fmtShort} tone="loss" />
+              <div>
+                <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
+                <TopBar rows={periodRanks.profit} palette={palette} tone="profit" format={fmtShort} height={330} />
+              </div>
+              <div>
+                <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
+                <TopBar rows={periodRanks.loss} palette={palette} tone="loss" format={fmtShort} height={330} />
+              </div>
             </div>
           </Card>
 
           {/* 股票盈亏 */}
           <Card className="p-0" title="盈亏最大的股票">
             <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
-              <RankList title={`盈利 Top ${TOP_N}`} rows={stockRanks.profitTop} format={fmtShort} tone="profit" />
-              <RankList title={`亏损 Top ${TOP_N}`} rows={stockRanks.lossTop} format={fmtShort} tone="loss" />
+              <div>
+                <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
+                <TopBar rows={stockRanks.profitTop} palette={palette} tone="profit" format={fmtShort} height={330} />
+              </div>
+              <div>
+                <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
+                <TopBar rows={stockRanks.lossTop} palette={palette} tone="loss" format={fmtShort} height={330} />
+              </div>
             </div>
           </Card>
 
@@ -158,17 +173,17 @@ export default function ProfitAnalysis() {
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <Card className="p-0" title="操作次数最多">
               <div className="p-4">
-                <RankList rows={stockRanks.tradeCount} format={(v) => `${v} 次`} tone="neutral" compact />
+                <TopBar rows={stockRanks.tradeCount} palette={palette} tone="neutral" format={(v) => `${v} 次`} height={320} />
               </div>
             </Card>
             <Card className="p-0" title="持股时长最长">
               <div className="p-4">
-                <RankList rows={stockRanks.holdDays} format={(v) => `${v} 天`} tone="neutral" compact />
+                <TopBar rows={stockRanks.holdDays} palette={palette} tone="neutral" format={(v) => `${v} 天`} height={320} />
               </div>
             </Card>
             <Card className="p-0" title="交易流水最大">
               <div className="p-4">
-                <RankList rows={stockRanks.turnover} format={(v) => `¥${fmtShort(v)}`} tone="neutral" compact />
+                <TopBar rows={stockRanks.turnover} palette={palette} tone="neutral" format={(v) => `¥${fmtShort(v)}`} height={320} />
               </div>
             </Card>
           </div>
@@ -179,60 +194,75 @@ export default function ProfitAnalysis() {
 }
 
 /**
- * 榜单：名次 + 名称/代码 + 数值。
+ * Top 10 横向柱状图。
  *
- * tone=profit 只把正数染红，tone=loss 只把负数染绿，neutral 用普通文字色。
+ * 条目从下往上排（第 1 名在最上方），柱长按 |值|，数值标在柱尾；
+ * 盈利红、亏损绿、其他指标用主题色。
  */
-function RankList({
-  title,
+function TopBar({
   rows,
-  format,
+  palette,
   tone,
-  compact = false,
+  format,
+  height,
 }: {
-  title?: string
   rows: Array<{ label: string; sub?: string; value: number }>
-  format: (v: number) => string
+  palette: ChartPalette
   tone: 'profit' | 'loss' | 'neutral'
-  compact?: boolean
+  format: (v: number) => string
+  height?: number
 }) {
-  return (
-    <div className="min-w-0">
-      {title && <div className="mb-2 text-[12.5px] font-medium text-secondary">{title}</div>}
-      {rows.length === 0 ? (
-        <div className="flex h-24 items-center justify-center text-[12px] text-muted">暂无数据</div>
-      ) : (
-        <div className={cn('flex flex-col', compact ? 'gap-1' : 'gap-1.5')}>
-          {rows.map((r, i) => {
-            const toneClass =
-              tone === 'profit'
-                ? profitColorClass(r.value)
-                : tone === 'loss'
-                  ? profitColorClass(r.value)
-                  : 'text-foreground'
-            return (
-              <div
-                key={`${r.label}-${i}`}
-                className="flex items-center gap-2 rounded-input border border-border/60 bg-base/30 px-2.5 py-1.5"
-              >
-                <span
-                  className={cn(
-                    'num flex h-5 w-5 shrink-0 items-center justify-center rounded text-[11px]',
-                    i < 3 ? 'bg-accent/15 text-accent' : 'bg-elevated text-muted',
-                  )}
-                >
-                  {i + 1}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-[12.5px]">
-                  {r.label}
-                  {r.sub && <span className="num ml-1.5 text-[11px] text-muted">{r.sub}</span>}
-                </span>
-                <span className={cn('num shrink-0 text-[12.5px] font-medium', toneClass)}>{format(r.value)}</span>
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
+  if (rows.length === 0) {
+    return <div className="flex h-24 items-center justify-center text-[12px] text-muted">暂无数据</div>
+  }
+  const color = tone === 'profit' ? palette.up : tone === 'loss' ? palette.down : palette.accent
+  const rev = [...rows].reverse()
+  const maxAbs = Math.max(...rows.map((r) => Math.abs(r.value)), 1)
+  const option: EChartsOption = {
+    animation: false,
+    backgroundColor: 'transparent',
+    grid: { left: 4, right: 72, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' as const },
+      backgroundColor: palette.axis,
+      borderColor: palette.axis,
+      textStyle: { color: palette.text, fontSize: 11 },
+      formatter: (params: unknown) => {
+        const arr = Array.isArray(params) ? params : [params]
+        const idx = (arr[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0
+        const r = rev[idx]
+        if (!r) return ''
+        return `${r.label}${r.sub ? ` ${r.sub}` : ''}<br/>${format(r.value)}`
+      },
+    },
+    xAxis: {
+      type: 'value' as const,
+      show: false,
+      max: maxAbs * 1.15,
+    },
+    yAxis: {
+      type: 'category' as const,
+      data: rev.map((r) => r.label),
+      axisLabel: { color: palette.text, fontSize: 11 },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        type: 'bar' as const,
+        data: rev.map((r) => Math.abs(r.value)),
+        barWidth: 12,
+        itemStyle: { color, borderRadius: [0, 4, 4, 0] },
+        label: {
+          show: true,
+          position: 'right' as const,
+          color: palette.text,
+          fontSize: 11,
+          formatter: (p: { dataIndex: number }) => format(rev[p.dataIndex]?.value ?? 0),
+        },
+      },
+    ],
+  }
+  return <EChart option={option} height={height ?? rows.length * 30 + 20} />
 }
