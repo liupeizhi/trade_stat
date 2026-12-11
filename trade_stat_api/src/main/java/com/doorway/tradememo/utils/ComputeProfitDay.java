@@ -53,8 +53,26 @@ public class ComputeProfitDay {
         List<StockQuotation> stockQuotations = stockQuotationService.getStockDayKlineByRange(code, startDay, endDay, 0);
 
         //行情放入日期映射
+        // 停牌日：东财只返回 close，open/high/low 是 "-" → null。
+        // 这种行直接参与计算会 NPE（getOpen().doubleValue()），按「当天平盘」处理：
+        // 用 close 补齐缺失字段；连 close 都没有的行视为脏数据丢弃。
         Map<String, StockQuotation> stringStockQuotationMap = new HashMap<>();
-        stockQuotations.forEach(s -> stringStockQuotationMap.put(s.getDay(), s));
+        for (StockQuotation s : stockQuotations) {
+            if (s.getDay() == null || s.getClose() == null) {
+                log.warn("股票代码：{}，{} 的行情缺少收盘价，按无行情处理", code, s.getDay());
+                continue;
+            }
+            if (s.getOpen() == null) {
+                s.setOpen(s.getClose());
+            }
+            if (s.getHigh() == null) {
+                s.setHigh(s.getClose());
+            }
+            if (s.getLow() == null) {
+                s.setLow(s.getClose());
+            }
+            stringStockQuotationMap.put(s.getDay(), s);
+        }
 
         // 交易落在「没有行情」的日期时，行情侧无法估值。早期实现是遇到当天没有行情就 continue，
         // 那一天的交易被**静默丢弃**，随后卖出就会超过持仓 → 出现负持仓 + 假亏损

@@ -371,6 +371,20 @@ public class QuotationChainService {
                 if (q.getCode() == null || q.getDay() == null) {
                     continue;
                 }
+                // 停牌日：东财只给收盘价，开/高/低是 "-"（null）。
+                // 落库前用 close 补齐，否则持仓计算读到会 NPE。
+                if (q.getClose() == null) {
+                    continue;
+                }
+                if (q.getOpen() == null) {
+                    q.setOpen(q.getClose());
+                }
+                if (q.getHigh() == null) {
+                    q.setHigh(q.getClose());
+                }
+                if (q.getLow() == null) {
+                    q.setLow(q.getClose());
+                }
                 // 同一批里可能有重复日期，先去重
                 if (!seen.add(q.getCode() + "|" + q.getDay())) {
                     continue;
