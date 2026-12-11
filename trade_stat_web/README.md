@@ -1639,3 +1639,19 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 - `profit` 来自 `stock_position_day` 按代码汇总
 - `tradeCount` / `turnover` 来自 `trade_detail` 分组统计
 - `holdDays` 复用 `HoldDaysService.getAllStockHoldDays()`
+
+## 个股分析（分析 → 个股分析）
+
+`/analysis/stock`：上方下拉只列出**已清仓过的股票**（来自 `stock_history_position` 去重，
+按最近清仓时间倒序，默认选中最近清仓的一只），切换后下方三块同步刷新：
+
+| 板块 | 内容 |
+|---|---|
+| 概览 | 清仓次数、总盈亏（各期 profit 相加）、持股总时长（各期 holdDays 相加）、交易次数 |
+| 清仓记录 | 每一轮的序号、开仓/清仓时间、时长、总支出、总收入、盈亏、收益率、评分 |
+| 交易记录 | 该股全部成交（最新在前），含方向、价格、数量、成交额、佣金/税费/过户费、所属周期 |
+
+数据全部复用现有接口，没有新增后端：
+
+- 清仓清单 / 清仓记录：`POST /position/stock_history_positions`（`code` 过滤）
+- 交易明细：`GET /trade_details/raw_query?code=...`（`total` 是字符串，取 Number）
