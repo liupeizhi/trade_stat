@@ -3,10 +3,13 @@ import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
+import { fmtMoneyComma, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Card } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { EChart } from '@/components/EChart'
+import { TreemapChart } from '@/components/TreemapChart'
+import { buildHoldPieOption } from '@/lib/chartOptions'
 import { useChartTheme, type ChartPalette } from '@/lib/colors'
 import { cn } from '@/lib/cn'
 import type { EChartsOption } from 'echarts'
@@ -50,6 +53,8 @@ export default function ProfitAnalysis() {
   const [moreOpen, setMoreOpen] = useState(false)
   /** 「查看更多」弹窗（股票前 100 条） */
   const [moreStocksOpen, setMoreStocksOpen] = useState(false)
+  /** 点击日期柱 → 查看该日/该月的明细 */
+  const [periodDetail, setPeriodDetail] = useState<{ unit: Unit; key: string } | null>(null)
 
   const dayQ = useQuery({
     queryKey: QK.profitCalendar('day', 'all'),
@@ -78,7 +83,7 @@ export default function ProfitAnalysis() {
   const periodRanks = useMemo(() => {
     const entries = Object.entries(periodMap ?? {})
       .filter(([, v]) => v !== 0)
-      .map(([k, v]) => ({ label: fmtPeriod(k, unit), value: v }))
+      .map(([k, v]) => ({ label: fmtPeriod(k, unit), value: v, rawKey: k }))
     // 盈利榜只放正数、亏损榜只放负数（年份少的时候不会把亏损年份混进盈利榜）
     const profit = entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value)
     const loss = entries.filter((e) => e.value < 0).sort((a, b) => a.value - b.value)
@@ -217,6 +222,15 @@ export default function ProfitAnalysis() {
         </>
       )}
 
+      {/* 点击日期柱 → 该期间盈亏明细 */}
+      {periodDetail && (
+        <PeriodDetailModal
+          unit={periodDetail.unit}
+          periodKey={periodDetail.key}
+          onClose={() => setPeriodDetail(null)}
+        />
+      )}
+
       {/* 查看更多：股票前 100 条 */}
       {moreStocksOpen && (
         <Modal
@@ -282,12 +296,14 @@ export default function ProfitAnalysis() {
               rows={periodRanks.profit.slice(0, 100)}
               palette={palette}
               tone="profit"
+              onBarClick={(row) => setPeriodDetail({ unit: unit as Unit, key: String(row.rawKey ?? '') })}
             />
             <RankBarColumn
               title={`亏损 Top 100（${Math.min(100, periodRanks.loss.length)}）`}
               rows={periodRanks.loss.slice(0, 100)}
               palette={palette}
               tone="loss"
+              onBarClick={(row) => setPeriodDetail({ unit: unit as Unit, key: String(row.rawKey ?? '') })}
             />
           </div>
         </Modal>
@@ -302,11 +318,13 @@ function RankBarColumn({
   rows,
   palette,
   tone,
+  onBarClick,
 }: {
   title: string
-  rows: Array<{ label: string; sub?: string; value: number }>
+  rows: Array<{ label: string; sub?: string; value: number; rawKey?: string }>
   palette: ChartPalette
   tone: 'profit' | 'loss'
+  onBarClick?: (row: { label: string; sub?: string; value: number; rawKey?: string }) => void
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -318,9 +336,166 @@ function RankBarColumn({
           tone={tone}
           format={fmtShort}
           height={Math.max(1, rows.length) * 22 + 16}
+          onBarClick={onBarClick}
         />
       </div>
     </div>
+  )
+}
+
+
+/**
+ * 某一天 / 某一个月的盈亏明细（点日期柱后弹出）。
+ *
+ * 日：和盈亏日历的日视图一致 —— 持仓市值占比饼图 + 当日盈亏热力图
+ * 月：和盈亏日历的月视图一致 —— 每只股票当月盈亏表 + 热力图
+ */
+function PeriodDetailModal({
+  unit,
+  periodKey,
+  onClose,
+}: {
+  unit: Unit
+  periodKey: string
+  onClose: () => void
+}) {
+  const codeMap = useCodeMap()
+  const palette = useChartTheme()
+
+  const range = useMemo(
+    () =>
+      unit === 'day'
+        ? { start: periodKey, end: periodKey }
+        : { start: `${periodKey}-01`, end: dayjs(`${periodKey}-01`).endOf('month').format('YYYY-MM-DD') },
+    [unit, periodKey],
+  )
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['period-detail', unit, periodKey],
+    queryFn: () => api.profitHistory(range.start, range.end),
+    enabled: !!periodKey,
+    staleTime: 60_000,
+  })
+
+  const rows = useMemo(() => Object.values(data ?? {}).flat(), [data])
+  const title = unit === 'day' ? periodKey : `${periodKey.replace('-', '年')}月`
+  const total = rows.reduce((s, r) => s + (r.dayProfit ?? 0), 0)
+
+  // 日：持仓市值占比（饼图） + 当日盈亏（热力图）
+  const holdItems = useMemo(
+    () =>
+      rows.map((r) => ({
+        name: lookupName(codeMap, r.code ?? '') || r.code || '',
+        value: (r.vol ?? 0) * (r.price ?? 0),
+      })),
+    [rows, codeMap],
+  )
+  const holdOption = useMemo(
+    () => buildHoldPieOption(holdItems, palette, { title: '当日持仓市值占比', subtext: '按持仓市值', wide: true }),
+    [holdItems, palette],
+  )
+
+  // 月：按股票汇总当月盈亏
+  const monthItems = useMemo(() => {
+    const map = new Map<string, number>()
+    rows.forEach((r) => {
+      if (!r.code) return
+      map.set(r.code, (map.get(r.code) ?? 0) + (r.dayProfit ?? 0))
+    })
+    return [...map.entries()]
+      .map(([code, value]) => ({ code, name: lookupName(codeMap, code) || code, value }))
+      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+  }, [rows, codeMap])
+  const monthTotalAbs = monthItems.reduce((s, r) => s + Math.abs(r.value), 0) || 1
+
+  // 日视图的热力图数据
+  const dayItems = useMemo(
+    () => rows.map((r) => ({ name: lookupName(codeMap, r.code ?? '') || r.code || '', value: r.dayProfit ?? 0 })),
+    [rows, codeMap],
+  )
+
+  return (
+    <Modal
+      onClose={onClose}
+      ariaLabel={`${title} 盈亏明细`}
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="w-[92vw] max-w-[1040px] rounded-dialog border border-border bg-surface p-0"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex items-baseline gap-2 text-sm font-medium">
+          {title} 盈亏明细
+          <span className="text-[12px] font-normal text-muted">
+            {unit === 'day' ? '当日盈亏' : '当月盈亏'}
+          </span>
+          <span className={cn('num font-semibold', total > 0 ? 'text-bull' : total < 0 ? 'text-bear' : 'text-muted')}>
+            {total >= 0 ? '+' : ''}
+            {fmtMoneyComma(total)}
+          </span>
+        </div>
+        <button
+          onClick={onClose}
+          aria-label="关闭"
+          className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div className="p-3">
+        {isLoading && rows.length === 0 ? (
+          <div className="flex h-40 items-center justify-center text-sm text-muted">加载中…</div>
+        ) : rows.length === 0 ? (
+          <div className="flex h-40 items-center justify-center text-sm text-muted">该期间没有持仓记录</div>
+        ) : unit === 'day' ? (
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            <div className="rounded-input border border-border bg-base/40 p-2">
+              <EChart option={holdOption} height={460} />
+            </div>
+            <div className="rounded-input border border-border bg-base/40 p-2">
+              <TreemapChart
+                items={dayItems.map((d) => ({ ...d, signed: d.value }))}
+                height={460}
+                colorBy="sign"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,460px)]">
+            <div className="max-h-[460px] overflow-y-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-border text-[12px] text-muted">
+                    <th className="py-1.5 font-medium">股票</th>
+                    <th className="py-1.5 text-right font-medium">当月盈亏</th>
+                    <th className="py-1.5 text-right font-medium">占比</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthItems.map((r) => (
+                    <tr key={r.code} className="border-b border-border/50 last:border-0">
+                      <td className="py-2 text-[13px]">{r.name}</td>
+                      <td className={cn('num py-2 text-right text-[13px]', profitColorClass(r.value))}>
+                        {fmtMoneyComma(r.value)}
+                      </td>
+                      <td className="num py-2 text-right text-[13px] text-secondary">
+                        {((Math.abs(r.value) / monthTotalAbs) * 100).toFixed(1)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="rounded-input border border-border bg-base/40 p-2">
+              <TreemapChart
+                items={monthItems.map((r) => ({ name: r.name, value: r.value, signed: r.value }))}
+                height={420}
+                colorBy="sign"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
   )
 }
 
@@ -336,12 +511,14 @@ function TopBar({
   tone,
   format,
   height,
+  onBarClick,
 }: {
-  rows: Array<{ label: string; sub?: string; value: number }>
+  rows: Array<{ label: string; sub?: string; value: number; rawKey?: string }>
   palette: ChartPalette
   tone: 'profit' | 'loss' | 'neutral'
   format: (v: number) => string
   height?: number
+  onBarClick?: (row: { label: string; sub?: string; value: number; rawKey?: string }) => void
 }) {
   if (rows.length === 0) {
     return <div className="flex h-24 items-center justify-center text-[12px] text-muted">暂无数据</div>
@@ -395,5 +572,20 @@ function TopBar({
       },
     ],
   }
-  return <EChart option={option} height={height ?? rows.length * 30 + 20} />
+  return (
+    <EChart
+      option={option}
+      height={height ?? rows.length * 30 + 20}
+      onClick={
+        onBarClick
+          ? (params) => {
+              const idx = (params as { dataIndex?: number } | undefined)?.dataIndex
+              if (idx == null) return
+              const row = rev[idx]
+              if (row) onBarClick(row)
+            }
+          : undefined
+      }
+    />
+  )
 }

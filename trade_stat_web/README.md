@@ -1627,7 +1627,7 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 
 | 板块 | 数据来源 | 说明 |
 |---|---|---|
-| 盈亏最大的日期（日/月/年） | `GET /profit/calendar`（全历史区间） | 日/月/年三个粒度切换，盈利榜只放正数、亏损榜只放负数；日/月 有「查看更多」弹窗，各取前 100 条（横向柱状图） |
+| 盈亏最大的日期（日/月/年） | `GET /profit/calendar`（全历史区间） | 日/月/年三个粒度切换，盈利榜只放正数、亏损榜只放负数；日/月 有「查看更多」弹窗，各取前 100 条（横向柱状图），点柱子可下钻该日/该月的盈亏明细 |
 | 盈亏最大的股票 | 同上 + `/profit/stock_stats` | 累计盈亏（`sum(day_profit)`）排序；「查看更多」弹窗各取前 100 条（横向柱状图） |
 | 操作次数最多 | `/profit/stock_stats` | `count(*)` per code |
 | 持股时长最长 | `/profit/stock_stats` | 历次清仓周期持天数之和 + 当前持仓天数 |
