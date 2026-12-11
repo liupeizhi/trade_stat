@@ -365,12 +365,19 @@ function pieLegend(p: ChartPalette) {
  *
  * 历史持仓页用「当日持仓比例分布」，当前持仓页用「当前仓位占比」。
  */
+export interface HoldPieOptions {
+  title?: string
+  subtext?: string
+  /** 宽面板（最大化/拖宽）：饼图居中并放大 */
+  wide?: boolean
+}
+
 export function buildHoldPieOption(
   data: Array<{ name: string; value: number }>,
   p: ChartPalette,
-  title = '当日持仓比例分布',
-  subtext = '按持仓市值',
+  opts: HoldPieOptions = {},
 ): EChartsOption {
+  const { title = '当日持仓比例分布', subtext = '按持仓市值', wide = false } = opts
   const list = data
     .filter((d) => d.value > 0)
     .sort((a, b) => b.value - a.value)
@@ -401,9 +408,9 @@ export function buildHoldPieOption(
       {
         name: '持仓市值',
         type: 'pie',
-        // 饼图尽量撑满可用高度（右侧要留图例）
-        radius: '66%',
-        center: ['34%', '55%'],
+        // 窄面板右侧要留图例，饼靠左；宽面板放大并居中
+        radius: wide ? '82%' : '66%',
+        center: wide ? ['50%', '52%'] : ['34%', '55%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
         // 平时不画引线和标签（饼图本来就小，标签会糊成一团），

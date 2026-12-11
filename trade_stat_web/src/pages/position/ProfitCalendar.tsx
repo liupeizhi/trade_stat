@@ -7,7 +7,10 @@ import { QK } from '@/lib/queryKeys'
 import { fmtMoney, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Card } from '@/components/ui'
+import { EChart } from '@/components/EChart'
 import { TreemapChart } from '@/components/TreemapChart'
+import { useChartTheme } from '@/lib/colors'
+import { buildHoldPieOption } from '@/lib/chartOptions'
 import { cn } from '@/lib/cn'
 
 type Tab = 'day' | 'month' | 'year'
@@ -36,6 +39,7 @@ type DayPosition = ProfitDayStat & { code: string }
  */
 export default function ProfitCalendarPage() {
   const codeMap = useCodeMap()
+  const palette = useChartTheme()
   const today = dayjs()
   const [tab, setTab] = useState<Tab>('day')
   const [cursor, setCursor] = useState<Dayjs>(dayjs())
@@ -128,15 +132,19 @@ export default function ProfitCalendarPage() {
   })
   const detailRows = (detailQuery.data?.[selected] ?? []) as DayPosition[]
 
-  // 当天盈亏热力图数据：面积按 |当日盈亏| 比例，红=盈利 绿=亏损
-  const heatItems = useMemo(
+  // 当天持仓市值占比（饼图）；已清仓（0 股）的没有市值，自动被过滤
+  const holdPieData = useMemo(
     () =>
       detailRows.map((p) => ({
         name: lookupName(codeMap, p.code) || p.code,
-        value: p.dayProfit ?? 0,
-        signed: p.dayProfit ?? 0,
+        value: (p.vol ?? 0) * (p.price ?? 0),
       })),
     [detailRows, codeMap],
+  )
+  const dayPieWide = maximized === 'pie' || (!maximized && splitPct <= 50)
+  const holdPieOption = useMemo(
+    () => buildHoldPieOption(holdPieData, palette, { title: '当日持仓市值占比', subtext: '按持仓市值', wide: dayPieWide }),
+    [holdPieData, palette, dayPieWide],
   )
 
   // 年份下拉：数据里出现过的年份 + 今年，升序
@@ -477,7 +485,7 @@ export default function ProfitCalendarPage() {
                   </button>
                   <button
                     onClick={() => setMaximized((m) => (m === 'pie' ? null : 'pie'))}
-                    title={maximized === 'pie' ? '还原热力图' : '热力图最大化'}
+                    title={maximized === 'pie' ? '还原饼图' : '饼图最大化'}
                     className={cn(
                       'inline-flex items-center gap-1 rounded-btn border px-1.5 py-0.5 text-[11.5px] transition-colors',
                       maximized === 'pie'
@@ -486,7 +494,7 @@ export default function ProfitCalendarPage() {
                     )}
                   >
                     {maximized === 'pie' ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                    热力
+                    饼图
                   </button>
                 </div>
               </div>
@@ -561,7 +569,7 @@ export default function ProfitCalendarPage() {
                   </div>
                 )}
 
-                {/* 当日盈亏热力图 */}
+                {/* 当日持仓市值占比 */}
                 {maximized !== 'table' && (
                   <div
                     className={cn(
@@ -569,8 +577,8 @@ export default function ProfitCalendarPage() {
                       !maximized && 'xl:pl-3',
                     )}
                   >
-                    <TreemapChart
-                      items={heatItems}
+                    <EChart
+                      option={holdPieOption}
                       height={maximized === 'pie' ? 'calc(100vh - 320px)' : 420}
                     />
                   </div>

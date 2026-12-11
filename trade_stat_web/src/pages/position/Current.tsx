@@ -235,7 +235,11 @@ export default function Current() {
   )
 
   const holdPieOption = useMemo(
-    () => buildHoldPieOption(holdPieData, palette, '当前仓位占比', '按持仓市值'),
+    () =>
+      buildHoldPieOption(holdPieData, palette, {
+        title: '当前仓位占比',
+        subtext: '按持仓市值',
+      }),
     [holdPieData, palette],
   )
 
