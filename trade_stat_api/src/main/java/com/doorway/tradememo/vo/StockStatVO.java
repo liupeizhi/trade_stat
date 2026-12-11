@@ -21,4 +21,13 @@ public class StockStatVO {
 
     /** 累计持股天数（历次持仓天数之和 + 当前持仓天数） */
     private int holdDays;
+
+    /** 佣金合计 */
+    private double commission;
+
+    /** 印花税合计（仅卖出收取） */
+    private double tax;
+
+    /** 交易费用合计（佣金 + 印花税 + 过户费） */
+    private double fees;
 }

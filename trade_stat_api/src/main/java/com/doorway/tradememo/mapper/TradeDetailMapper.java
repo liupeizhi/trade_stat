@@ -60,7 +60,10 @@ public interface TradeDetailMapper extends BaseMapper<TradeDetail, String> {
     /** 每只股票的成交笔数与买卖流水（盈亏分析页） */
     @Select("select code, count(1) as cnt, "
             + "sum(case when opt=1 then vol*price else 0 end) as buy_amt, "
-            + "sum(case when opt=0 then vol*price else 0 end) as sell_amt "
+            + "sum(case when opt=0 then vol*price else 0 end) as sell_amt, "
+            + "sum(ifnull(commission,0)) as commission, "
+            + "sum(ifnull(tax,0)) as tax, "
+            + "sum(ifnull(commission,0)+ifnull(tax,0)+ifnull(trans_fee,0)) as fees "
             + "from trade_detail group by code")
     List<Map<String,Object>> getStockTradeStats();
 

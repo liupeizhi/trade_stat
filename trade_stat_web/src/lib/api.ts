@@ -257,6 +257,12 @@ export interface StockStat {
   turnover: number
   /** 累计持股天数 */
   holdDays: number
+  /** 佣金合计 */
+  commission: number
+  /** 印花税合计（仅卖出） */
+  tax: number
+  /** 交易费用合计（佣金 + 印花税 + 过户费） */
+  fees: number
 }
 
 export interface TradeScoreStats {

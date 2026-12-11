@@ -1648,10 +1648,11 @@ ESC/失焦收起），候选只包含**已清仓过的股票**（来自 `stock_h
 
 | 板块 | 内容 |
 |---|---|
-| 概览 | 清仓次数、总盈亏（各期 profit 相加）、持股总时长（各期 holdDays 相加）、交易次数 |
+| 概览 | 清仓次数、总盈亏（各期 profit 相加）、持股总时长（各期 holdDays 相加）、交易次数、总印花税、佣金费用 |
 | 清仓记录 | 每一轮的序号、开仓/清仓时间、时长、总支出、总收入、盈亏、收益率、评分；行尾「操作记录」弹出该轮成交明细（时间倒序），「查看K线」弹出该轮 K 线（带建仓/清仓标记） |
 
 数据全部复用现有接口，没有新增后端：
 
 - 清仓清单 / 清仓记录：`POST /position/stock_history_positions`（`code` 过滤）
 - 交易明细：`GET /trade_details/raw_query?code=...`（`total` 是字符串，取 Number）
+- 印花税 / 佣金：`GET /profit/stock_stats` 里按股票汇总的 `tax` / `commission`

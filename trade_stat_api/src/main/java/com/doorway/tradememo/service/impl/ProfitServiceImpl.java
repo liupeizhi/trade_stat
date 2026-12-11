@@ -132,6 +132,9 @@ public class ProfitServiceImpl implements IProfitService {
             double buy = row.get("buy_amt") == null ? 0 : Double.parseDouble(row.get("buy_amt").toString());
             double sell = row.get("sell_amt") == null ? 0 : Double.parseDouble(row.get("sell_amt").toString());
             vo.setTurnover(buy + sell);
+            vo.setCommission(row.get("commission") == null ? 0 : Double.parseDouble(row.get("commission").toString()));
+            vo.setTax(row.get("tax") == null ? 0 : Double.parseDouble(row.get("tax").toString()));
+            vo.setFees(row.get("fees") == null ? 0 : Double.parseDouble(row.get("fees").toString()));
             stats.put(code, vo);
         }
         // 持仓天数 / 盈亏可能来自没有成交的代码（理论上不会），统一补进去

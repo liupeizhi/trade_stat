@@ -418,6 +418,13 @@ function StockDetailModal({
   const totalProfit = clears.reduce((s, c) => s + (c.profit ?? 0), 0)
   const holdDays = clears.reduce((s, c) => s + (c.holdDays ?? 0), 0)
 
+  const statsQuery = useQuery({
+    queryKey: QK.stockStats,
+    queryFn: api.stockStats,
+    staleTime: 60_000,
+  })
+  const stat = (statsQuery.data ?? []).find((s) => s.code === code)
+
   return (
     <Modal
       onClose={onClose}
@@ -441,11 +448,13 @@ function StockDetailModal({
       </div>
 
       <div className="p-4">
-        <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           <MiniStat label="清仓次数" value={`${clears.length} 次`} />
           <MiniStat label="总盈亏" value={fmtMoneyComma(totalProfit)} tone={totalProfit} />
           <MiniStat label="持股总时长" value={`${holdDays} 天`} />
           <MiniStat label="交易次数" value={`${tradeCount} 次`} />
+          <MiniStat label="总印花税" value={stat ? fmtMoneyComma(stat.tax) : '—'} />
+          <MiniStat label="佣金费用" value={stat ? fmtMoneyComma(stat.commission) : '—'} />
         </div>
 
         {isLoading && clears.length === 0 ? (

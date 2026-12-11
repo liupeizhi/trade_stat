@@ -85,6 +85,18 @@ export default function StockAnalysis() {
     staleTime: 60_000,
   })
 
+  // 交易费用 / 佣金：来自 /profit/stock_stats（一次拉全量，缓存 60 秒）
+  const statsQuery = useQuery({
+    queryKey: QK.stockStats,
+    queryFn: api.stockStats,
+    enabled: !!code,
+    staleTime: 60_000,
+  })
+  const stockStat = useMemo(
+    () => (statsQuery.data ?? []).find((s) => s.code === code),
+    [statsQuery.data, code],
+  )
+
   const stats = useMemo(() => {
     const totalProfit = clears.reduce((s, c) => s + (c.profit ?? 0), 0)
     const holdDays = clears.reduce((s, c) => s + (c.holdDays ?? 0), 0)
@@ -186,7 +198,7 @@ export default function StockAnalysis() {
       ) : (
         <>
           {/* 概览 */}
-          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <Metric label="清仓次数" value={`${stats.clears} 次`} />
             <Metric
               label="总盈亏"
@@ -195,6 +207,8 @@ export default function StockAnalysis() {
             />
             <Metric label="持股总时长" value={`${stats.holdDays} 天`} />
             <Metric label="交易次数" value={`${stats.tradeCount} 次`} />
+            <Metric label="总印花税" value={stockStat ? fmtMoneyComma(stockStat.tax) : '—'} />
+            <Metric label="佣金费用" value={stockStat ? fmtMoneyComma(stockStat.commission) : '—'} />
           </div>
 
           {/* 清仓记录 */}
