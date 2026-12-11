@@ -1588,3 +1588,6 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
   （`buildProfitPieOption`，扇区按 |当日盈亏|，红=盈利、绿=亏损）
 - 表格和饼图之间的竖条可以**拖拽调宽度**（35%~80%），比例记在
   `localStorage['trade-stat:calendar-split']`，双击分隔条恢复默认 62%
+- 卡片右上角有 **「表格 / 饼图」最大化**按钮：点一下只显示该面板并铺满内容区，
+  再点还原；最大化只占内容区（`min-h-[calc(100vh-260px)]`），**不会盖住左侧菜单**；
+  切换到月/年视图会自动取消最大化

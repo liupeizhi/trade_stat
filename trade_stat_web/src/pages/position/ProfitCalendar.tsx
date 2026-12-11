@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs, { type Dayjs } from 'dayjs'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2 } from 'lucide-react'
 import { api, type ProfitDayStat } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, profitColorClass } from '@/lib/format'
@@ -43,6 +43,9 @@ export default function ProfitCalendarPage() {
   const [tab, setTab] = useState<Tab>('day')
   const [cursor, setCursor] = useState<Dayjs>(dayjs())
   const [selected, setSelected] = useState(dayjs().format('YYYY-MM-DD'))
+
+  /** 最大化：null=并排 | 'table'=只看表格 | 'pie'=只看饼图（都在内容区内，不盖左侧菜单） */
+  const [maximized, setMaximized] = useState<null | 'table' | 'pie'>(null)
 
   // 明细表 / 饼图 的宽度比例（可拖拽调整，记忆在 localStorage）
   const SPLIT_KEY = 'trade-stat:calendar-split'
@@ -207,6 +210,10 @@ export default function ProfitCalendarPage() {
     return { total, profitYears, lossYears, years }
   }, [yearData])
 
+  useEffect(() => {
+    if (tab !== 'day') setMaximized(null)
+  }, [tab])
+
   const step = (n: number) => {
     setCursor((c) => (tab === 'month' ? c.add(n, 'year') : c.add(n, 'month')))
   }
@@ -325,7 +332,7 @@ export default function ProfitCalendarPage() {
       {/* ===== 日视图：月历 ===== */}
       {tab === 'day' && (
         <>
-          <Card className="p-3">
+          {!maximized && <Card className="p-3">
             <div className="mb-1 grid grid-cols-5 gap-1">
               {WEEKDAYS.map((w) => (
                 <div key={w} className="py-1 text-center text-[11.5px] text-muted">
@@ -401,17 +408,48 @@ export default function ProfitCalendarPage() {
                 )
               })}
             </div>
-          </Card>
+          </Card>}
 
           {/* 当天明细 */}
-          <Card className="p-4">
-            <div className="mb-3 flex items-center justify-between">
+          <Card className={cn('p-4', maximized && 'min-h-[calc(100vh-260px)]')}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-medium">{selected} 持仓盈亏</div>
-              <div className="text-[12px]">
-                <span className="text-muted">当日盈亏 </span>
-                <span className={cn('num font-medium', profitColorClass(dayData[selected]))}>
-                  {fmtMoney(dayData[selected] ?? 0)}
-                </span>
+              <div className="flex items-center gap-3">
+                <div className="text-[12px]">
+                  <span className="text-muted">当日盈亏 </span>
+                  <span className={cn('num font-medium', profitColorClass(dayData[selected]))}>
+                    {fmtMoney(dayData[selected] ?? 0)}
+                  </span>
+                </div>
+                {/* 最大化：只把这块面板铺满内容区，不盖左侧菜单 */}
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setMaximized((m) => (m === 'table' ? null : 'table'))}
+                    title={maximized === 'table' ? '还原表格' : '表格最大化'}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-btn border px-1.5 py-0.5 text-[11.5px] transition-colors',
+                      maximized === 'table'
+                        ? 'border-accent/40 bg-accent/10 text-accent'
+                        : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+                    )}
+                  >
+                    {maximized === 'table' ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                    表格
+                  </button>
+                  <button
+                    onClick={() => setMaximized((m) => (m === 'pie' ? null : 'pie'))}
+                    title={maximized === 'pie' ? '还原饼图' : '饼图最大化'}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-btn border px-1.5 py-0.5 text-[11.5px] transition-colors',
+                      maximized === 'pie'
+                        ? 'border-accent/40 bg-accent/10 text-accent'
+                        : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+                    )}
+                  >
+                    {maximized === 'pie' ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                    饼图
+                  </button>
+                </div>
               </div>
             </div>
             {detailQuery.isFetching && detailRows.length === 0 ? (
@@ -421,10 +459,19 @@ export default function ProfitCalendarPage() {
             ) : (
               <div
                 ref={splitRef}
-                className="flex flex-col gap-4 xl:grid xl:items-start xl:gap-0"
-                style={{ gridTemplateColumns: `${splitPct}% 8px minmax(0, 1fr)` }}
+                className={cn(
+                  'flex flex-col gap-4',
+                  !maximized && 'xl:grid xl:items-start xl:gap-0',
+                )}
+                style={maximized ? undefined : { gridTemplateColumns: `${splitPct}% 8px minmax(0, 1fr)` }}
               >
-                <div className="min-h-0 overflow-y-auto xl:max-h-[420px] xl:pr-3">
+                {maximized !== 'pie' && (
+                <div
+                  className={cn(
+                    'min-h-0 overflow-y-auto',
+                    maximized === 'table' ? 'max-h-[calc(100vh-340px)]' : 'xl:max-h-[420px] xl:pr-3',
+                  )}
+                >
                 <table className="w-full text-left">
                   <thead>
                     <tr className="border-b border-border text-[12px] text-muted">
@@ -459,23 +506,36 @@ export default function ProfitCalendarPage() {
                   </tbody>
                 </table>
                 </div>
+                )}
 
                 {/* 拖拽分隔条：调表格/饼图宽度（双击恢复默认） */}
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  title="拖拽调整宽度（双击恢复默认）"
-                  onMouseDown={startDrag}
-                  onDoubleClick={() => setSplitPct(DEFAULT_SPLIT)}
-                  className="group hidden cursor-col-resize select-none items-center justify-center xl:flex"
-                >
-                  <div className="h-full min-h-[260px] w-[3px] rounded-full bg-border transition-colors group-hover:bg-accent/60" />
-                </div>
+                {!maximized && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    title="拖拽调整宽度（双击恢复默认）"
+                    onMouseDown={startDrag}
+                    onDoubleClick={() => setSplitPct(DEFAULT_SPLIT)}
+                    className="group hidden cursor-col-resize select-none items-center justify-center xl:flex"
+                  >
+                    <div className="h-full min-h-[260px] w-[3px] rounded-full bg-border transition-colors group-hover:bg-accent/60" />
+                  </div>
+                )}
 
                 {/* 当日盈亏分布 */}
-                <div className="min-w-0 rounded-input border border-border bg-base/40 p-2 xl:pl-3">
-                  <EChart option={profitPieOption} height={300} />
-                </div>
+                {maximized !== 'table' && (
+                  <div
+                    className={cn(
+                      'min-w-0 rounded-input border border-border bg-base/40 p-2',
+                      !maximized && 'xl:pl-3',
+                    )}
+                  >
+                    <EChart
+                      option={profitPieOption}
+                      height={maximized === 'pie' ? 'calc(100vh - 360px)' : 300}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </Card>
