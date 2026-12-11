@@ -167,11 +167,25 @@ export default function ProfitAnalysis() {
             <div className="grid grid-cols-1 gap-4 p-4 pt-2 xl:grid-cols-2">
               <div>
                 <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
-                <TopBar rows={periodRanks.profit.slice(0, TOP_N)} palette={palette} tone="profit" format={fmtShort} height={330} />
+                <TopBar
+                  rows={periodRanks.profit.slice(0, TOP_N)}
+                  palette={palette}
+                  tone="profit"
+                  format={fmtShort}
+                  height={330}
+                  onBarClick={(row) => setPeriodDetail({ unit, key: String(row.rawKey ?? '') })}
+                />
               </div>
               <div>
                 <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
-                <TopBar rows={periodRanks.loss.slice(0, TOP_N)} palette={palette} tone="loss" format={fmtShort} height={330} />
+                <TopBar
+                  rows={periodRanks.loss.slice(0, TOP_N)}
+                  palette={palette}
+                  tone="loss"
+                  format={fmtShort}
+                  height={330}
+                  onBarClick={(row) => setPeriodDetail({ unit, key: String(row.rawKey ?? '') })}
+                />
               </div>
             </div>
           </Card>
@@ -348,7 +362,7 @@ function RankBarColumn({
  * 某一天 / 某一个月的盈亏明细（点日期柱后弹出）。
  *
  * 日：和盈亏日历的日视图一致 —— 持仓市值占比饼图 + 当日盈亏热力图
- * 月：和盈亏日历的月视图一致 —— 每只股票当月盈亏表 + 热力图
+ * 月/年：每只股票当月/当年盈亏表 + 热力图（与月/年视图一致）
  */
 function PeriodDetailModal({
   unit,
@@ -362,13 +376,11 @@ function PeriodDetailModal({
   const codeMap = useCodeMap()
   const palette = useChartTheme()
 
-  const range = useMemo(
-    () =>
-      unit === 'day'
-        ? { start: periodKey, end: periodKey }
-        : { start: `${periodKey}-01`, end: dayjs(`${periodKey}-01`).endOf('month').format('YYYY-MM-DD') },
-    [unit, periodKey],
-  )
+  const range = useMemo(() => {
+    if (unit === 'day') return { start: periodKey, end: periodKey }
+    if (unit === 'year') return { start: `${periodKey}-01-01`, end: `${periodKey}-12-31` }
+    return { start: `${periodKey}-01`, end: dayjs(`${periodKey}-01`).endOf('month').format('YYYY-MM-DD') }
+  }, [unit, periodKey])
 
   const { data, isLoading } = useQuery({
     queryKey: ['period-detail', unit, periodKey],
@@ -378,7 +390,7 @@ function PeriodDetailModal({
   })
 
   const rows = useMemo(() => Object.values(data ?? {}).flat(), [data])
-  const title = unit === 'day' ? periodKey : `${periodKey.replace('-', '年')}月`
+  const title = unit === 'day' ? periodKey : unit === 'month' ? `${periodKey.replace('-', '年')}月` : `${periodKey}年`
   const total = rows.reduce((s, r) => s + (r.dayProfit ?? 0), 0)
 
   // 日：持仓市值占比（饼图） + 当日盈亏（热力图）
@@ -395,7 +407,7 @@ function PeriodDetailModal({
     [holdItems, palette],
   )
 
-  // 月：按股票汇总当月盈亏
+  // 月/年：按股票汇总当期盈亏
   const monthItems = useMemo(() => {
     const map = new Map<string, number>()
     rows.forEach((r) => {
@@ -425,7 +437,7 @@ function PeriodDetailModal({
         <div className="flex items-baseline gap-2 text-sm font-medium">
           {title} 盈亏明细
           <span className="text-[12px] font-normal text-muted">
-            {unit === 'day' ? '当日盈亏' : '当月盈亏'}
+            {unit === 'day' ? '当日盈亏' : unit === 'month' ? '当月盈亏' : '当年盈亏'}
           </span>
           <span className={cn('num font-semibold', total > 0 ? 'text-bull' : total < 0 ? 'text-bear' : 'text-muted')}>
             {total >= 0 ? '+' : ''}
@@ -466,7 +478,9 @@ function PeriodDetailModal({
                 <thead>
                   <tr className="border-b border-border text-[12px] text-muted">
                     <th className="py-1.5 font-medium">股票</th>
-                    <th className="py-1.5 text-right font-medium">当月盈亏</th>
+                    <th className="py-1.5 text-right font-medium">
+                      {unit === 'year' ? '当年盈亏' : '当月盈亏'}
+                    </th>
                     <th className="py-1.5 text-right font-medium">占比</th>
                   </tr>
                 </thead>
