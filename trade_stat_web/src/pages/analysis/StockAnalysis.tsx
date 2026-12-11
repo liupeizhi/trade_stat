@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { api, type HistoryPosition, type TradeDetail } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
+import { Search } from 'lucide-react'
 import { Card } from '@/components/ui'
 import { cn } from '@/lib/cn'
 
@@ -19,6 +20,10 @@ import { cn } from '@/lib/cn'
 export default function StockAnalysis() {
   const codeMap = useCodeMap()
   const [code, setCode] = useState('')
+  /** 下拉搜索：输入代码或名称过滤，失焦自动收起 */
+  const [query, setQuery] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerRef = useRef<HTMLDivElement>(null)
 
   // 已清仓股票清单：拉一次全部清仓记录，按代码去重（保留最近一次清仓时间用于排序）
   const clearedQuery = useQuery({
@@ -84,22 +89,83 @@ export default function StockAnalysis() {
 
   const selectedName = code ? lookupName(codeMap, code) || code : ''
 
+  const filteredStocks = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return clearedStocks
+    return clearedStocks.filter((s) => {
+      const name = (lookupName(codeMap, s.code) || '').toLowerCase()
+      return s.code.includes(q) || name.includes(q)
+    })
+  }, [clearedStocks, query, codeMap])
+
+  const pickStock = (c: string) => {
+    setCode(c)
+    setQuery('')
+    setPickerOpen(false)
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-lg font-semibold">个股分析</h1>
-        <select
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          className="min-w-[220px] rounded-btn border border-border bg-surface px-2.5 py-1.5 text-[13px] text-foreground"
-        >
-          {clearedStocks.length === 0 && <option value="">暂无已清仓股票</option>}
-          {clearedStocks.map((s) => (
-            <option key={s.code} value={s.code}>
-              {(lookupName(codeMap, s.code) || s.code) + ' ' + s.code}
-            </option>
-          ))}
-        </select>
+        <div ref={pickerRef} className="relative w-[280px]">
+          <div className="flex h-8 items-center gap-2 rounded-input border border-border bg-elevated px-2.5 transition-colors focus-within:border-accent">
+            <Search size={13} className="shrink-0 text-muted" />
+            <input
+              value={pickerOpen ? query : code ? `${lookupName(codeMap, code) || code} ${code}` : ''}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setPickerOpen(true)
+              }}
+              onFocus={() => {
+                setQuery('')
+                setPickerOpen(true)
+              }}
+              onBlur={() => window.setTimeout(() => setPickerOpen(false), 160)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setPickerOpen(false)
+                  ;(e.target as HTMLInputElement).blur()
+                }
+                if (e.key === 'Enter' && filteredStocks.length > 0) {
+                  pickStock(filteredStocks[0].code)
+                  ;(e.target as HTMLInputElement).blur()
+                }
+              }}
+              placeholder="输入代码或名称搜索已清仓股票"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted"
+            />
+          </div>
+
+          {pickerOpen && (
+            <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-card border border-border bg-surface shadow-xl">
+              <div className="max-h-72 overflow-y-auto py-1">
+                {filteredStocks.length === 0 ? (
+                  <div className="px-3 py-2 text-[12px] text-muted">
+                    {clearedStocks.length === 0 ? '暂无已清仓股票' : '无匹配标的'}
+                  </div>
+                ) : (
+                  filteredStocks.map((s) => (
+                    <button
+                      key={s.code}
+                      onMouseDown={() => {
+                        pickStock(s.code)
+                        ;(document.activeElement as HTMLElement | null)?.blur()
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors hover:bg-elevated',
+                        code === s.code && 'bg-accent/10',
+                      )}
+                    >
+                      <span className="num w-14 shrink-0 text-secondary">{s.code}</span>
+                      <span className="truncate">{lookupName(codeMap, s.code) || s.code}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {!code ? (

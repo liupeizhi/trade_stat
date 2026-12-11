@@ -1642,7 +1642,8 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 
 ## 个股分析（分析 → 个股分析）
 
-`/analysis/stock`：上方下拉只列出**已清仓过的股票**（来自 `stock_history_position` 去重，
+`/analysis/stock`：上方是**可输入的搜索框**（输入代码或名称过滤，回车选第一条，
+ESC/失焦收起），候选只包含**已清仓过的股票**（来自 `stock_history_position` 去重，
 按最近清仓时间倒序，默认选中最近清仓的一只），切换后下方三块同步刷新：
 
 | 板块 | 内容 |
