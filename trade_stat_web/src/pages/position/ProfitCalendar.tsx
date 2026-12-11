@@ -7,7 +7,7 @@ import { QK } from '@/lib/queryKeys'
 import { fmtMoney, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Card } from '@/components/ui'
-import { ProfitHeatmap } from '@/components/ProfitHeatmap'
+import { TreemapChart } from '@/components/TreemapChart'
 import { cn } from '@/lib/cn'
 
 type Tab = 'day' | 'month' | 'year'
@@ -127,13 +127,13 @@ export default function ProfitCalendarPage() {
   })
   const detailRows = (detailQuery.data?.[selected] ?? []) as DayPosition[]
 
-  // 当天盈亏热力图数据（颜色按 |盈亏| 深浅，红=盈利 绿=亏损）
+  // 当天盈亏热力图数据：面积按 |当日盈亏| 比例，红=盈利 绿=亏损
   const heatItems = useMemo(
     () =>
       detailRows.map((p) => ({
-        code: p.code,
         name: lookupName(codeMap, p.code) || p.code,
         value: p.dayProfit ?? 0,
+        signed: p.dayProfit ?? 0,
       })),
     [detailRows, codeMap],
   )
@@ -524,9 +524,9 @@ export default function ProfitCalendarPage() {
                       !maximized && 'xl:pl-3',
                     )}
                   >
-                    <ProfitHeatmap
+                    <TreemapChart
                       items={heatItems}
-                      className={maximized === 'pie' ? 'h-[calc(100vh-320px)]' : 'h-[420px]'}
+                      height={maximized === 'pie' ? 'calc(100vh - 320px)' : 420}
                     />
                   </div>
                 )}

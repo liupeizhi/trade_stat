@@ -18,8 +18,9 @@ import { AlertDialog } from '@/components/AlertDialog'
 import { toast } from '@/components/Toast'
 import { loadAlerts, saveAlerts, evaluateAlerts, fireNotification, type AlertMap } from '@/lib/alerts'
 import { EChart } from '@/components/EChart'
+import { TreemapChart } from '@/components/TreemapChart'
 import { useChartTheme } from '@/lib/colors'
-import { buildHoldPieOption, buildIntradayProfitOption, buildProfitPieOption } from '@/lib/chartOptions'
+import { buildHoldPieOption, buildIntradayProfitOption } from '@/lib/chartOptions'
 
 /** 派生字段：市值 / 盈亏金额 / 盈亏比例 / 持仓天数 */
 type Row = Position & {
@@ -238,14 +239,6 @@ export default function Current() {
     [holdPieData, palette],
   )
 
-  const profitPieOption = useMemo(
-    () =>
-      buildProfitPieOption(profitPieData, palette, {
-        title: '当前盈亏占比',
-        subtext: '扇区按|盈亏|，红=盈利 绿=亏损',
-      }),
-    [profitPieData, palette],
-  )
 
   // ===== 提醒检查：每次行情刷新后比对一次 =====
   const priceMap = intraday?.prices
@@ -682,7 +675,13 @@ export default function Current() {
             <EChart option={holdPieOption} height={220} />
           </div>
           <div className="rounded-card border border-border bg-surface p-2">
-            <EChart option={profitPieOption} height={220} />
+            <TreemapChart
+              items={profitPieData.map((d) => ({ ...d, signed: d.value }))}
+              height={220}
+              title="当前盈亏占比"
+              subtext="面积按|盈亏|，红=盈利 绿=亏损"
+              colorBy="sign"
+            />
           </div>
         </div>
       )}

@@ -6,9 +6,7 @@ import { fmtMoney, profitColorClass, profitDotClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { DatePicker } from '@/components/DatePicker'
 import { Card } from '@/components/ui'
-import { EChart } from '@/components/EChart'
-import { useChartTheme } from '@/lib/colors'
-import { buildHoldPieOption, buildProfitPieOption } from '@/lib/chartOptions'
+import { TreemapChart } from '@/components/TreemapChart'
 
 /** 后端 profit/history 每条明细的字段（与 ProfitDayStat 同构，code/day 在此接口有值） */
 type DayPosition = ProfitDayStat & { code: string }
@@ -100,7 +98,6 @@ export default function Timeline() {
     [selectedPositions],
   )
 
-  const palette = useChartTheme()
 
   /** 当日持仓比例分布：按市值 */
   const holdPieData = useMemo(
@@ -122,14 +119,6 @@ export default function Timeline() {
     [selectedPositions, codeMap],
   )
 
-  const holdPieOption = useMemo(
-    () => buildHoldPieOption(holdPieData, palette),
-    [holdPieData, palette],
-  )
-  const profitPieOption = useMemo(
-    () => buildProfitPieOption(profitPieData, palette),
-    [profitPieData, palette],
-  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -203,10 +192,22 @@ export default function Timeline() {
               {/* 两个并排饼图：持仓比例 / 盈亏比例 */}
               <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
                 <div className="rounded-input border border-border bg-base/40 p-2">
-                  <EChart option={holdPieOption} height={260} />
+                  <TreemapChart
+                    items={holdPieData}
+                    height={260}
+                    title="当日持仓比例分布"
+                    subtext="面积按持仓市值"
+                    colorBy="series"
+                  />
                 </div>
                 <div className="rounded-input border border-border bg-base/40 p-2">
-                  <EChart option={profitPieOption} height={260} />
+                  <TreemapChart
+                    items={profitPieData.map((d) => ({ ...d, signed: d.value }))}
+                    height={260}
+                    title="当日盈亏分布"
+                    subtext="面积按|盈亏|，红=盈利 绿=亏损"
+                    colorBy="sign"
+                  />
                 </div>
               </div>
 

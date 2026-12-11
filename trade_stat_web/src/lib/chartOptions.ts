@@ -426,6 +426,108 @@ export function buildHoldPieOption(
  * 饼图不能画负值，所以扇区大小取|盈亏|，颜色区分盈利（红）/亏损（绿），
  * tooltip 里显示带符号的真实金额。
  */
+export interface TreemapItem {
+  name: string
+  /** 决定方块面积的值（取绝对值） */
+  value: number
+  /** 带符号的金额，用于颜色与 tooltip（不传则用 value） */
+  signed?: number
+}
+
+export interface TreemapOptions {
+  title?: string
+  subtext?: string
+  /** sign=红盈绿亏（盈亏图）；series=按调色板（持仓占比） */
+  colorBy?: 'sign' | 'series'
+}
+
+const fmtAmount = (v: number) => {
+  const abs = Math.abs(v)
+  const sign = v >= 0 ? '+' : '-'
+  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`
+  if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(2)}万`
+  return `${sign}${abs.toFixed(0)}`
+}
+
+/**
+ * 盈亏热力图（treemap）：面积 ∝ |value|，正方形/长方形自动铺满容器。
+ *
+ * 盈亏图用红（盈利）/绿（亏损）；持仓占比图用调色板区分个股。
+ * 用 ECharts treemap 而不是 CSS grid，是为了让面积严格按数值比例分配，
+ * 同时随容器宽高自动重排。
+ */
+export function buildTreemapOption(
+  data: TreemapItem[],
+  p: ChartPalette,
+  opts: TreemapOptions = {},
+): EChartsOption {
+  const { title, subtext, colorBy = 'sign' } = opts
+  const list = data
+    .filter((d) => Math.abs(d.value) > 0.005)
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+  const total = list.reduce((s, d) => s + Math.abs(d.value), 0) || 1
+
+  return {
+    animation: false,
+    backgroundColor: 'transparent',
+    title: title
+      ? {
+          text: title,
+          subtext,
+          left: 'center',
+          top: 0,
+          textStyle: { color: p.text, fontSize: 12, fontWeight: 'normal' },
+          subtextStyle: { color: p.text, fontSize: 10 },
+        }
+      : undefined,
+    tooltip: {
+      trigger: 'item',
+      formatter: (params: unknown) => {
+        const q = params as { name?: string; data?: { signed?: number; value?: number } }
+        const signed = q.data?.signed ?? q.data?.value ?? 0
+        const pct = ((Math.abs(q.data?.value ?? 0) / total) * 100).toFixed(1)
+        return `${q.name ?? ''}<br/>${signed >= 0 ? '+' : ''}${signed.toFixed(2)}（${pct}%）`
+      },
+      ...baseTooltip(p),
+    },
+    series: [
+      {
+        type: 'treemap',
+        top: title ? 38 : 2,
+        left: 2,
+        right: 2,
+        bottom: 2,
+        roam: false,
+        nodeClick: false,
+        breadcrumb: { show: false },
+        itemStyle: { borderColor: 'rgba(0,0,0,0.45)', borderWidth: 1, gapWidth: 2 },
+        label: {
+          show: true,
+          color: '#fff',
+          fontSize: 11,
+          lineHeight: 15,
+          textShadowColor: 'rgba(0,0,0,0.6)',
+          textShadowBlur: 3,
+        },
+        upperLabel: { show: false },
+        data: list.map((d, i) => {
+          const signed = d.signed ?? d.value
+          const up = signed >= 0
+          return {
+            name: d.name,
+            value: Math.abs(d.value),
+            signed,
+            itemStyle: {
+              color: colorBy === 'sign' ? (up ? p.up : p.down) : p.series[i % p.series.length],
+            },
+            label: { formatter: `${d.name}\n${fmtAmount(signed)}` },
+          }
+        }),
+      },
+    ],
+  }
+}
+
 export interface ProfitPieOptions {
   title?: string
   subtext?: string
