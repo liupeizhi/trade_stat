@@ -106,14 +106,45 @@ export default function StockAnalysis() {
 
   const selectedName = code ? lookupName(codeMap, code) || code : ''
 
+  // 输入防抖：服务端 suggest 支持拼音首字母（jlkj → 锦浪科技），本地只做兜底
+  const [suggestKeyword, setSuggestKeyword] = useState('')
+  useEffect(() => {
+    const t = window.setTimeout(() => setSuggestKeyword(query.trim()), 200)
+    return () => window.clearTimeout(t)
+  }, [query])
+
+  const suggestQuery = useQuery({
+    queryKey: QK.suggestStocks(suggestKeyword, 50),
+    queryFn: () => api.suggestStocks(suggestKeyword, 50),
+    enabled: pickerOpen && suggestKeyword.length > 0,
+    staleTime: 60_000,
+  })
+
   const filteredStocks = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = query.trim()
     if (!q) return clearedStocks
-    return clearedStocks.filter((s) => {
+    const allowed = new Set(clearedStocks.map((s) => s.code))
+    const seen = new Set<string>()
+    const out: Array<{ code: string; closeTime: string }> = []
+    // 1) 服务端匹配结果（支持拼音首字母），只保留已清仓的
+    for (const r of suggestQuery.data ?? []) {
+      if (allowed.has(r.code) && !seen.has(r.code)) {
+        seen.add(r.code)
+        out.push({ code: r.code, closeTime: '' })
+      }
+    }
+    // 2) 本地兜底：代码 / 名称包含
+    const lower = q.toLowerCase()
+    for (const s of clearedStocks) {
+      if (seen.has(s.code)) continue
       const name = (lookupName(codeMap, s.code) || '').toLowerCase()
-      return s.code.includes(q) || name.includes(q)
-    })
-  }, [clearedStocks, query, codeMap])
+      if (s.code.includes(q) || name.includes(lower)) {
+        seen.add(s.code)
+        out.push(s)
+      }
+    }
+    return out
+  }, [clearedStocks, query, suggestQuery.data, codeMap])
 
   const pickStock = (c: string) => {
     setCode(c)

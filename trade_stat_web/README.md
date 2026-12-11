@@ -1647,9 +1647,10 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 
 ## 个股分析（分析 → 个股分析）
 
-`/analysis/stock`：上方是**可输入的搜索框**（输入代码或名称过滤，回车选第一条，
-ESC/失焦收起），候选只包含**已清仓过的股票**（来自 `stock_history_position` 去重，
-按最近清仓时间倒序，默认选中最近清仓的一只），切换后下方三块同步刷新：
+`/analysis/stock`：上方是**可输入的搜索框**（支持代码、中文、**拼音首字母**，
+如 `jlkj` → 锦浪科技；回车选第一条，ESC/失焦收起），候选只包含**已清仓过的股票**
+（来自 `stock_history_position` 去重，按最近清仓时间倒序，默认选中最近清仓的一只），
+切换后下方三块同步刷新：
 
 | 板块 | 内容 |
 |---|---|
@@ -1659,5 +1660,7 @@ ESC/失焦收起），候选只包含**已清仓过的股票**（来自 `stock_h
 数据全部复用现有接口，没有新增后端：
 
 - 清仓清单 / 清仓记录：`POST /position/stock_history_positions`（`code` 过滤）
+- 搜索建议：`GET /suggestStocks`（服务端支持拼音首字母），结果再与已清仓代码取交集；
+  本地再做一次代码/名称包含匹配兜底
 - 交易明细：`GET /trade_details/raw_query?code=...`（`total` 是字符串，取 Number）
 - 印花税 / 佣金：`GET /profit/stock_stats` 里按股票汇总的 `tax` / `commission`
