@@ -62,7 +62,8 @@ export default function ProfitCalendarPage() {
 
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault()
-    const box = splitRef.current
+    // 以分隔条的父容器为基准，日/月/年三处都能复用
+    const box = (e.currentTarget as HTMLElement).parentElement
     if (!box) return
     const rect = box.getBoundingClientRect()
     const onMove = (ev: MouseEvent) => {
@@ -682,8 +683,11 @@ export default function ProfitCalendarPage() {
               该{tab === 'month' ? '月' : '年'}没有持仓记录
             </div>
           ) : (
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
-              <div className="min-h-0 overflow-y-auto xl:max-h-[420px]">
+            <div
+              className="flex flex-col gap-4 xl:grid xl:items-start xl:gap-0"
+              style={{ gridTemplateColumns: `${splitPct}% 8px minmax(0, 1fr)` }}
+            >
+              <div className="min-h-0 overflow-y-auto xl:max-h-[420px] xl:pr-3">
                 <table className="w-full text-left">
                   <thead>
                     <tr className="border-b border-border text-[12px] text-muted">
@@ -710,13 +714,26 @@ export default function ProfitCalendarPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="min-w-0 rounded-input border border-border bg-base/40 p-2">
-                <TreemapChart
-                  items={periodRows.map((r) => ({ name: r.name, value: r.value, signed: r.value }))}
-                  height={420}
-                />
+
+                {/* 拖拽分隔条：调表格/热力图宽度（双击恢复默认） */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  title="拖拽调整宽度（双击恢复默认）"
+                  onMouseDown={startDrag}
+                  onDoubleClick={() => setSplitPct(DEFAULT_SPLIT)}
+                  className="group hidden cursor-col-resize select-none items-center justify-center xl:flex"
+                >
+                  <div className="h-full min-h-[260px] w-[3px] rounded-full bg-border transition-colors group-hover:bg-accent/60" />
+                </div>
+
+                <div className="min-w-0 rounded-input border border-border bg-base/40 p-2 xl:pl-3">
+                  <TreemapChart
+                    items={periodRows.map((r) => ({ name: r.name, value: r.value, signed: r.value }))}
+                    height={420}
+                  />
+                </div>
               </div>
-            </div>
           )}
         </Card>
       )}

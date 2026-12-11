@@ -1587,8 +1587,9 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 - 当天明细复用 `profit/history?start=当天&end=当天`；右侧并排一个**当日盈亏热力图**
   （`buildTreemapOption` / `TreemapChart`：ECharts treemap，**面积严格按 |当日盈亏| 比例**，
   红=盈利、绿=亏损；随容器宽高自动重排，最大化/拖拽都铺满）
-- 表格和饼图之间的竖条可以**拖拽调宽度**（35%~80%），比例记在
-  `localStorage['trade-stat:calendar-split']`，双击分隔条恢复默认 62%
+- 表格和热力图之间的竖条可以**拖拽调宽度**（35%~80%），比例记在
+  `localStorage['trade-stat:calendar-split']`，双击分隔条恢复默认 62%；
+  日视图、月/年明细共用同一份比例和拖拽逻辑（以分隔条父容器为基准计算）
 - 卡片右上角有 **「表格 / 热力」最大化**按钮：点一下只显示该面板并铺满内容区，
   再点还原；最大化只占内容区（`min-h-[calc(100vh-260px)]`），**不会盖住左侧菜单**；
   切换到月/年视图会自动取消最大化
