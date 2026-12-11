@@ -204,6 +204,39 @@ export default function ProfitCalendarPage() {
     return { total, profitYears, lossYears, years }
   }, [yearData])
 
+  // 月/年视图：所查看周期内按股票汇总的盈亏（用于下方明细 + 热力图）
+  const periodRange = useMemo(() => {
+    if (tab === 'month') {
+      return { start: cursor.startOf('month').format('YYYY-MM-DD'), end: cursor.endOf('month').format('YYYY-MM-DD') }
+    }
+    if (tab === 'year') {
+      return { start: cursor.startOf('year').format('YYYY-MM-DD'), end: cursor.endOf('year').format('YYYY-MM-DD') }
+    }
+    return null
+  }, [tab, cursor])
+
+  const periodQuery = useQuery({
+    queryKey: ['calendar-period', tab, periodRange?.start ?? '', periodRange?.end ?? ''],
+    queryFn: () => api.profitHistory(periodRange!.start, periodRange!.end),
+    enabled: !!periodRange,
+    staleTime: 60_000,
+  })
+
+  const periodRows = useMemo(() => {
+    if (!periodRange) return []
+    const map = new Map<string, number>()
+    Object.values(periodQuery.data ?? {}).forEach((list) => {
+      list.forEach((r) => {
+        if (!r.code) return
+        map.set(r.code, (map.get(r.code) ?? 0) + (r.dayProfit ?? 0))
+      })
+    })
+    return [...map.entries()]
+      .map(([code, value]) => ({ code, name: lookupName(codeMap, code) || code, value }))
+      .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+  }, [periodQuery.data, periodRange, codeMap])
+  const periodTotalAbs = periodRows.reduce((sum, r) => sum + Math.abs(r.value), 0) || 1
+
   useEffect(() => {
     if (tab !== 'day') setMaximized(null)
   }, [tab])
@@ -212,11 +245,10 @@ export default function ProfitCalendarPage() {
     setCursor((c) => (tab === 'month' ? c.add(n, 'year') : c.add(n, 'month')))
   }
 
-  const goToday = () => {
+  /** 回到当前：日→今天、月→本月、年→今年（都停留在当前 tab） */
+  const goCurrent = () => {
     setCursor(dayjs())
-    setSelected(today.format('YYYY-MM-DD'))
-    // 无论当前在月/年视图，都回到「今天」所在的日视图
-    setTab('day')
+    if (tab === 'day') setSelected(today.format('YYYY-MM-DD'))
   }
 
   return (
@@ -245,8 +277,18 @@ export default function ProfitCalendarPage() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-baseline gap-x-10 gap-y-3">
             <Stat
-              label={tab === 'day' ? `${cursor.format('YYYY年M月')}盈亏` : tab === 'month' ? `${yearKey}年盈亏` : '整体总盈亏'}
-              value={tab === 'day' ? dayStats.total : tab === 'month' ? monthStats.total : yearStats.total}
+              label={
+                tab === 'year'
+                  ? `${cursor.format('YYYY')}年盈亏`
+                  : `${cursor.format('YYYY年M月')}盈亏`
+              }
+              value={
+                tab === 'day'
+                  ? dayStats.total
+                  : tab === 'month'
+                    ? (monthData[cursor.format('YYYY-MM')] ?? 0)
+                    : (yearData[cursor.format('YYYY')] ?? 0)
+              }
               big
             />
             {tab === 'day' && (
@@ -257,12 +299,14 @@ export default function ProfitCalendarPage() {
             )}
             {tab === 'month' && (
               <>
+                <Stat label={`${yearKey}年合计`} value={monthStats.total} />
                 <Stat label="盈利 / 亏损" value={`${monthStats.profitMonths} / ${monthStats.lossMonths} 月`} />
                 <Stat label="有数据月份" value={`${monthStats.months} 月`} />
               </>
             )}
             {tab === 'year' && (
               <>
+                <Stat label="整体总盈亏" value={yearStats.total} />
                 <Stat label="盈利 / 亏损" value={`${yearStats.profitYears} / ${yearStats.lossYears} 年`} />
                 <Stat label="有数据年份" value={`${yearStats.years.length} 年`} />
               </>
@@ -314,10 +358,10 @@ export default function ProfitCalendarPage() {
               </>
             )}
             <button
-              onClick={goToday}
+              onClick={goCurrent}
               className="rounded-btn border border-border px-2.5 py-1 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
             >
-              今天
+              {tab === 'day' ? '今天' : tab === 'month' ? '本月' : '今年'}
             </button>
           </div>
         </div>
@@ -548,10 +592,7 @@ export default function ProfitCalendarPage() {
               return (
                 <button
                   key={key}
-                  onClick={() => {
-                    setCursor(dayjs(`${key}-01`))
-                    setTab('day')
-                  }}
+                  onClick={() => setCursor(dayjs(`${key}-01`))}
                   className={cn(
                     'flex min-h-[104px] flex-col rounded-input border p-3 text-left transition-colors',
                     has
@@ -561,6 +602,7 @@ export default function ProfitCalendarPage() {
                           ? 'border-bear/25 bg-bear/10 hover:bg-bear/15'
                           : 'border-border bg-elevated/40 hover:bg-elevated/70'
                       : 'border-border/50 hover:bg-elevated/40',
+                    cursor.format('YYYY-MM') === key && 'ring-2 ring-accent/70',
                   )}
                 >
                   <span className="text-[13px] text-secondary">{i + 1} 月</span>
@@ -591,10 +633,7 @@ export default function ProfitCalendarPage() {
                 return (
                   <button
                     key={y}
-                    onClick={() => {
-                      setCursor(dayjs(`${y}-01-01`))
-                      setTab('month')
-                    }}
+                    onClick={() => setCursor(dayjs(`${y}-01-01`))}
                     className={cn(
                       'flex min-h-[104px] flex-col rounded-input border p-3 text-left transition-colors',
                       value > 0
@@ -602,7 +641,11 @@ export default function ProfitCalendarPage() {
                         : value < 0
                           ? 'border-bear/25 bg-bear/10 hover:bg-bear/15'
                           : 'border-border bg-elevated/40 hover:bg-elevated/70',
+                      cursor.format('YYYY') === y && 'ring-2 ring-accent/70',
                     )}
+
+
+
                   >
                     <span className="num text-[13px] text-secondary">{y} 年</span>
                     <span className={cn('num mt-auto text-[16px] font-semibold', profitColorClass(value))}>
@@ -615,6 +658,66 @@ export default function ProfitCalendarPage() {
                 )
               })}
           </div>
+        </Card>
+      )}
+
+      {/* ===== 月/年明细：所选周期内每只股票的盈亏 + 热力图 ===== */}
+      {tab !== 'day' && (
+        <Card className="p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-medium">
+              {tab === 'month' ? cursor.format('YYYY年M月') : cursor.format('YYYY年')} 盈亏明细
+            </div>
+            <button
+              onClick={() => setTab(tab === 'month' ? 'day' : 'month')}
+              className="rounded-btn border border-border px-2 py-1 text-[12px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              看{tab === 'month' ? '日' : '月'}视图
+            </button>
+          </div>
+          {periodQuery.isFetching && periodRows.length === 0 ? (
+            <div className="flex h-24 items-center justify-center text-sm text-muted">加载中…</div>
+          ) : periodRows.length === 0 ? (
+            <div className="flex h-24 items-center justify-center text-sm text-muted">
+              该{tab === 'month' ? '月' : '年'}没有持仓记录
+            </div>
+          ) : (
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
+              <div className="min-h-0 overflow-y-auto xl:max-h-[420px]">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-border text-[12px] text-muted">
+                      <th className="py-1.5 font-medium">股票</th>
+                      <th className="py-1.5 text-right font-medium">盈亏</th>
+                      <th className="py-1.5 text-right font-medium">占比</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {periodRows.map((r) => (
+                      <tr key={r.code} className="border-b border-border/50 last:border-0">
+                        <td className="py-2 text-[13px]">
+                          <div>{r.name}</div>
+                          <div className="num text-[11px] text-muted">{r.code}</div>
+                        </td>
+                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(r.value))}>
+                          {fmtMoney(r.value)}
+                        </td>
+                        <td className="num py-2 text-right text-[13px] text-secondary">
+                          {((Math.abs(r.value) / periodTotalAbs) * 100).toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="min-w-0 rounded-input border border-border bg-base/40 p-2">
+                <TreemapChart
+                  items={periodRows.map((r) => ({ name: r.name, value: r.value, signed: r.value }))}
+                  height={420}
+                />
+              </div>
+            </div>
+          )}
         </Card>
       )}
     </div>
