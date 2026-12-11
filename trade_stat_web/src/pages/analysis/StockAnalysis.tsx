@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { api, type HistoryPosition, type TradeDetail } from '@/lib/api'
+import { api, type HistoryPosition } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Search } from 'lucide-react'
 import { Card } from '@/components/ui'
 import { KLineModal } from '@/components/KLineModal'
+import { OperationRecordsDrawer } from '@/components/OperationRecordsDrawer'
 import { cn } from '@/lib/cn'
 
 /**
@@ -15,8 +16,7 @@ import { cn } from '@/lib/cn'
  *
  * 上方下拉选择股票，下面三块：
  *  1. 概览：清仓次数 / 累计盈亏 / 持股总时长 / 交易次数
- *  2. 清仓记录：每一轮的起止日期、时长、收支、盈亏
- *  3. 交易记录：该股全部成交明细
+ *  2. 清仓记录：每一轮的起止日期、时长、收支、盈亏（行尾可看该轮操作记录 / K 线）
  */
 export default function StockAnalysis() {
   const codeMap = useCodeMap()
@@ -26,6 +26,8 @@ export default function StockAnalysis() {
   const [pickerOpen, setPickerOpen] = useState(false)
   /** 查看某一轮清仓的 K 线（带买卖点） */
   const [klineTarget, setKlineTarget] = useState<HistoryPosition | null>(null)
+  /** 查看某一轮清仓的操作记录 */
+  const [recordsTarget, setRecordsTarget] = useState<HistoryPosition | null>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
 
   // 已清仓股票清单：拉一次全部清仓记录，按代码去重（保留最近一次清仓时间用于排序）
@@ -58,11 +60,12 @@ export default function StockAnalysis() {
   })
   const clears: HistoryPosition[] = clearsQuery.data?.data ?? []
 
+  // 只要总笔数：pageSize=1，避免为了一个数字拉几百行明细
   const tradesQuery = useQuery({
     queryKey: QK.tradeDetails({
-      results: 500,
+      results: 1,
       page: 1,
-      pageSize: 500,
+      pageSize: 1,
       pageNo: 1,
       code,
       field: 'tradeTime',
@@ -70,9 +73,9 @@ export default function StockAnalysis() {
     }),
     queryFn: () =>
       api.tradeDetails({
-        results: 500,
+        results: 1,
         page: 1,
-        pageSize: 500,
+        pageSize: 1,
         pageNo: 1,
         code,
         field: 'tradeTime',
@@ -81,14 +84,13 @@ export default function StockAnalysis() {
     enabled: !!code,
     staleTime: 60_000,
   })
-  const trades: TradeDetail[] = tradesQuery.data?.data ?? []
 
   const stats = useMemo(() => {
     const totalProfit = clears.reduce((s, c) => s + (c.profit ?? 0), 0)
     const holdDays = clears.reduce((s, c) => s + (c.holdDays ?? 0), 0)
-    const tradeCount = Number(tradesQuery.data?.total ?? trades.length)
+    const tradeCount = Number(tradesQuery.data?.total ?? 0)
     return { clears: clears.length, totalProfit, holdDays, tradeCount }
-  }, [clears, tradesQuery.data, trades.length])
+  }, [clears, tradesQuery.data])
 
   const selectedName = code ? lookupName(codeMap, code) || code : ''
 
@@ -241,12 +243,20 @@ export default function StockAnalysis() {
                           {c.score != null ? c.score.toFixed(1) : '—'}
                         </td>
                         <td className="py-2 text-right">
-                          <button
-                            onClick={() => setKlineTarget(c)}
-                            className="whitespace-nowrap text-[12px] text-accent transition-colors hover:underline"
-                          >
-                            查看K线
-                          </button>
+                          <div className="flex items-center justify-end gap-3">
+                            <button
+                              onClick={() => setRecordsTarget(c)}
+                              className="whitespace-nowrap text-[12px] text-accent transition-colors hover:underline"
+                            >
+                              操作记录
+                            </button>
+                            <button
+                              onClick={() => setKlineTarget(c)}
+                              className="whitespace-nowrap text-[12px] text-accent transition-colors hover:underline"
+                            >
+                              查看K线
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -256,58 +266,18 @@ export default function StockAnalysis() {
             </div>
           </Card>
 
-          {/* 交易记录 */}
-          <Card
-            className="p-4"
-            title={`${selectedName} 交易记录`}
-            extra={<span className="text-[12px] text-muted">共 {stats.tradeCount} 笔（最新在前）</span>}
-          >
-            <div className="mt-1 max-h-[560px] overflow-auto">
-              <table className="w-full text-left">
-                <thead className="sticky top-0 bg-surface">
-                  <tr className="border-b border-border text-[12px] text-muted">
-                    <th className="py-1.5 font-medium">时间</th>
-                    <th className="py-1.5 font-medium">方向</th>
-                    <th className="py-1.5 text-right font-medium">价格</th>
-                    <th className="py-1.5 text-right font-medium">数量</th>
-                    <th className="py-1.5 text-right font-medium">成交额</th>
-                    <th className="py-1.5 text-right font-medium">佣金</th>
-                    <th className="py-1.5 text-right font-medium">税费</th>
-                    <th className="py-1.5 text-right font-medium">过户费</th>
-                    <th className="py-1.5 font-medium">周期</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tradesQuery.isLoading && trades.length === 0 ? (
-                    <tr>
-                      <td colSpan={9} className="py-8 text-center text-sm text-muted">加载中…</td>
-                    </tr>
-                  ) : trades.length === 0 ? (
-                    <tr>
-                      <td colSpan={9} className="py-8 text-center text-sm text-muted">没有交易记录</td>
-                    </tr>
-                  ) : (
-                    trades.map((t) => (
-                      <tr key={t.id} className="border-b border-border/50 last:border-0">
-                        <td className="num py-2 text-[13px]">{t.tradeTime}</td>
-                        <td className={cn('py-2 text-[13px]', t.opt ? 'text-bull' : 'text-bear')}>
-                          {t.opt ? '买入' : '卖出'}
-                        </td>
-                        <td className="num py-2 text-right text-[13px]">{t.price.toFixed(2)}</td>
-                        <td className="num py-2 text-right text-[13px]">{t.vol}</td>
-                        <td className="num py-2 text-right text-[13px]">{fmtMoney(t.price * t.vol)}</td>
-                        <td className="num py-2 text-right text-[13px] text-secondary">{fmtFee(t.commission)}</td>
-                        <td className="num py-2 text-right text-[13px] text-secondary">{fmtFee(t.tax)}</td>
-                        <td className="num py-2 text-right text-[13px] text-secondary">{fmtFee(t.transFee)}</td>
-                        <td className="num py-2 text-[12px] text-muted">{t.term ?? '—'}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </Card>
         </>
+      )}
+
+      {/* 某一轮清仓的操作记录 */}
+      {recordsTarget && (
+        <OperationRecordsDrawer
+          open
+          code={recordsTarget.code}
+          startTime={recordsTarget.openTime}
+          endTime={recordsTarget.closeTime ?? undefined}
+          onClose={() => setRecordsTarget(null)}
+        />
       )}
 
       {/* 某一轮清仓的 K 线（含买卖点） */}
@@ -342,4 +312,3 @@ function Metric({ label, value, tone }: { label: string; value: string; tone?: n
 }
 
 const fmtDay = (s: string | null | undefined) => (s ? dayjs(s).format('YYYY-MM-DD') : '—')
-const fmtFee = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(2))

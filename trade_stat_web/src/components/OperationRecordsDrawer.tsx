@@ -12,6 +12,9 @@ import type { TradeDetail } from '@/lib/api'
 export interface OperationRecordsDrawerProps {
   open: boolean
   code: string
+  /** 只看这段时间内的成交（含端点，格式 YYYY-MM-DD HH:mm:ss）；用于某一轮清仓 */
+  startTime?: string
+  endTime?: string
   onClose: () => void
 }
 
@@ -23,7 +26,7 @@ const PAGE_SIZE = 10
  * 对应旧版：ProTable + 分页 + 排序，数据来自
  * GET /trade_details/raw_query?code=&pageNo=&pageSize=&sortOrder=&sortField=
  */
-export function OperationRecordsDrawer({ open, code, onClose }: OperationRecordsDrawerProps) {
+export function OperationRecordsDrawer({ open, code, startTime, endTime, onClose }: OperationRecordsDrawerProps) {
   const codeMap = useCodeMap()
   const [page, setPage] = useState(1)
   const [sortField, setSortField] = useState<string>('tradeTime')
@@ -36,10 +39,12 @@ export function OperationRecordsDrawer({ open, code, onClose }: OperationRecords
       pageSize: PAGE_SIZE,
       pageNo: page,
       code: code || undefined,
+      startTime,
+      endTime,
       field: sortField,
       order: sortOrder === 'ascend' ? 'asc' : sortOrder === 'descend' ? 'desc' : undefined,
     }),
-    [code, page, sortField, sortOrder],
+    [code, startTime, endTime, page, sortField, sortOrder],
   )
 
   const { data, isLoading } = useQuery({
@@ -102,10 +107,18 @@ export function OperationRecordsDrawer({ open, code, onClose }: OperationRecords
   )
 
   return (
-    <Drawer open={open} title="操作记录" onClose={onClose} width={720}>
-      <div className="mb-3 text-[12px] text-muted">
-        股票：<span className="num text-secondary">{code}</span>{' '}
-        <span className="text-foreground">{lookupName(codeMap, code)}</span>
+    <Drawer open={open} title={startTime ? '操作记录（本期）' : '操作记录'} onClose={onClose} width={720}>
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 text-[12px] text-muted">
+        <span>
+          股票：<span className="num text-secondary">{code}</span>{' '}
+          <span className="text-foreground">{lookupName(codeMap, code)}</span>
+        </span>
+        {startTime && (
+          <span className="num">
+            周期：{startTime} ~ {endTime ?? '—'}
+          </span>
+        )}
+        <span>按时间倒序</span>
       </div>
 
       {isLoading && rows.length === 0 ? (
