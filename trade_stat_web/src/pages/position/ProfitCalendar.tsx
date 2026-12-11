@@ -671,6 +671,50 @@ export default function ProfitCalendarPage() {
             )}
           </Card>
 
+
+          {/* 持仓明细（从历史持仓页迁移过来） */}
+          <Card className="p-4" title={`${selected} 持仓明细`}>
+            <div className="mt-1 max-h-[420px] overflow-y-auto">
+              {detailRows.length === 0 ? (
+                <div className="flex h-24 items-center justify-center text-sm text-muted">该日无持仓记录</div>
+              ) : (
+                <table className="w-full text-left">
+                  <thead className="sticky top-0 bg-surface">
+                    <tr className="border-b border-border text-[12px] text-muted">
+                      <th className="py-1.5 font-medium">股票</th>
+                      <th className="py-1.5 text-right font-medium">数量</th>
+                      <th className="py-1.5 text-right font-medium">成本</th>
+                      <th className="py-1.5 text-right font-medium">现价</th>
+                      <th className="py-1.5 text-right font-medium">市值</th>
+                      <th className="py-1.5 text-right font-medium">当日盈亏</th>
+                      <th className="py-1.5 text-right font-medium">累计盈亏</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detailRows.map((p) => (
+                      <tr key={p.code} className="border-b border-border/50 last:border-0">
+                        <td className="py-2 text-[13px]">
+                          <div>{lookupName(codeMap, p.code)}</div>
+                          <div className="num text-[11px] text-muted">{p.code}</div>
+                        </td>
+                        <td className="num py-2 text-right text-[13px]">{p.vol}</td>
+                        <td className="num py-2 text-right text-[13px]">{p.cost?.toFixed(2)}</td>
+                        <td className="num py-2 text-right text-[13px]">{p.price?.toFixed(2)}</td>
+                        <td className="num py-2 text-right text-[13px]">{fmtMoney((p.vol ?? 0) * (p.price ?? 0))}</td>
+                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(p.dayProfit))}>
+                          {fmtMoney(p.dayProfit)}
+                        </td>
+                        <td className={cn('num py-2 text-right text-[13px]', profitColorClass(p.profit))}>
+                          {fmtMoney(p.profit)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </Card>
+
           {/* 操作记录 */}
           <Card className="p-4" title={`${selected} 操作记录`}>
             <div className="mt-2">
