@@ -155,6 +155,25 @@ export default function ProfitAnalysis() {
     [timelineItems, palette],
   )
 
+  // 股票盈亏热力图：盈利/亏损各取前 10，面积按 |盈亏|，红盈绿亏
+  const stockHeatItems = useMemo(
+    () =>
+      [...stockRanks.profitTop.slice(0, TOP_N), ...stockRanks.lossTop.slice(0, TOP_N)].map((r) => ({
+        name: r.label,
+        value: r.value,
+        signed: r.value,
+        code: r.code,
+      })),
+    [stockRanks],
+  )
+  const stockTradeCount = useMemo(() => {
+    const map = new Map<string, number>()
+    ;[...stockRanks.profitTop, ...stockRanks.lossTop].forEach((r) => {
+      if (r.code) map.set(r.code, Number(r.tradeCount ?? 0))
+    })
+    return map
+  }, [stockRanks])
+
   const loading =
     statsQ.isLoading ||
     clearedQ.isLoading ||
@@ -229,33 +248,23 @@ export default function ProfitAnalysis() {
               </button>
             }
           >
-            <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
-              <div>
-                <div className="mb-2 text-[12.5px] font-medium text-secondary">盈利 Top {TOP_N}</div>
-                <TopBar
-                  rows={stockRanks.profitTop.slice(0, TOP_N)}
-                  palette={palette}
-                  tone="profit"
-                  format={fmtShort}
-                  height={330}
-                  onBarClick={(row) =>
-                    row.code && setStockDetail({ code: row.code, name: row.label, tradeCount: Number(row.tradeCount ?? 0) })
-                  }
-                />
+            <div className="p-4">
+              <div className="mb-2 text-[12.5px] font-medium text-secondary">
+                盈利 / 亏损 Top {TOP_N} 热力图（面积按 |盈亏|）
               </div>
-              <div>
-                <div className="mb-2 text-[12.5px] font-medium text-secondary">亏损 Top {TOP_N}</div>
-                <TopBar
-                  rows={stockRanks.lossTop.slice(0, TOP_N)}
-                  palette={palette}
-                  tone="loss"
-                  format={fmtShort}
-                  height={330}
-                  onBarClick={(row) =>
-                    row.code && setStockDetail({ code: row.code, name: row.label, tradeCount: Number(row.tradeCount ?? 0) })
-                  }
-                />
-              </div>
+              <TreemapChart
+                items={stockHeatItems}
+                height={360}
+                colorBy="sign"
+                onItemClick={(item) => {
+                  if (!item.code) return
+                  setStockDetail({
+                    code: item.code,
+                    name: item.name,
+                    tradeCount: stockTradeCount.get(item.code) ?? 0,
+                  })
+                }}
+              />
             </div>
           </Card>
 

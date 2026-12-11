@@ -566,6 +566,8 @@ export interface TreemapItem {
   value: number
   /** 带符号的金额，用于颜色与 tooltip（不传则用 value） */
   signed?: number
+  /** 业务主键（如股票代码），点击时回传给调用方 */
+  code?: string
 }
 
 export interface TreemapOptions {
@@ -651,6 +653,7 @@ export function buildTreemapOption(
             name: d.name,
             value: Math.abs(d.value),
             signed,
+            code: d.code,
             itemStyle: {
               color: colorBy === 'sign' ? (up ? p.up : p.down) : p.series[i % p.series.length],
             },
