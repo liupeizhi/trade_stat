@@ -79,6 +79,20 @@ export default function ProfitAnalysis() {
     staleTime: 60_000,
   })
 
+  // 已清仓股票及其已实现盈亏（只算清过仓的轮次）
+  const clearedQ = useQuery({
+    queryKey: ['history-codes'],
+    queryFn: () => api.historyPositions({ pageSize: 2000, pageNo: 1, field: 'closeTime', order: 'desc' }),
+    staleTime: 5 * 60_000,
+  })
+  const clearedProfit = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const h of clearedQ.data?.data ?? []) {
+      map.set(h.code, (map.get(h.code) ?? 0) + (h.profit ?? 0))
+    }
+    return map
+  }, [clearedQ.data])
+
   const periodMap = unit === 'day' ? dayQ.data : unit === 'month' ? monthQ.data : yearQ.data
 
   /** 按盈亏排序的日期榜（盈利最大 / 亏损最大） */
@@ -93,13 +107,15 @@ export default function ProfitAnalysis() {
   }, [periodMap, unit])
 
   const stockRanks = useMemo(() => {
-    const withCode = (statsQ.data ?? []).map((s) => ({
-      label: lookupName(codeMap, s.code) || s.code,
-      sub: s.code,
-      profit: s.profit,
-      tradeCount: s.tradeCount,
-      turnover: s.turnover,
-      holdDays: s.holdDays,
+    const statsByCode = new Map((statsQ.data ?? []).map((s) => [s.code, s]))
+    // 盈亏最大的股票只统计「已清仓」的：用各轮清仓利润求和（不含当前持仓浮盈）
+    const withCode = [...clearedProfit.entries()].map(([code, profit]) => ({
+      label: lookupName(codeMap, code) || code,
+      sub: code,
+      profit,
+      tradeCount: statsByCode.get(code)?.tradeCount ?? 0,
+      turnover: statsByCode.get(code)?.turnover ?? 0,
+      holdDays: statsByCode.get(code)?.holdDays ?? 0,
     }))
     const byProfitDesc = [...withCode].sort((a, b) => b.profit - a.profit)
     return {
@@ -123,9 +139,12 @@ export default function ProfitAnalysis() {
         .slice(0, TOP_N)
         .map((s) => ({ label: s.label, sub: s.sub, value: s.turnover })),
     }
-  }, [statsQ.data, codeMap])
+  }, [statsQ.data, clearedProfit, codeMap])
 
-  const loading = statsQ.isLoading || (!periodMap && (dayQ.isLoading || monthQ.isLoading || yearQ.isLoading))
+  const loading =
+    statsQ.isLoading ||
+    clearedQ.isLoading ||
+    (!periodMap && (dayQ.isLoading || monthQ.isLoading || yearQ.isLoading))
 
   return (
     <div className="flex flex-col gap-4">
