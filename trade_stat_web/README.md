@@ -1526,3 +1526,43 @@ day  = 区间第一个交易日（横轴标签，唯一且递增）
   只刷持仓是没用的——表格里的价格来自 intraday 的 `prices`（腾讯批量快照）
 - 转圈用 `RefreshCw + animate-spin`，刷新期间按钮置灰（`disabled` + `aria-busy`）
 - 至少转 600ms：接口经常几十毫秒就回来，不兜底的话动画一闪而过，用户以为没反应
+
+## 自动备份：有买卖操作才备份（每天 16:00）
+
+`launchd` 定时任务 `com.tradestat.dbbackup`，每天 16:00 检查当天有没有成交：
+
+- 没有成交 → 跳过（日志里记一行）
+- 有成交 → `mysqldump` 全库到 `trade_stat_api/trade_files/backup/auto_trade_memo_YYYYmmdd_HHMMSS.sql`
+- 只保留最近 **60 份**自动备份；手动备份（`trade_memo_*.sql`）不会被清理
+
+### 安装 / 更新
+
+```bash
+bash trade_stat_api/scripts/install_backup_job.sh
+```
+
+它会：
+1. 把 `backup_if_traded.sh` 复制到 `~/Library/Application Support/trade_stat/`
+2. 生成 `~/Library/LaunchAgents/com.tradestat.dbbackup.plist`（16:00）
+3. `launchctl bootstrap` 重新加载
+
+### 为什么脚本不在仓库目录直接跑
+
+launchd 进程读不了 `~/Documents` 下**由其他 App 创建**的文件，会报 `Operation not permitted`。
+所以执行副本放在 `~/Library/Application Support/trade_stat/`，仓库里的那份是源文件；
+`install_backup_job.sh` 负责同步。备份文件仍然写回仓库的 `trade_files/backup/`（新建文件是允许的）。
+
+### 手动测试
+
+```bash
+S="$HOME/Library/Application Support/trade_stat/backup_if_traded.sh"
+bash "$S"              # 按今天
+bash "$S" 2026-12-06   # 指定日期（周末应输出「没有买卖操作，跳过」）
+```
+
+### 日志
+
+```
+~/Library/Logs/tradestat_backup.log
+last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbackup
+```
