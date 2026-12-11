@@ -124,6 +124,8 @@ export function NumberInput({
       )}
       <input
         type="text"
+        autoComplete="off"
+        spellCheck={false}
         inputMode={allowDecimal ? 'decimal' : 'numeric'}
         value={text}
         min={min}
@@ -173,6 +175,7 @@ export function DateTimeInput({ value, onChange, placeholder, className }: DateT
   return (
     <input
       type="datetime-local"
+      autoComplete="off"
       value={toLocal(value)}
       placeholder={placeholder}
       onChange={(e) => onChange(fromLocal(e.target.value))}

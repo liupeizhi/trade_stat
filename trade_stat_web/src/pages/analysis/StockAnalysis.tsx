@@ -7,6 +7,7 @@ import { fmtMoney, fmtMoneyComma, profitColorClass } from '@/lib/format'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { Search } from 'lucide-react'
 import { Card } from '@/components/ui'
+import { KLineModal } from '@/components/KLineModal'
 import { cn } from '@/lib/cn'
 
 /**
@@ -23,6 +24,8 @@ export default function StockAnalysis() {
   /** 下拉搜索：输入代码或名称过滤，失焦自动收起 */
   const [query, setQuery] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  /** 查看某一轮清仓的 K 线（带买卖点） */
+  const [klineTarget, setKlineTarget] = useState<HistoryPosition | null>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
 
   // 已清仓股票清单：拉一次全部清仓记录，按代码去重（保留最近一次清仓时间用于排序）
@@ -112,6 +115,12 @@ export default function StockAnalysis() {
           <div className="flex h-8 items-center gap-2 rounded-input border border-border bg-elevated px-2.5 transition-colors focus-within:border-accent">
             <Search size={13} className="shrink-0 text-muted" />
             <input
+              type="search"
+              name="stock-analysis-search"
+              autoComplete="off"
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="none"
               value={pickerOpen ? query : code ? `${lookupName(codeMap, code) || code} ${code}` : ''}
               onChange={(e) => {
                 setQuery(e.target.value)
@@ -201,16 +210,17 @@ export default function StockAnalysis() {
                     <th className="py-1.5 text-right font-medium">盈亏</th>
                     <th className="py-1.5 text-right font-medium">收益率</th>
                     <th className="py-1.5 text-right font-medium">评分</th>
+                    <th className="py-1.5 text-right font-medium">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {clearsQuery.isLoading && clears.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-8 text-center text-sm text-muted">加载中…</td>
+                      <td colSpan={10} className="py-8 text-center text-sm text-muted">加载中…</td>
                     </tr>
                   ) : clears.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-8 text-center text-sm text-muted">没有清仓记录</td>
+                      <td colSpan={10} className="py-8 text-center text-sm text-muted">没有清仓记录</td>
                     </tr>
                   ) : (
                     clears.map((c, i) => (
@@ -229,6 +239,14 @@ export default function StockAnalysis() {
                         </td>
                         <td className="num py-2 text-right text-[13px] text-secondary">
                           {c.score != null ? c.score.toFixed(1) : '—'}
+                        </td>
+                        <td className="py-2 text-right">
+                          <button
+                            onClick={() => setKlineTarget(c)}
+                            className="whitespace-nowrap text-[12px] text-accent transition-colors hover:underline"
+                          >
+                            查看K线
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -290,6 +308,23 @@ export default function StockAnalysis() {
             </div>
           </Card>
         </>
+      )}
+
+      {/* 某一轮清仓的 K 线（含买卖点） */}
+      {klineTarget && (
+        <KLineModal
+          code={klineTarget.code}
+          name={lookupName(codeMap, klineTarget.code) || klineTarget.code}
+          start={dayjs(klineTarget.openTime).format('YYYY-MM-DD')}
+          end={dayjs(klineTarget.closeTime ?? undefined).format('YYYY-MM-DD')}
+          pointsSource={{
+            type: 'range',
+            start: dayjs(klineTarget.openTime).format('YYYY-MM-DD'),
+            end: dayjs(klineTarget.closeTime ?? undefined).format('YYYY-MM-DD'),
+            term: dayjs(klineTarget.openTime).format('YYYY-MM-DD'),
+          }}
+          onClose={() => setKlineTarget(null)}
+        />
       )}
     </div>
   )

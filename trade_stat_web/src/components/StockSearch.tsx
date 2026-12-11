@@ -108,6 +108,12 @@ export function StockSearch({
       <div className="flex h-8 items-center gap-2 rounded-input border border-border bg-elevated px-2.5 transition-colors focus-within:border-accent">
         <Search size={13} className="shrink-0 text-muted" />
         <input
+          type="search"
+          name="stock-search"
+          autoComplete="off"
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="none"
           value={displayText}
           onChange={(e) => {
             setKeyword(e.target.value)
