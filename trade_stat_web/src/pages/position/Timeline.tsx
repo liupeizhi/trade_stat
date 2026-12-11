@@ -203,10 +203,10 @@ export default function Timeline() {
               {/* 两个并排饼图：持仓比例 / 盈亏比例 */}
               <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
                 <div className="rounded-input border border-border bg-base/40 p-2">
-                  <EChart option={holdPieOption} height={200} />
+                  <EChart option={holdPieOption} height={260} />
                 </div>
                 <div className="rounded-input border border-border bg-base/40 p-2">
-                  <EChart option={profitPieOption} height={200} />
+                  <EChart option={profitPieOption} height={260} />
                 </div>
               </div>
 

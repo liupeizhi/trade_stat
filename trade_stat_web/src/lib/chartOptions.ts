@@ -401,8 +401,9 @@ export function buildHoldPieOption(
       {
         name: '持仓市值',
         type: 'pie',
-        radius: '58%',
-        center: ['34%', '58%'],
+        // 饼图尽量撑满可用高度（右侧要留图例）
+        radius: '66%',
+        center: ['34%', '55%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
         // 平时不画引线和标签（饼图本来就小，标签会糊成一团），
@@ -513,8 +514,8 @@ export function buildProfitPieOption(
         type: 'pie',
         // 宽面板把饼放到接近满高，避免四周大片空白；
         // 窄面板右侧有图例，半径不能太大，否则会压到图例
-        radius: wide ? '82%' : '58%',
-        center: wide ? ['50%', '52%'] : ['28%', '52%'],
+        radius: wide ? '82%' : '62%',
+        center: wide ? ['50%', '52%'] : ['30%', '52%'],
         data: list,
         itemStyle: { borderColor: 'rgba(0,0,0,0.35)', borderWidth: 1 },
         // 平时不画引线和标签（饼图本来就小，标签会糊成一团），
