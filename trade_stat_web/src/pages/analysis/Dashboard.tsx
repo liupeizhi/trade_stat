@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import type { ECharts } from 'echarts'
 import { useQuery } from '@tanstack/react-query'
 import { api, type ProfitDayStat } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -61,10 +62,84 @@ export default function Dashboard() {
     }
   }, [stockStats])
 
-  const trendOption = useMemo(() => {
-    const { days, sumProfits } = splitPeriod(dayStats)
-    return buildProfitTrendOption(days, sumProfits, palette)
-  }, [dayStats, palette])
+  const trend = useMemo(() => splitPeriod(dayStats), [dayStats])
+  const trendOption = useMemo(
+    () => buildProfitTrendOption(trend.days, trend.sumProfits, palette),
+    [trend, palette],
+  )
+
+  // ===== 当前缩放区域内的最高/最低点标注 =====
+  const chartRef = useRef<ECharts | null>(null)
+  const applyRef = useRef<() => void>(() => {})
+
+  const applyMarkers = useCallback(() => {
+    const chart = chartRef.current
+    const { days, sumProfits } = trend
+    if (!chart || !days.length) return
+
+    const option = chart.getOption() as { dataZoom?: Array<{ start?: number; end?: number }> }
+    const startPct = option?.dataZoom?.[0]?.start ?? 90
+    const endPct = option?.dataZoom?.[0]?.end ?? 100
+    const n = days.length
+    const from = Math.max(0, Math.floor((startPct / 100) * (n - 1)))
+    const to = Math.min(n - 1, Math.ceil((endPct / 100) * (n - 1)))
+    if (to < from) return
+
+    let maxI = from
+    let minI = from
+    for (let i = from; i <= to; i++) {
+      if (sumProfits[i] > sumProfits[maxI]) maxI = i
+      if (sumProfits[i] < sumProfits[minI]) minI = i
+    }
+
+    const fmt = (v: number) =>
+      v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const label = (tag: string, i: number, position: 'top' | 'bottom') => ({
+      show: true,
+      position,
+      color: palette.text,
+      fontSize: 10,
+      lineHeight: 14,
+      textBorderColor: 'rgba(0,0,0,0.75)',
+      textBorderWidth: 2,
+      formatter: `${tag} ${fmt(sumProfits[i])}\n${days[i]}`,
+    })
+
+    chart.setOption({
+      series: [
+        {
+          id: 'trend',
+          markPoint: {
+            symbol: 'circle',
+            symbolSize: 7,
+            data: [
+              {
+                name: '最高',
+                coord: [days[maxI], sumProfits[maxI]],
+                value: sumProfits[maxI],
+                itemStyle: { color: palette.up },
+                label: label('最高', maxI, 'top'),
+              },
+              {
+                name: '最低',
+                coord: [days[minI], sumProfits[minI]],
+                value: sumProfits[minI],
+                itemStyle: { color: palette.down },
+                label: label('最低', minI, 'bottom'),
+              },
+            ],
+          },
+        },
+      ],
+    })
+  }, [trend, palette])
+
+  applyRef.current = applyMarkers
+
+  // 图表初始化后绑定 dataZoom，并在数据/尺寸变化后重算标注
+  useEffect(() => {
+    applyMarkers()
+  }, [applyMarkers])
 
   if (isLoading && !dash) {
     return <PageLoading />
@@ -109,7 +184,17 @@ export default function Dashboard() {
       {/* ===== 盈亏水位：累计收益曲线 ===== */}
       <Card title="盈亏水位">
         <div className="p-3">
-          <EChart option={trendOption} height={420} />
+          <EChart
+            option={trendOption}
+            height={420}
+            onReady={(chart) => {
+              chartRef.current = chart
+              chart.on('dataZoom', () => applyRef.current())
+              // 图表挂载时页面可能还没数据（之前是 PageLoading，EChart 未渲染），
+              // 此时上面的 effect 已经跑过且 chartRef 为空，这里补一次
+              window.setTimeout(() => applyRef.current(), 0)
+            }}
+          />
         </div>
       </Card>
     </div>

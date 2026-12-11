@@ -11,6 +11,8 @@ export interface EChartProps {
   notMerge?: boolean
   /** 图表点击回调（ECharts params），用于柱状图下钻 */
   onClick?: (params: unknown) => void
+  /** 图表初始化完成后回调，便于绑定 dataZoom 等事件 */
+  onReady?: (chart: echarts.ECharts) => void
 }
 
 /**
@@ -26,11 +28,14 @@ export function EChart({
   className,
   notMerge = true,
   onClick,
+  onReady,
 }: EChartProps) {
   const elRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
   const onClickRef = useRef(onClick)
   onClickRef.current = onClick
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
 
   useEffect(() => {
     if (!elRef.current) return
@@ -38,6 +43,7 @@ export function EChart({
     chartRef.current = chart
 
     chart.on('click', (params) => onClickRef.current?.(params))
+    onReadyRef.current?.(chart)
 
     const ro = new ResizeObserver(() => chart.resize())
     ro.observe(elRef.current)

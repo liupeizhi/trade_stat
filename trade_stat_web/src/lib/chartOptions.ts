@@ -39,14 +39,42 @@ function money2(v: number): string {
 
 /** 1. 累计收益趋势（折线 + 渐变面积） */
 export function buildProfitTrendOption(days: string[], values: number[], p: ChartPalette): EChartsOption {
-  // 固定 y 轴范围，才能算出「0 轴」在渐变里的位置：
-  // 0 以上填充红色、0 以下填充绿色
+  // 固定 y 轴范围（0 必须落在范围内，x 轴才会画在 y=0 处）
   const rawMin = Math.min(0, ...values)
   const rawMax = Math.max(0, ...values)
   const pad = (rawMax - rawMin) * 0.08 || 1
   const yMin = Number((rawMin - pad).toFixed(2))
   const yMax = Number((rawMax + pad).toFixed(2))
-  const zeroOffset = Math.min(0.999, Math.max(0.001, (yMax - 0) / (yMax - yMin)))
+
+  const GREEN = '18,183,106'
+  const RED = '240,68,56'
+  // 0 → 极值之间分 10 级，靠近 0 轴最浅、极值处最深
+  const LEVELS = 10
+  const ALPHAS = Array.from({ length: LEVELS }, (_, i) =>
+    Number((0.06 + (0.54 * i) / (LEVELS - 1)).toFixed(3)),
+  )
+
+  /**
+   * 生成「阶梯渐变」。
+   *
+   * 面积系列按「基准 0 → 数据极值」填充，渐变的坐标系是系列自身包围盒，
+   * 所以 here 的 offset 0/1 正好对应 0 轴与极值，颜色分界必然落在 y=0。
+   * topFirst=true 表示 offset0 是极值端（红：越往上越深）。
+   */
+  const steppedGradient = (rgb: string, topFirst: boolean) => {
+    const al = topFirst ? [...ALPHAS].reverse() : ALPHAS
+    const stops: Array<{ offset: number; color: string }> = []
+    al.forEach((a, i) => {
+      stops.push({ offset: i / al.length, color: `rgba(${rgb},${a})` })
+      stops.push({ offset: (i + 1) / al.length, color: `rgba(${rgb},${a})` })
+    })
+    return { type: 'linear' as const, x: 0, y: 0, x2: 0, y2: 1, colorStops: stops }
+  }
+
+  const profitData = values.map((v) => (v > 0 ? v : 0))
+  const lossData = values.map((v) => (v < 0 ? v : 0))
+  const hasProfit = values.some((v) => v > 0)
+  const hasLoss = values.some((v) => v < 0)
 
   return {
     animation: false,
@@ -57,9 +85,10 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
     tooltip: {
       trigger: 'axis',
       formatter: (params: unknown) => {
-        const arr = params as Array<{ axisValue: string; value: number }>
+        const arr = params as Array<{ axisValue: string; dataIndex: number }>
         if (!arr || !arr.length) return ''
-        return `${arr[0].axisValue}<br/>盈亏水位 ${money2(arr[0].value ?? 0)}`
+        const v = values[arr[0].dataIndex] ?? 0
+        return `${arr[0].axisValue}<br/>盈亏水位 ${money2(v)}`
       },
       ...baseTooltip(p),
     },
@@ -96,29 +125,47 @@ export function buildProfitTrendOption(days: string[], values: number[], p: Char
       },
     ],
     series: [
+      // 亏损面积：0 → 最小值，绿色，越往下越深
+      ...(hasLoss
+        ? [
+            {
+              name: '亏损面积',
+              type: 'line' as const,
+              symbol: 'none',
+              sampling: 'lttb' as const,
+              silent: true,
+              tooltip: { show: false },
+              lineStyle: { opacity: 0 },
+              areaStyle: { origin: 0, color: steppedGradient(GREEN, false) },
+              data: lossData,
+            },
+          ]
+        : []),
+      // 盈利面积：0 → 最大值，红色，越往上越深
+      ...(hasProfit
+        ? [
+            {
+              name: '盈利面积',
+              type: 'line' as const,
+              symbol: 'none',
+              sampling: 'lttb' as const,
+              silent: true,
+              tooltip: { show: false },
+              lineStyle: { opacity: 0 },
+              areaStyle: { origin: 0, color: steppedGradient(RED, true) },
+              data: profitData,
+            },
+          ]
+        : []),
+      // 曲线本体
       {
+        id: 'trend',
         name: '累计收益',
         type: 'line',
         symbol: 'none',
         sampling: 'lttb',
         itemStyle: { color: p.accent },
         lineStyle: { width: 1.6, color: p.accent },
-        areaStyle: {
-          // 0 轴以上红、以下绿（渐变在 zeroOffset 处硬切换）
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(240,68,56,0.34)' },
-              { offset: zeroOffset, color: 'rgba(240,68,56,0.10)' },
-              { offset: zeroOffset, color: 'rgba(18,183,106,0.10)' },
-              { offset: 1, color: 'rgba(18,183,106,0.34)' },
-            ],
-          },
-        },
         data: values,
       },
     ],
