@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid } from 'lucide-react'
+import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid, BarChart3 } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma } from '@/lib/format'
@@ -74,8 +74,8 @@ export default function Current() {
   const [chartFor, setChartFor] = useState<Row | null>(null)
   /** 手动刷新中（按钮转圈用） */
   const [refreshing, setRefreshing] = useState(false)
-  /** 图表弹窗：仓位占比 / 盈亏分布 */
-  const [chartsModal, setChartsModal] = useState<null | 'hold' | 'profit'>(null)
+  /** 图表弹窗：仓位占比 / 盈亏分布 / 当日盈亏分布 */
+  const [chartsModal, setChartsModal] = useState<null | 'hold' | 'profit' | 'today'>(null)
 
   const [kline, setKline] = useState<{
     code: string
@@ -234,6 +234,19 @@ export default function Current() {
         name: lookupName(codeMap, r.code) || r.code,
         value: r.profit,
       })),
+    [rows, codeMap],
+  )
+
+  // 当日盈亏分布（含当天已清仓股票的已实现盈亏）
+  const todayHeatItems = useMemo(
+    () =>
+      rows
+        .map((r) => ({
+          name: lookupName(codeMap, r.code) || r.code,
+          value: r.todayProfit ?? 0,
+          signed: r.todayProfit ?? 0,
+        }))
+        .filter((d) => Math.abs(d.value) > 0.005),
     [rows, codeMap],
   )
 
@@ -619,6 +632,10 @@ export default function Current() {
           <LayoutGrid size={13} />
           盈亏分布
         </Button>
+        <Button onClick={() => setChartsModal('today')} title="查看当日盈亏分布">
+          <BarChart3 size={13} />
+          当日盈亏
+        </Button>
         <Button
           onClick={handleRefresh}
           disabled={refreshing}
@@ -745,13 +762,15 @@ export default function Current() {
       {chartsModal && (
         <Modal
           onClose={() => setChartsModal(null)}
-          ariaLabel={chartsModal === 'hold' ? '当前仓位占比' : '当前盈亏分布'}
+          ariaLabel={
+            chartsModal === 'hold' ? '当前仓位占比' : chartsModal === 'profit' ? '当前盈亏分布' : '当日盈亏分布'
+          }
           overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
           panelClassName="w-[92vw] max-w-[1040px] rounded-dialog border border-border bg-surface p-0"
         >
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <div className="text-sm font-medium">
-              {chartsModal === 'hold' ? '当前仓位占比' : '当前盈亏分布'}
+              {chartsModal === 'hold' ? '当前仓位占比' : chartsModal === 'profit' ? '当前盈亏分布' : '当日盈亏分布'}
               <span className="ml-2 text-[12px] font-normal text-muted">
                 {chartsModal === 'hold' ? '按持仓市值' : '面积按 |盈亏|，红=盈利 绿=亏损'}
               </span>
@@ -767,12 +786,16 @@ export default function Current() {
           <div className="p-3">
             {chartsModal === 'hold' ? (
               <EChart option={holdPieOption} height={520} />
-            ) : (
+            ) : chartsModal === 'profit' ? (
               <TreemapChart
                 items={profitPieData.map((d) => ({ ...d, signed: d.value }))}
                 height={520}
                 colorBy="sign"
               />
+            ) : todayHeatItems.length === 0 ? (
+              <div className="flex h-[520px] items-center justify-center text-sm text-muted">当日暂无盈亏数据</div>
+            ) : (
+              <TreemapChart items={todayHeatItems} height={520} colorBy="sign" />
             )}
           </div>
         </Modal>
