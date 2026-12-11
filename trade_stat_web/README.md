@@ -1586,3 +1586,5 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 - `stock_position_day` 里节假日仍有 0 值行，前端一律忽略；`盈利/亏损天数` 只统计非零天
 - 当天明细复用 `profit/history?start=当天&end=当天`；右侧并排一个**当日盈亏分布饼图**
   （`buildProfitPieOption`，扇区按 |当日盈亏|，红=盈利、绿=亏损）
+- 表格和饼图之间的竖条可以**拖拽调宽度**（35%~80%），比例记在
+  `localStorage['trade-stat:calendar-split']`，双击分隔条恢复默认 62%

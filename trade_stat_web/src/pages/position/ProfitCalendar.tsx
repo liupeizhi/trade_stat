@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs, { type Dayjs } from 'dayjs'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -43,6 +43,43 @@ export default function ProfitCalendarPage() {
   const [tab, setTab] = useState<Tab>('day')
   const [cursor, setCursor] = useState<Dayjs>(dayjs())
   const [selected, setSelected] = useState(dayjs().format('YYYY-MM-DD'))
+
+  // 明细表 / 饼图 的宽度比例（可拖拽调整，记忆在 localStorage）
+  const SPLIT_KEY = 'trade-stat:calendar-split'
+  const DEFAULT_SPLIT = 62
+  const [splitPct, setSplitPct] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(SPLIT_KEY))
+    return Number.isFinite(saved) && saved >= 35 && saved <= 80 ? saved : DEFAULT_SPLIT
+  })
+  const splitRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPLIT_KEY, String(Math.round(splitPct)))
+    } catch {
+      // 存不了就算了，不影响使用
+    }
+  }, [splitPct])
+
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const box = splitRef.current
+    if (!box) return
+    const rect = box.getBoundingClientRect()
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100
+      setSplitPct(Math.min(80, Math.max(35, Math.round(pct * 10) / 10)))
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
 
   const monthKey = cursor.format('YYYY-MM')
   const yearKey = cursor.format('YYYY')
@@ -382,8 +419,12 @@ export default function ProfitCalendarPage() {
             ) : detailRows.length === 0 ? (
               <div className="flex h-24 items-center justify-center text-sm text-muted">该日无持仓记录</div>
             ) : (
-              <div className="flex flex-col gap-4 xl:flex-row">
-                <div className="min-h-0 flex-1 overflow-y-auto xl:max-h-[420px]">
+              <div
+                ref={splitRef}
+                className="flex flex-col gap-4 xl:grid xl:items-start xl:gap-0"
+                style={{ gridTemplateColumns: `${splitPct}% 8px minmax(0, 1fr)` }}
+              >
+                <div className="min-h-0 overflow-y-auto xl:max-h-[420px] xl:pr-3">
                 <table className="w-full text-left">
                   <thead>
                     <tr className="border-b border-border text-[12px] text-muted">
@@ -418,8 +459,21 @@ export default function ProfitCalendarPage() {
                   </tbody>
                 </table>
                 </div>
+
+                {/* 拖拽分隔条：调表格/饼图宽度（双击恢复默认） */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  title="拖拽调整宽度（双击恢复默认）"
+                  onMouseDown={startDrag}
+                  onDoubleClick={() => setSplitPct(DEFAULT_SPLIT)}
+                  className="group hidden cursor-col-resize select-none items-center justify-center xl:flex"
+                >
+                  <div className="h-full min-h-[260px] w-[3px] rounded-full bg-border transition-colors group-hover:bg-accent/60" />
+                </div>
+
                 {/* 当日盈亏分布 */}
-                <div className="shrink-0 rounded-input border border-border bg-base/40 p-2 xl:w-[340px]">
+                <div className="min-w-0 rounded-input border border-border bg-base/40 p-2 xl:pl-3">
                   <EChart option={profitPieOption} height={300} />
                 </div>
               </div>
