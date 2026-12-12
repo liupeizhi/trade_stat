@@ -35,8 +35,12 @@ public class StockFundamentalService {
     private static final int FIN_PERIODS = 4;
     /** 公告 / 新闻条数 */
     private static final int NEWS_LIMIT = 8;
-    /** 股东人数展示期数 */
-    private static final int HOLDER_PERIODS = 10;
+    /** 股东人数单页抓取上限（接口支持 1000，一次可取全量） */
+    private static final int HOLDER_PAGE_SIZE = 1000;
+    /** 最多翻页数（400+ 期一次就够，留余量） */
+    private static final int HOLDER_MAX_PAGES = 5;
+    /** 注入提示词的股东人数期数 */
+    private static final int HOLDER_PROMPT_PERIODS = 10;
 
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
@@ -178,8 +182,10 @@ public class StockFundamentalService {
             sb.append('\n');
         }
 
-        List<Map<String, Object>> holders = (List<Map<String, Object>>) data.get("shareholders");
-        if (holders != null && !holders.isEmpty()) {
+        List<Map<String, Object>> allHolders = (List<Map<String, Object>>) data.get("shareholders");
+        if (allHolders != null && !allHolders.isEmpty()) {
+            List<Map<String, Object>> holders = allHolders.subList(0,
+                    Math.min(HOLDER_PROMPT_PERIODS, allHolders.size()));
             sb.append("【股东人数】最近 ").append(holders.size())
                     .append(" 期（来源：东方财富股东户数；户均持股市值单位：万元）\n");
             int up = 0;
@@ -414,7 +420,7 @@ public class StockFundamentalService {
                             + "HOLD_FOCUS,AVG_TOTAL_SHARES,AVG_HOLD_AMT,PRICE,NOTICE_DATE")
                     .addQueryParameter("filter", "(SECUCODE=\"" + secucode(code) + "\")")
                     .addQueryParameter("pageNumber", "1")
-                    .addQueryParameter("pageSize", String.valueOf(HOLDER_PERIODS))
+                    .addQueryParameter("pageSize", String.valueOf(HOLDER_PAGE_SIZE))
                     .addQueryParameter("sortColumns", "END_DATE")
                     .addQueryParameter("sortTypes", "-1")
                     .addQueryParameter("source", "WEB")
@@ -432,24 +438,51 @@ public class StockFundamentalService {
             if (rows == null) {
                 return out;
             }
-            for (int i = 0; i < rows.size(); i++) {
-                JSONObject r = rows.getJSONObject(i);
-                Map<String, Object> m = new LinkedHashMap<String, Object>();
-                m.put("period", date10(r.getString("END_DATE")));
-                m.put("holders", toDouble(r.get("HOLDER_TOTAL_NUM")));
-                m.put("change", toDouble(r.get("HOLDER_TOTAL_NUMCHANGE")));
-                m.put("changeRatio", toDouble(r.get("TOTAL_NUM_RATIO")));
-                m.put("avgShares", toDouble(r.get("AVG_TOTAL_SHARES")));
-                m.put("avgAmount", toDouble(r.get("AVG_HOLD_AMT")));
-                m.put("price", toDouble(r.get("PRICE")));
-                m.put("focus", dash(r.getString("HOLD_FOCUS")));
-                m.put("noticeDate", date10(r.getString("NOTICE_DATE")));
-                out.add(m);
+            appendHolders(out, rows);
+            // 接口按 pageSize 分页，正常 1 次取全；极端情况下补翻几页
+            Integer pages = result.getInteger("pages");
+            if (pages != null && pages > 1) {
+                for (int page = 2; page <= Math.min(pages, HOLDER_MAX_PAGES); page++) {
+                    sleepQuietly(120);
+                    HttpUrl more = url.newBuilder().setQueryParameter("pageNumber", String.valueOf(page)).build();
+                    JSONObject j2 = getJsonWithRetry(more.toString());
+                    JSONObject r2 = j2 == null ? null : j2.getJSONObject("result");
+                    JSONArray rows2 = r2 == null ? null : r2.getJSONArray("data");
+                    if (rows2 == null || rows2.isEmpty()) {
+                        break;
+                    }
+                    appendHolders(out, rows2);
+                }
             }
         } catch (Exception e) {
             log.debug("[AI分析] 股东人数抓取失败 code={} {}", code, e.getMessage());
         }
         return out;
+    }
+
+    private static void appendHolders(List<Map<String, Object>> out, JSONArray rows) {
+        for (int i = 0; i < rows.size(); i++) {
+            JSONObject r = rows.getJSONObject(i);
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("period", date10(r.getString("END_DATE")));
+            m.put("holders", toDouble(r.get("HOLDER_TOTAL_NUM")));
+            m.put("change", toDouble(r.get("HOLDER_TOTAL_NUMCHANGE")));
+            m.put("changeRatio", toDouble(r.get("TOTAL_NUM_RATIO")));
+            m.put("avgShares", toDouble(r.get("AVG_TOTAL_SHARES")));
+            m.put("avgAmount", toDouble(r.get("AVG_HOLD_AMT")));
+            m.put("price", toDouble(r.get("PRICE")));
+            m.put("focus", dash(r.getString("HOLD_FOCUS")));
+            m.put("noticeDate", date10(r.getString("NOTICE_DATE")));
+            out.add(m);
+        }
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** 近期新闻（标题 + 摘要）；keyword 用公司名或代码，name 非空时按名称过滤 */
