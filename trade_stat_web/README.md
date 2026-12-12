@@ -1611,7 +1611,7 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 | 模块 | 内容 |
 |---|---|
 | 搜索 | 代码 / 中文 / 拼音首字母（复用 StockSearch） |
-| 关键价位日K | 蜡烛 + MA5/10/20/60 + 成交量；水平价位线按分组开关：支撑压力 / 枢轴点 / 斐波那契 / 整数关口 |
+| 关键价位日K | 蜡烛 + MA5/10/20/60 + 成交量；11 组指标开关（带圆点颜色 + 条目数）：压力支撑 / 枢轴点 / 前高前低 / 布林带 / Keltner短中长 / ATR波动通道 / 缺口位 / 斐波那契 / 整数关口；图表下方「可见价位」列表随开关实时同步 |
 | AI 四维分析 | 流式生成：技术面 / 基本面 / 财务面 / 消息面 / 风险提示；底部实时渲染 Markdown（涨跌语义着色） |
 | 历史报告 | 右侧常驻列表，点击查看、可删除；同一天重复分析会二次确认「查看历史 / 重新分析」 |
 
@@ -1619,7 +1619,7 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 
 | 接口 | 说明 |
 |---|---|
-| `GET /stock_analysis/levels?code=&days=` | 关键价位 + MA/布林/ATR 序列（从 stock_condition 日K 计算） |
+| `GET /stock_analysis/levels?code=&days=` | 关键价位 + OHLCV + 布林/Keltner/ATR 序列（从 stock_condition 日K 计算） |
 | `POST /stock_analysis/analyze` | NDJSON 流式：`meta` / `delta` / `error` / `done`，内部调用 OpenAI 兼容接口 |
 | `GET/POST/DELETE /stock_analysis/reports` | 报告持久化（新表 `stock_analysis_report`） |
 

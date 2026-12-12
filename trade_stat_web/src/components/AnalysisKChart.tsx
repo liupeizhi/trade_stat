@@ -1,57 +1,82 @@
 import { useMemo } from 'react'
 import type { EChartsOption } from 'echarts'
-import type { PriceLevel, StockQuotation } from '@/lib/api'
+import type { PriceLevel, StockLevels } from '@/lib/api'
 import { useChartTheme } from '@/lib/colors'
 import { EChart } from '@/components/EChart'
 
 export interface AnalysisKChartProps {
-  data: StockQuotation[]
-  levels: Record<string, PriceLevel[]>
-  /** 显示哪些价位分组（sr / pivot / fib / round） */
+  levels: StockLevels
+  /** 显示哪些分组（静态价位 + 带状指标） */
   groups: string[]
   height?: number
 }
 
-const GROUP_STYLE: Record<string, { color: string; name: string }> = {
-  sr: { color: '#F04438', name: '支撑压力' },
-  pivot: { color: '#3B82F6', name: '枢轴点' },
-  fib: { color: '#8B5CF6', name: '斐波那契' },
-  round: { color: '#8E8E96', name: '整数关口' },
+export interface LevelGroupMeta {
+  key: string
+  label: string
+  kind: 'static' | 'curve'
+  color: string
+}
+
+export const LEVEL_GROUPS: LevelGroupMeta[] = [
+  { key: 'sr', label: '压力支撑', kind: 'static', color: '#F04438' },
+  { key: 'pivot', label: '枢轴点', kind: 'static', color: '#3B82F6' },
+  { key: 'extreme', label: '前高前低', kind: 'static', color: '#F79009' },
+  { key: 'boll', label: '布林带', kind: 'curve', color: '#8B5CF6' },
+  { key: 'keltner_s', label: 'Keltner短期', kind: 'curve', color: '#06B6D4' },
+  { key: 'keltner_m', label: 'Keltner中期', kind: 'curve', color: '#EC4899' },
+  { key: 'keltner_l', label: 'Keltner长期', kind: 'curve', color: '#84CC16' },
+  { key: 'atr', label: 'ATR波动通道', kind: 'curve', color: '#A855F7' },
+  { key: 'gap', label: '缺口位', kind: 'static', color: '#8E8E96' },
+  { key: 'fib', label: '斐波那契', kind: 'static', color: '#10B981' },
+  { key: 'round', label: '整数关口', kind: 'static', color: '#94A3B8' },
+]
+
+/** 某分组的条目数（静态=价位条数，带状=曲线条数） */
+export function groupCount(levels: StockLevels, g: LevelGroupMeta): number {
+  if (g.kind === 'static') return levels.levels[g.key]?.length ?? 0
+  return Object.keys(levels.series[g.key] ?? {}).length
 }
 
 /**
- * 关键价位日K：蜡烛 + 均线 + 成交量 + 水平价位线（按分组开关）。
+ * 关键价位日K：蜡烛 + 均线 + 成交量 + 水平价位线 + 带状指标曲线（按分组开关）。
  */
-export function AnalysisKChart({ data, levels, groups, height = 480 }: AnalysisKChartProps) {
+export function AnalysisKChart({ levels, groups, height = 480 }: AnalysisKChartProps) {
   const palette = useChartTheme()
 
   const option = useMemo<EChartsOption>(() => {
-    const dates = data.map((d) => d.day)
-    const candles = data.map((d) => [d.open, d.close, d.low, d.high])
-    const volumes = data.map((d, i) => [i, d.turnover ?? 0, d.close >= d.open ? 1 : -1])
-    const closes = data.map((d) => d.close)
+    const bars = levels.bars ?? []
+    const dates = bars.map((b) => b.date)
+    const candles = bars.map((b) => [b.open ?? 0, b.close ?? 0, b.low ?? 0, b.high ?? 0])
+    const volumes = bars.map((b, i) => [
+      i,
+      b.volume ?? 0,
+      (b.close ?? 0) >= (b.open ?? 0) ? 1 : -1,
+    ])
 
-    const ma = (n: number) => {
-      const out: Array<number | null> = []
-      for (let i = 0; i < closes.length; i++) {
-        if (i < n - 1) {
-          out.push(null)
-          continue
+    const maSeries = ['ma5', 'ma10', 'ma20', 'ma60']
+      .map((key, i) => {
+        const data = levels.ma?.[key]
+        if (!data) return null
+        return {
+          name: key.toUpperCase(),
+          type: 'line' as const,
+          data,
+          smooth: true,
+          showSymbol: false,
+          lineStyle: { width: 1, opacity: 0.75 },
+          itemStyle: { color: palette.series[i % palette.series.length] },
         }
-        let sum = 0
-        for (let j = 0; j < n; j++) sum += closes[i - j]
-        out.push(Number((sum / n).toFixed(2)))
-      }
-      return out
-    }
+      })
+      .filter(Boolean)
 
-    // 价位线：同组同价去重，避免重叠
+    // 静态价位 → markLine（同组同价去重）
     const markData: Array<Record<string, unknown>> = []
     const seen = new Set<string>()
     for (const g of groups) {
-      const style = GROUP_STYLE[g]
-      if (!style) continue
-      for (const lv of levels[g] ?? []) {
+      const meta = LEVEL_GROUPS.find((x) => x.key === g)
+      if (!meta || meta.kind !== 'static') continue
+      for (const lv of levels.levels[g] ?? []) {
         const key = `${g}|${lv.price}`
         if (seen.has(key)) continue
         seen.add(key)
@@ -60,13 +85,37 @@ export function AnalysisKChart({ data, levels, groups, height = 480 }: AnalysisK
           label: {
             show: true,
             formatter: lv.label,
-            color: style.color,
+            color: meta.color,
             fontSize: 9,
             position: 'insideEndTop',
           },
-          lineStyle: { color: style.color, type: 'dashed', width: 1, opacity: 0.7 },
+          lineStyle: { color: meta.color, type: 'dashed', width: 1, opacity: 0.65 },
         })
       }
+    }
+
+    // 带状指标 → 曲线
+    const curveSeries: Array<Record<string, unknown>> = []
+    for (const g of groups) {
+      const meta = LEVEL_GROUPS.find((x) => x.key === g)
+      if (!meta || meta.kind !== 'curve') continue
+      const s = levels.series[g]
+      if (!s) continue
+      Object.entries(s).forEach(([name, data], idx) => {
+        curveSeries.push({
+          name: `${meta.label}·${name}`,
+          type: 'line',
+          data,
+          smooth: true,
+          showSymbol: false,
+          lineStyle: {
+            width: 1,
+            opacity: 0.8,
+            type: name.includes('mid') ? 'dashed' : 'solid',
+          },
+          itemStyle: { color: meta.color, opacity: idx === 0 ? 0.9 : 0.7 },
+        })
+      })
     }
 
     return {
@@ -121,13 +170,13 @@ export function AnalysisKChart({ data, levels, groups, height = 480 }: AnalysisK
         },
       ],
       dataZoom: [
-        { type: 'inside', xAxisIndex: [0, 1], start: 55, end: 100 },
+        { type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100 },
         {
           type: 'slider',
           xAxisIndex: [0, 1],
           bottom: 6,
           height: 18,
-          start: 55,
+          start: 0,
           end: 100,
           backgroundColor: 'transparent',
           borderColor: palette.axis,
@@ -154,15 +203,8 @@ export function AnalysisKChart({ data, levels, groups, height = 480 }: AnalysisK
             data: markData,
           },
         },
-        ...[5, 10, 20, 60].map((n, i) => ({
-          name: `MA${n}`,
-          type: 'line' as const,
-          data: ma(n),
-          smooth: true,
-          showSymbol: false,
-          lineStyle: { width: 1, opacity: 0.75 },
-          itemStyle: { color: palette.series[i % palette.series.length] },
-        })),
+        ...(maSeries as object[]),
+        ...(curveSeries as object[]),
         {
           name: '成交量',
           type: 'bar',
@@ -179,7 +221,34 @@ export function AnalysisKChart({ data, levels, groups, height = 480 }: AnalysisK
         },
       ],
     }
-  }, [data, levels, groups, palette, height])
+  }, [levels, groups, palette, height])
 
   return <EChart option={option} height={height} />
 }
+
+/** 供页面底部「可见价位」面板使用：当前开启分组的条目 */
+export function visibleLevelItems(levels: StockLevels, groups: string[]) {
+  const out: Array<{ group: string; label: string; price: number; color: string; kind: 'static' | 'curve' }> = []
+  for (const g of groups) {
+    const meta = LEVEL_GROUPS.find((x) => x.key === g)
+    if (!meta) continue
+    if (meta.kind === 'static') {
+      for (const lv of levels.levels[g] ?? []) {
+        out.push({ group: meta.label, label: lv.label, price: lv.price, color: meta.color, kind: 'static' })
+      }
+    } else {
+      const s = levels.series[g]
+      if (!s) continue
+      for (const [name, arr] of Object.entries(s)) {
+        const last = [...(arr ?? [])].reverse().find((v) => typeof v === 'number' && Number.isFinite(v))
+        if (typeof last === 'number') {
+          out.push({ group: meta.label, label: name, price: last, color: meta.color, kind: 'curve' })
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** 未使用的类型占位（避免 PriceLevel 被 tree-shake 报未使用） */
+export type _PriceLevel = PriceLevel

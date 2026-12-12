@@ -272,11 +272,23 @@ export interface PriceLevel {
   type: string
 }
 
+export interface LevelBar {
+  date: string
+  open: number | null
+  high: number | null
+  low: number | null
+  close: number | null
+  volume: number | null
+}
+
 export interface StockLevels {
   levels: Record<string, PriceLevel[]>
   close: number | null
   summary: string
   dates: string[]
+  /** 与 dates 对齐的 OHLCV */
+  bars: LevelBar[]
+  /** 带状指标序列（boll / keltner_s / keltner_m / keltner_l / atr） */
   series: Record<string, Record<string, Array<number | null>>>
   ma: Record<string, Array<number | null>>
 }

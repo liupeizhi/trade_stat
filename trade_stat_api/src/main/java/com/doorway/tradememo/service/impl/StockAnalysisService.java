@@ -117,23 +117,29 @@ public class StockAnalysisService {
         }
         double lastClose = close[n - 1];
 
-        double[] ma5 = sma(close, 5);
-        double[] ma10 = sma(close, 10);
         double[] ma20 = sma(close, 20);
         double[] ma60 = sma(close, 60);
+        double[] ma120 = sma(close, 120);
         double[] atr = atr(high, low, close, 14);
         double[][] boll = boll(close, 20, 2);
 
-        // ---- 支撑 / 压力：近 20 / 60 / 全部的高点、低点 ----
+        // ---- 压力支撑（取最近的有效 3 条）----
         List<Map<String, Object>> sr = new ArrayList<>();
-        sr.add(level(round2(max(high, Math.max(0, n - 20))), "20日高点", "resistance"));
-        sr.add(level(round2(min(low, Math.max(0, n - 20))), "20日低点", "support"));
-        sr.add(level(round2(max(high, Math.max(0, n - 60))), "60日高点", "resistance"));
-        sr.add(level(round2(min(low, Math.max(0, n - 60))), "60日低点", "support"));
-        sr.add(level(round2(max(high, 0)), "区间高点", "resistance"));
-        sr.add(level(round2(min(low, 0)), "区间低点", "support"));
+        double r20 = max(high, Math.max(0, n - 20));
+        double s20 = min(low, Math.max(0, n - 20));
+        double r60 = max(high, Math.max(0, n - 60));
+        double s60 = min(low, Math.max(0, n - 60));
+        sr.add(level(round2(r20), "20日高点", "resistance"));
+        sr.add(level(round2(s20), "20日低点", "support"));
+        if (Math.abs(r60 - r20) > 0.005) {
+            sr.add(level(round2(r60), "60日高点", "resistance"));
+        } else if (Math.abs(s60 - s20) > 0.005) {
+            sr.add(level(round2(s60), "60日低点", "support"));
+        } else {
+            sr.add(level(round2(max(high, 0)), "区间高点", "resistance"));
+        }
 
-        // ---- 经典枢轴点（用最后一根 K 计算次日的 R/S）----
+        // ---- 经典枢轴（7 个：P / R1-R3 / S1-S3）----
         double h = high[n - 1];
         double l = low[n - 1];
         double c = close[n - 1];
@@ -142,55 +148,114 @@ public class StockAnalysisService {
         pivot.add(level(round2(p), "P 枢轴", "pivot"));
         pivot.add(level(round2(2 * p - l), "R1", "resistance"));
         pivot.add(level(round2(p + (h - l)), "R2", "resistance"));
+        pivot.add(level(round2(h + 2 * (p - l)), "R3", "resistance"));
         pivot.add(level(round2(2 * p - h), "S1", "support"));
         pivot.add(level(round2(p - (h - l)), "S2", "support"));
+        pivot.add(level(round2(l - 2 * (h - p)), "S3", "support"));
 
-        // ---- 斐波那契回撤（区间高低点）----
+        // ---- 前高前低（近 60 日 4 个高点 + 4 个低点）----
+        List<Map<String, Object>> extreme = new ArrayList<>();
+        for (double v : topExtremes(high, 60, 4)) {
+            extreme.add(level(round2(v), "前高", "resistance"));
+        }
+        for (double v : topExtremes(low, 60, 4)) {
+            extreme.add(level(round2(v), "前低", "support"));
+        }
+
+        // ---- 缺口位（最近 60 日未回补的跳空）----
+        List<Map<String, Object>> gap = new ArrayList<>();
+        int from = Math.max(1, n - 60);
+        for (int i = n - 1; i >= from && gap.size() < 3; i--) {
+            if (low[i] > high[i - 1]) {
+                double price = (low[i] + high[i - 1]) / 2;
+                boolean filled = false;
+                for (int j = i + 1; j < n; j++) {
+                    if (low[j] <= price) {
+                        filled = true;
+                        break;
+                    }
+                }
+                if (!filled) {
+                    gap.add(level(round2(price), "向上缺口", "support"));
+                }
+            } else if (high[i] < low[i - 1]) {
+                double price = (high[i] + low[i - 1]) / 2;
+                boolean filled = false;
+                for (int j = i + 1; j < n; j++) {
+                    if (high[j] >= price) {
+                        filled = true;
+                        break;
+                    }
+                }
+                if (!filled) {
+                    gap.add(level(round2(price), "向下缺口", "resistance"));
+                }
+            }
+        }
+
+        // ---- 斐波那契（5 档）----
         double hi = max(high, 0);
         double lo = min(low, 0);
         List<Map<String, Object>> fib = new ArrayList<>();
-        int[] ratios = {236, 382, 500, 618};
+        int[] ratios = {236, 382, 500, 618, 786};
         for (int r : ratios) {
             double ratio = r / 1000.0;
-            double price = hi - (hi - lo) * ratio;
-            fib.add(level(round2(price), "Fib " + String.format("%.3f", ratio), "fib"));
+            fib.add(level(round2(hi - (hi - lo) * ratio), "Fib " + String.format("%.3f", ratio), "fib"));
         }
 
-        // ---- 整数关口（最近的上/下各两个）----
+        // ---- 整数关口（3 个：上方两个 + 下方一个）----
         List<Map<String, Object>> round = new ArrayList<>();
         double step = lastClose >= 100 ? 5 : lastClose >= 20 ? 1 : 0.5;
         double up1 = Math.ceil(lastClose / step) * step;
-        if (up1 <= lastClose) up1 += step;
+        if (up1 <= lastClose) {
+            up1 += step;
+        }
         round.add(level(round2(up1), "整数关口", "resistance"));
         round.add(level(round2(up1 + step), "整数关口", "resistance"));
         round.add(level(round2(up1 - step), "整数关口", "support"));
-        round.add(level(round2(up1 - 2 * step), "整数关口", "support"));
 
         Map<String, Object> levels = new LinkedHashMap<>();
         levels.put("sr", sr);
         levels.put("pivot", pivot);
+        levels.put("extreme", extreme);
+        levels.put("gap", gap);
         levels.put("fib", fib);
         levels.put("round", round);
 
-        // ---- 带状序列 ----
+        // ---- 带状指标序列 ----
         List<String> dates = new ArrayList<>();
+        List<Map<String, Object>> barsOut = new ArrayList<>();
         for (StockQuotation q : bars) {
             dates.add(q.getDay());
+            Map<String, Object> b = new LinkedHashMap<>();
+            b.put("date", q.getDay());
+            b.put("open", num(q.getOpen()));
+            b.put("high", num(q.getHigh()));
+            b.put("low", num(q.getLow()));
+            b.put("close", num(q.getClose()));
+            b.put("volume", num(q.getTurnover()));
+            barsOut.add(b);
         }
+
         Map<String, Object> series = new LinkedHashMap<>();
         Map<String, Object> bollSeries = new LinkedHashMap<>();
         bollSeries.put("upper", toList(boll[0]));
-        bollSeries.put("lower", toList(boll[1]));
         bollSeries.put("mid", toList(boll[2]));
+        bollSeries.put("lower", toList(boll[1]));
         series.put("boll", bollSeries);
+        series.put("keltner_s", channel(ma20, atr, 2.0));
+        series.put("keltner_m", channel(ma60, atr, 2.5));
+        series.put("keltner_l", channel(ma120, atr, 3.0));
         Map<String, Object> atrSeries = new LinkedHashMap<>();
-        atrSeries.put("stop_loss", plus(close, atr, -2));
-        atrSeries.put("take_profit", plus(close, atr, 2));
+        atrSeries.put("upper1", plus(close, atr, 1));
+        atrSeries.put("lower1", plus(close, atr, -1));
+        atrSeries.put("upper2", plus(close, atr, 2));
+        atrSeries.put("lower2", plus(close, atr, -2));
         series.put("atr", atrSeries);
 
         Map<String, Object> ma = new LinkedHashMap<>();
-        ma.put("ma5", toList(ma5));
-        ma.put("ma10", toList(ma10));
+        ma.put("ma5", toList(sma(close, 5)));
+        ma.put("ma10", toList(sma(close, 10)));
         ma.put("ma20", toList(ma20));
         ma.put("ma60", toList(ma60));
 
@@ -198,8 +263,46 @@ public class StockAnalysisService {
         out.put("close", round2(lastClose));
         out.put("summary", summarize(levels, lastClose));
         out.put("dates", dates);
+        out.put("bars", barsOut);
         out.put("series", series);
         out.put("ma", ma);
+        return out;
+    }
+
+    /** 通道序列：MA ± n × ATR */
+    private static Map<String, Object> channel(double[] ma, double[] atr, double n) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("upper", plus(ma, atr, n));
+        m.put("lower", plus(ma, atr, -n));
+        return m;
+    }
+
+    /** 取区间内最大的 count 个局部高点（去重后按从大到小） */
+    private static List<Double> topExtremes(double[] v, int window, int count) {
+        int from = Math.max(1, v.length - window);
+        List<Double> vals = new ArrayList<>();
+        for (int i = from; i < v.length - 1; i++) {
+            if (v[i] >= v[i - 1] && v[i] >= v[i + 1]) {
+                vals.add(v[i]);
+            }
+        }
+        vals.sort((a, b) -> Double.compare(b, a));
+        List<Double> out = new ArrayList<>();
+        for (Double d : vals) {
+            boolean dup = false;
+            for (Double o : out) {
+                if (Math.abs(o - d) < 0.005) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                out.add(d);
+            }
+            if (out.size() >= count) {
+                break;
+            }
+        }
         return out;
     }
 

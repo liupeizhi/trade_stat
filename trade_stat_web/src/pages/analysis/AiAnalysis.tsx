@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
 import { api, type AnalysisReport } from '@/lib/api'
-import { QK } from '@/lib/queryKeys'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -11,16 +9,14 @@ import { Card } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { StockSearch } from '@/components/StockSearch'
 import { PageLoading } from '@/components/PageLoading'
-import { AnalysisKChart } from '@/components/AnalysisKChart'
+import {
+  AnalysisKChart,
+  LEVEL_GROUPS,
+  groupCount,
+  visibleLevelItems,
+} from '@/components/AnalysisKChart'
 import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
 import { analyzeStockStream, findTodayReport } from '@/lib/stockAnalysisStream'
-
-const GROUPS: Array<{ key: string; label: string }> = [
-  { key: 'sr', label: '支撑压力' },
-  { key: 'pivot', label: '枢轴点' },
-  { key: 'fib', label: '斐波那契' },
-  { key: 'round', label: '整数关口' },
-]
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
 
@@ -45,16 +41,6 @@ export default function AiAnalysis() {
   const [viewing, setViewing] = useState<AnalysisReport | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
-
-  const today = dayjs().format('YYYY-MM-DD')
-  const start = dayjs().subtract(1, 'year').format('YYYY-MM-DD')
-
-  const klineQuery = useQuery({
-    queryKey: QK.kline(symbol, start, today),
-    queryFn: () => api.kline(symbol, start, today),
-    enabled: !!symbol,
-    staleTime: 60_000,
-  })
 
   const levelsQuery = useQuery({
     queryKey: ['stock-levels', symbol],
@@ -136,7 +122,6 @@ export default function AiAnalysis() {
   }
 
   const busy = task?.status === 'loading' || task?.status === 'streaming'
-  const levels = levelsQuery.data?.levels ?? {}
   const close = levelsQuery.data?.close ?? null
 
   const reportOpen = !!task || !!viewing
@@ -203,31 +188,88 @@ export default function AiAnalysis() {
                 <span className="num text-[11.5px] text-muted">{symbol}</span>
                 <span className="num text-[15px] font-semibold text-foreground">{close?.toFixed(2) ?? '—'}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-1">
-                {GROUPS.map((g) => (
+            </div>
+
+            {/* 指标开关：圆点表示分组颜色，数字是该分组的条目数 */}
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 px-1">
+              <span className="mr-1 text-[11.5px] text-muted">关键价位</span>
+              {LEVEL_GROUPS.map((g) => {
+                const count = levelsQuery.data ? groupCount(levelsQuery.data, g) : 0
+                const on = groups.includes(g.key)
+                return (
                   <button
                     key={g.key}
                     onClick={() =>
                       setGroups((s) => (s.includes(g.key) ? s.filter((x) => x !== g.key) : [...s, g.key]))
                     }
+                    disabled={count === 0}
+                    title={`${g.label}（${count} 条）`}
                     className={cn(
-                      'rounded-btn border px-2 py-0.5 text-[11.5px] transition-colors',
-                      groups.includes(g.key)
-                        ? 'border-accent/40 bg-accent/10 text-accent'
+                      'inline-flex items-center gap-1.5 rounded-btn border px-2 py-1 text-[11.5px] transition-colors',
+                      on
+                        ? 'border-accent/40 bg-accent/10 text-foreground'
                         : 'border-border text-muted hover:text-secondary',
+                      count === 0 && 'cursor-not-allowed opacity-40',
                     )}
                   >
+                    <span
+                      className="inline-block h-2 w-2 rounded-full"
+                      style={{ backgroundColor: on ? g.color : 'currentColor' }}
+                    />
                     {g.label}
+                    <span className="num text-[10.5px] text-muted">{count}</span>
                   </button>
-                ))}
-              </div>
+                )
+              })}
             </div>
-            {klineQuery.isLoading || levelsQuery.isLoading ? (
+
+            {levelsQuery.isLoading ? (
               <PageLoading />
-            ) : (klineQuery.data?.length ?? 0) === 0 ? (
+            ) : !levelsQuery.data?.bars?.length ? (
               <div className="flex h-72 items-center justify-center text-sm text-muted">暂无日K数据</div>
             ) : (
-              <AnalysisKChart data={klineQuery.data ?? []} levels={levels} groups={groups} height={500} />
+              <>
+                <AnalysisKChart levels={levelsQuery.data} groups={groups} height={480} />
+                {/* 下方信息随开关同步：列出当前可见的价位/通道数值 */}
+                {(() => {
+                  const items = visibleLevelItems(levelsQuery.data, groups)
+                  if (!items.length) {
+                    return (
+                      <div className="mt-2 rounded-input border border-border/60 bg-base/30 px-3 py-2 text-[11.5px] text-muted">
+                        未选择任何指标
+                      </div>
+                    )
+                  }
+                  const statics = items.filter((i) => i.kind === 'static')
+                  const curves = items.filter((i) => i.kind === 'curve')
+                  return (
+                    <div className="mt-2 space-y-1.5 rounded-input border border-border/60 bg-base/30 px-3 py-2">
+                      {statics.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
+                          {statics.map((i, idx) => (
+                            <span key={`${i.group}-${i.label}-${idx}`} className="inline-flex items-center gap-1.5">
+                              <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: i.color }} />
+                              <span className="text-muted">{i.group}·{i.label}</span>
+                              <span className="num text-foreground">{i.price.toFixed(2)}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {curves.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
+                          {curves.map((i, idx) => (
+                            <span key={`${i.group}-${i.label}-${idx}`} className="inline-flex items-center gap-1.5">
+                              <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: i.color }} />
+                              <span className="text-muted">{i.group}·{i.label}</span>
+                              <span className="num text-foreground">{i.price.toFixed(2)}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+              </>
             )}
           </Card>
 
