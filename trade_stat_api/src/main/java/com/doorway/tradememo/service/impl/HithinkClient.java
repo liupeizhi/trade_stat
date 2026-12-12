@@ -12,8 +12,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,6 +45,30 @@ public class HithinkClient {
     @Value("${hithink.api-key:}")
     private String apiKey;
 
+    /** 没有配置环境变量时，从本地文件读取（默认 ~/.tradestat/hithink.key，权限 600） */
+    @Value("${hithink.api-key-file:${user.home}/.tradestat/hithink.key}")
+    private String apiKeyFile;
+
+    private volatile String fileKey;
+
+    private String key() {
+        if (apiKey != null && !apiKey.trim().isEmpty()) {
+            return apiKey.trim();
+        }
+        if (fileKey != null) {
+            return fileKey;
+        }
+        try {
+            Path p = Paths.get(apiKeyFile);
+            if (Files.exists(p)) {
+                fileKey = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).trim();
+            }
+        } catch (Exception e) {
+            log.debug("[同花顺] 读取 Key 文件失败 {} {}", apiKeyFile, e.getMessage());
+        }
+        return fileKey == null ? "" : fileKey;
+    }
+
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
@@ -51,7 +78,7 @@ public class HithinkClient {
     private volatile Map<String, String> conceptNameToCode = new LinkedHashMap<>();
 
     public boolean enabled() {
-        return apiKey != null && !apiKey.trim().isEmpty();
+        return !key().isEmpty();
     }
 
     // ================================================================
@@ -272,7 +299,7 @@ public class HithinkClient {
         }
         Request request = new Request.Builder()
                 .url(b.build())
-                .header("X-api-key", apiKey.trim())
+                .header("X-api-key", key())
                 .header("User-Agent", UA)
                 .get()
                 .build();

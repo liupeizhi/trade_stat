@@ -85,6 +85,8 @@ management:
 hithink:
   base-url: ${HITHINK_FINANCE_BASE_URL:https://fuyao.aicubes.cn}
   api-key: ${HITHINK_FINANCE_API_KEY:}
+  # 没有环境变量时从该文件读取（不要提交到仓库）
+  api-key-file: ${HITHINK_FINANCE_API_KEY_FILE:${user.home}/.tradestat/hithink.key}
 
 ai:
   base-url: ${AI_BASE_URL:https://api.deepseek.com/v1}

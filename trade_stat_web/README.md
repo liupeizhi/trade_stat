@@ -589,9 +589,11 @@ const sortedRows = useMemo(() => {
 hithink:
   base-url: ${HITHINK_FINANCE_BASE_URL:https://fuyao.aicubes.cn}
   api-key: ${HITHINK_FINANCE_API_KEY:}
+  api-key-file: ${HITHINK_FINANCE_API_KEY_FILE:${user.home}/.tradestat/hithink.key}
 ```
 
-未配置 Key 时客户端自动禁用，全部走原有东财/腾讯链路。
+Key 读取顺序：环境变量 `HITHINK_FINANCE_API_KEY` → 本地文件 `~/.tradestat/hithink.key`（权限 600，不提交仓库）。
+本机已写入该文件；未配置时客户端自动禁用，全部走原有东财/腾讯链路。
 
 **当前用途（都是「兜底/补充」，不改变主链路口径）**
 
