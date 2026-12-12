@@ -28,7 +28,11 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class WatchlistService {
 
-    private static final String QUOTE_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get";
+    /** ulist 批量行情：主站偶发断连，备用 push2his */
+    private static final String[] QUOTE_HOSTS = {
+            "https://push2.eastmoney.com/api/qt/ulist.np/get",
+            "https://push2his.eastmoney.com/api/qt/ulist.np/get"
+    };
     private static final String UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
@@ -96,51 +100,81 @@ public class WatchlistService {
                 }
                 secids.append(marketPrefix(items.get(i).getCode())).append('.').append(items.get(i).getCode());
             }
-            String url = QUOTE_URL + "?secids=" + secids
-                    + "&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f20,f21"
-                    + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
-            Request request = new Request.Builder()
-                    .url(url)
-                    .header("User-Agent", UA)
-                    .header("Referer", "https://quote.eastmoney.com/")
-                    .get()
-                    .build();
-            try (Response resp = client.newCall(request).execute()) {
-                if (resp.isSuccessful() && resp.body() != null) {
-                    JSONObject root = JSON.parseObject(resp.body().string());
-                    JSONObject data = root == null ? null : root.getJSONObject("data");
-                    JSONArray diff = data == null ? null : data.getJSONArray("diff");
-                    if (diff != null) {
-                        for (int i = 0; i < diff.size(); i++) {
-                            JSONObject o = diff.getJSONObject(i);
-                            String code = o.getString("f12");
-                            if (code == null) {
-                                continue;
-                            }
-                            Map<String, Object> q = new LinkedHashMap<>();
-                            String name = o.getString("f14");
-                            q.put("quoteName", name == null ? null : name.replaceAll("\\s+", ""));
-                            // ulist 接口的价格/涨跌幅/换手/量比/高低开昨收都放大了 100 倍
-                            q.put("price", round(dbl(o, "f2") / 100));
-                            q.put("pct", round(dbl(o, "f3") / 100));
-                            q.put("volume", dbl(o, "f5"));
-                            q.put("amount", dbl(o, "f6"));
-                            q.put("turnoverRate", round(dbl(o, "f8") / 100));
-                            q.put("volRatio", round(dbl(o, "f10") / 100));
-                            q.put("high", round(dbl(o, "f15") / 100));
-                            q.put("low", round(dbl(o, "f16") / 100));
-                            q.put("open", round(dbl(o, "f17") / 100));
-                            q.put("preClose", round(dbl(o, "f18") / 100));
-                            q.put("marketCap", dbl(o, "f20"));
-                            q.put("floatCap", dbl(o, "f21"));
-                            out.put(code, q);
-                        }
+            boolean ok = false;
+            for (String host : QUOTE_HOSTS) {
+                if (ok) {
+                    break;
+                }
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    Map<String, Map<String, Object>> batch = fetchBatch(host, secids.toString());
+                    if (!batch.isEmpty()) {
+                        out.putAll(batch);
+                        ok = true;
+                        break;
+                    }
+                    try {
+                        Thread.sleep(120);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
                     }
                 }
-            } catch (Exception e) {
-                log.debug("[自选股] 行情请求失败 {}", e.getMessage());
+            }
+            if (!ok) {
+                log.warn("[自选股] 行情获取失败 {}~{}", from, to);
             }
             from = to;
+        }
+        return out;
+    }
+
+    private Map<String, Map<String, Object>> fetchBatch(String host, String secids) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        String url = host + "?secids=" + secids
+                + "&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f20,f21"
+                + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
+        Request request = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://quote.eastmoney.com/")
+                .get()
+                .build();
+        try (Response resp = client.newCall(request).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) {
+                return out;
+            }
+            JSONObject root = JSON.parseObject(resp.body().string());
+            JSONObject data = root == null ? null : root.getJSONObject("data");
+            JSONArray diff = data == null ? null : data.getJSONArray("diff");
+            if (diff == null) {
+                return out;
+            }
+            for (int i = 0; i < diff.size(); i++) {
+                JSONObject o = diff.getJSONObject(i);
+                String code = o.getString("f12");
+                if (code == null) {
+                    continue;
+                }
+                Map<String, Object> q = new LinkedHashMap<>();
+                String name = o.getString("f14");
+                q.put("quoteName", name == null ? null : name.replaceAll("\\s+", ""));
+                // ulist 接口的价格/涨跌幅/换手/量比/高低开昨收都放大了 100 倍
+                q.put("price", round(dbl(o, "f2") / 100));
+                q.put("pct", round(dbl(o, "f3") / 100));
+                q.put("volume", dbl(o, "f5"));
+                q.put("amount", dbl(o, "f6"));
+                q.put("turnoverRate", round(dbl(o, "f8") / 100));
+                q.put("volRatio", round(dbl(o, "f10") / 100));
+                q.put("high", round(dbl(o, "f15") / 100));
+                q.put("low", round(dbl(o, "f16") / 100));
+                q.put("open", round(dbl(o, "f17") / 100));
+                q.put("preClose", round(dbl(o, "f18") / 100));
+                q.put("marketCap", dbl(o, "f20"));
+                q.put("floatCap", dbl(o, "f21"));
+                out.put(code, q);
+            }
+        } catch (Exception e) {
+            log.debug("[自选股] 行情请求失败 host={} {}", host, e.getMessage());
         }
         return out;
     }
