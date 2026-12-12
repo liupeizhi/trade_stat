@@ -934,6 +934,17 @@ export const api = {
   // 当前持仓当日分时盈亏
   intradayProfit: () =>
     request<IntradayProfit>('position/intraday_profit', { quiet: true, timeoutMs: 30_000 }),
+  /** 已归档的分时盈亏交易日（倒序） */
+  intradayProfitDays: (limit = 120) => request<string[]>(`position/intraday_profit/days?limit=${limit}`),
+  /** 某个交易日已归档的分时盈亏曲线 */
+  intradayProfitHistory: (day: string) =>
+    request<{
+      day: string
+      times: string[]
+      profits: number[]
+      marketValues: number[]
+      currentProfits: number[]
+    }>(`position/intraday_profit/history?day=${encodeURIComponent(day)}`),
 
   // 交易计算（异步任务）
   /** 提交计算任务：mode=all 全量（/position/computeAll）；mode=from 从 startDay 起（/position/compute?start=） */

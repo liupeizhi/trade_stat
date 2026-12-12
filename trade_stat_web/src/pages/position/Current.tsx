@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid, BarChart3 } from 'lucide-react'
+import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid, BarChart3, History } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma } from '@/lib/format'
@@ -85,6 +85,9 @@ export default function Current() {
 
   const palette = useChartTheme()
 
+  const [showHistory, setShowHistory] = useState(false)
+  const [historyDay, setHistoryDay] = useState('')
+
   // ===== 当日分时盈亏 =====
   const { data: intraday } = useQuery({
     queryKey: QK.intradayProfit,
@@ -99,6 +102,29 @@ export default function Current() {
     },
     staleTime: 3_000,
   })
+
+  const { data: historyDays } = useQuery({
+    queryKey: ['intraday-profit-days'],
+    queryFn: () => api.intradayProfitDays(120),
+    enabled: showHistory,
+    staleTime: 60_000,
+  })
+  useEffect(() => {
+    if (showHistory && !historyDay && historyDays?.length) {
+      setHistoryDay(historyDays[0])
+    }
+  }, [showHistory, historyDay, historyDays])
+
+  const { data: historyCurve, isLoading: historyLoading } = useQuery({
+    queryKey: ['intraday-profit-history', historyDay],
+    queryFn: () => api.intradayProfitHistory(historyDay),
+    enabled: showHistory && !!historyDay,
+    staleTime: 5 * 60_000,
+  })
+  const historyOption = useMemo(
+    () => buildIntradayProfitOption(historyCurve?.times ?? [], historyCurve?.profits ?? [], palette),
+    [historyCurve, palette],
+  )
 
   const intradayOption = useMemo(
     () => buildIntradayProfitOption(intraday?.times ?? [], intraday?.profits ?? [], palette),
@@ -688,6 +714,12 @@ export default function Current() {
             <div className="mt-0.5" title="期末持仓市值 − 昨收持仓市值 − 今日买入 + 今日卖出（含费用）">
               含今日买卖已实现盈亏
             </div>
+            <button
+              onClick={() => setShowHistory(true)}
+              className="mt-1 inline-flex items-center gap-1 text-[11px] text-accent transition-colors hover:underline"
+            >
+              <History size={11} /> 历史分时
+            </button>
           </div>
         </div>
 
@@ -808,6 +840,69 @@ export default function Current() {
           name={lookupName(codeMap, chartFor.code)}
           onClose={() => setChartFor(null)}
         />
+      )}
+
+      {/* 历史分时盈亏（已归档） */}
+      {showHistory && (
+        <Modal
+          onClose={() => setShowHistory(false)}
+          ariaLabel="历史分时盈亏"
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="w-[92vw] max-w-[900px] rounded-dialog border border-border bg-surface p-0"
+        >
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <History size={15} className="text-accent" />
+            <span className="text-sm font-medium">历史分时盈亏</span>
+            <select
+              value={historyDay}
+              onChange={(e) => setHistoryDay(e.target.value)}
+              className="num ml-2 h-7 rounded-btn border border-border bg-surface px-1.5 text-[11.5px] text-secondary outline-none"
+            >
+              {(historyDays ?? []).map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => setShowHistory(false)}
+              aria-label="关闭"
+              className="ml-auto rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="p-3">
+            {historyLoading ? (
+              <PageLoading />
+            ) : (historyCurve?.times.length ?? 0) === 0 ? (
+              <div className="flex h-64 items-center justify-center text-[12.5px] text-muted">
+                该交易日暂无归档数据
+              </div>
+            ) : (
+              <>
+                <EChart option={historyOption} height={340} />
+                <div className="mt-1 flex items-center justify-between px-1 text-[11px] text-muted">
+                  <span>
+                    {historyCurve?.times[0]} ~ {historyCurve?.times[historyCurve.times.length - 1]} ·{' '}
+                    {historyCurve?.times.length} 个点
+                  </span>
+                  <span>
+                    收盘当日盈亏{' '}
+                    <span
+                      className={cn(
+                        'num',
+                        (historyCurve?.profits[historyCurve.profits.length - 1] ?? 0) >= 0 ? 'text-bull' : 'text-bear',
+                      )}
+                    >
+                      {fmtMoneyComma(historyCurve?.profits[historyCurve.profits.length - 1] ?? 0)}
+                    </span>
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+        </Modal>
       )}
 
       {/* 提醒设置弹窗 */}

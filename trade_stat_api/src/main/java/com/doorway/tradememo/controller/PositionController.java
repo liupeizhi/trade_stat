@@ -9,6 +9,7 @@ import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.resp.PageResponse;
 import com.doorway.tradememo.service.IPositionService;
 import com.doorway.tradememo.service.impl.HistoryScoreService;
+import com.doorway.tradememo.service.impl.IntradayProfitArchiveService;
 import com.doorway.tradememo.service.impl.IntradayProfitService;
 import com.doorway.tradememo.service.impl.ScoreBatchService;
 import com.doorway.tradememo.vo.HistoryScoreVO;
@@ -41,6 +42,9 @@ public class PositionController {
     private IntradayProfitService intradayProfitService;
 
     @Autowired
+    private IntradayProfitArchiveService intradayProfitArchiveService;
+
+    @Autowired
     private HistoryScoreService historyScoreService;
 
     @Autowired
@@ -58,7 +62,24 @@ public class PositionController {
     @ApiOperation(value = "当前持仓当日分时盈亏")
     @GetMapping("/intraday_profit")
     public CommonResponse<IntradayProfitVO> intradayProfit() {
-        return new CommonResponse<>(intradayProfitService.build());
+        IntradayProfitVO vo = intradayProfitService.build();
+        // 异步落库，不阻塞页面响应
+        intradayProfitArchiveService.saveAsync(vo);
+        return new CommonResponse<>(vo);
+    }
+
+    @ApiOperation(value = "已归档的分时盈亏交易日（倒序）")
+    @GetMapping("/intraday_profit/days")
+    public CommonResponse<List<String>> intradayProfitDays(
+            @RequestParam(value = "limit", defaultValue = "120") Integer limit) {
+        return new CommonResponse<>(intradayProfitArchiveService.recentDays(limit == null ? 120 : limit));
+    }
+
+    @ApiOperation(value = "某个交易日已归档的分时盈亏曲线")
+    @GetMapping("/intraday_profit/history")
+    public CommonResponse<java.util.Map<String, Object>> intradayProfitHistory(
+            @RequestParam("day") String day) {
+        return new CommonResponse<>(intradayProfitArchiveService.history(day));
     }
 
     /**
