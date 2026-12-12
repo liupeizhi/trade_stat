@@ -238,7 +238,10 @@ public class StockAnalysisService {
             b.put("high", num(q.getHigh()));
             b.put("low", num(q.getLow()));
             b.put("close", num(q.getClose()));
+            b.put("lastClose", num(q.getLastClose()));
             b.put("volume", num(q.getTurnover()));
+            b.put("amount", num(q.getTurnoverValue()));
+            b.put("turnoverRate", num(q.getTurnoverRate()));
             barsOut.add(b);
         }
 

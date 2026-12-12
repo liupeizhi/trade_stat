@@ -32,6 +32,34 @@ export const LEVEL_GROUPS: LevelGroupMeta[] = [
   { key: 'round', label: '整数关口', kind: 'static', color: '#94A3B8' },
 ]
 
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+function weekdayLabel(date: string): string {
+  const d = new Date(`${date}T00:00:00`)
+  return Number.isNaN(d.getTime()) ? '' : WEEKDAYS[d.getDay()]
+}
+
+function fmtPrice(v: number | null | undefined): string {
+  return v == null || !Number.isFinite(v) ? '—' : v.toFixed(2)
+}
+
+/** 股 → 万手（1 手 = 100 股） */
+function fmtVolume(shares: number | null | undefined): string {
+  if (shares == null || !Number.isFinite(shares)) return '—'
+  return `${(shares / 1e6).toFixed(2)} 万手`
+}
+
+/** 元 → 亿 / 万 */
+function fmtAmount(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(2)} 亿` : `${(v / 1e4).toFixed(0)} 万`
+}
+
+function fmtPct(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
+}
+
 /** 某分组的条目数（静态=价位条数，带状=曲线条数） */
 export function groupCount(levels: StockLevels, g: LevelGroupMeta): number {
   if (g.kind === 'static') return levels.levels[g.key]?.length ?? 0
@@ -123,10 +151,108 @@ export function AnalysisKChart({ levels, groups, height = 480 }: AnalysisKChartP
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
-        axisPointer: { type: 'cross' },
+        confine: true,
+        axisPointer: {
+          type: 'cross',
+          label: { backgroundColor: palette.accent, color: '#fff', fontSize: 10 },
+        },
         backgroundColor: palette.axis,
         borderColor: palette.axis,
-        textStyle: { color: palette.text, fontSize: 11 },
+        padding: 0,
+        extraCssText: 'border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.35);',
+        textStyle: { color: '#fff', fontSize: 11 },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? (params as Array<{ dataIndex: number }>) : []
+          if (!list.length) return ''
+          const idx = list[0].dataIndex
+          const b = bars[idx]
+          if (!b) return ''
+          const close = b.close ?? 0
+          const prev = idx > 0 ? bars[idx - 1].close : (b.lastClose ?? null)
+          const pct = prev != null && prev > 0 ? (close / prev - 1) * 100 : null
+          const up = pct == null || pct >= 0
+          const color = up ? palette.up : palette.down
+          const muted = palette.text
+          const divider = `<div style="height:1px;background:${palette.splitLine};margin:5px 0"></div>`
+          const kv = (k: string, v: string, c = '#fff') =>
+            `<div style="display:flex;justify-content:space-between;gap:14px"><span style="color:${muted}">${k}</span><span style="color:${c};font-variant-numeric:tabular-nums">${v}</span></div>`
+
+          // 均线
+          const maKeys = ['ma5', 'ma10', 'ma20', 'ma60']
+          const maItems = maKeys
+            .map((k, i) => {
+              const v = levels.ma?.[k]?.[idx]
+              if (v == null || !Number.isFinite(v)) return ''
+              return `<span style="color:${palette.series[i % palette.series.length]}">MA${k.slice(2)} ${v.toFixed(2)}</span>`
+            })
+            .filter(Boolean)
+
+          // 已选指标：静态价位（最新快照）取现价上下各 2 条；通道取当前 bar 的值
+          const refClose = levels.close ?? close
+          const groupRows: string[] = []
+          let hasStatic = false
+          for (const key of groups) {
+            const meta = LEVEL_GROUPS.find((x) => x.key === key)
+            if (!meta) continue
+            let vals: string[] = []
+            if (meta.kind === 'static') {
+              const uniq: PriceLevel[] = []
+              for (const lv of levels.levels[key] ?? []) {
+                if (!uniq.some((x) => Math.abs(x.price - lv.price) < 0.005)) uniq.push(lv)
+              }
+              hasStatic = true
+              const above = uniq.filter((x) => x.price > refClose).sort((a, b) => a.price - b.price).slice(0, 2)
+              const below = uniq
+                .filter((x) => x.price <= refClose)
+                .sort((a, b) => b.price - a.price)
+                .slice(0, 2)
+              vals = [...below, ...above]
+                .sort((a, b) => b.price - a.price)
+                .map((lv) => `${lv.label} <b>${lv.price.toFixed(2)}</b>`)
+            } else {
+              vals = Object.entries(levels.series[key] ?? {})
+                .map(([name, arr]) => {
+                  const v = arr?.[idx]
+                  if (v == null || !Number.isFinite(v)) return ''
+                  return `${CURVE_LABEL[name] ?? name} <b>${v.toFixed(2)}</b>`
+                })
+                .filter(Boolean) as string[]
+            }
+            if (!vals.length) continue
+            groupRows.push(
+              `<div style="margin-top:3px;line-height:1.65"><span style="color:${meta.color}">●</span> ` +
+                `<span style="color:${muted};font-size:10px">${meta.label}</span> ` +
+                `<span style="font-size:11px">${vals.join(' · ')}</span></div>`,
+            )
+          }
+
+          const oh = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 16px;line-height:1.65">` +
+            kv('开', fmtPrice(b.open)) + kv('高', fmtPrice(b.high)) +
+            kv('低', fmtPrice(b.low)) + kv('收', fmtPrice(b.close), color) +
+            `</div>`
+
+          return (
+            `<div style="padding:8px 10px;min-width:210px;max-width:330px">` +
+            `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:3px">` +
+            `<span style="color:${muted};font-size:10.5px">${b.date} ${weekdayLabel(b.date)}</span>` +
+            `<span style="color:${color};font-size:12px;font-weight:600">${fmtPct(pct)}</span>` +
+            `</div>` +
+            oh +
+            `<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 16px;line-height:1.65">` +
+            kv('成交量', fmtVolume(b.volume)) + kv('成交额', fmtAmount(b.amount)) +
+            kv('换手率', b.turnoverRate != null ? `${b.turnoverRate.toFixed(2)}%` : '—') +
+            kv('振幅', prev != null && prev > 0 && b.high != null && b.low != null
+              ? `${(((b.high - b.low) / prev) * 100).toFixed(2)}%`
+              : '—') +
+            `</div>` +
+            (maItems.length ? divider + `<div style="line-height:1.7">${maItems.join(' · ')}</div>` : '') +
+            (groupRows.length ? divider + groupRows.join('') : '') +
+            (hasStatic
+              ? `<div style="margin-top:3px;font-size:9.5px;color:${muted};opacity:.75">静态价位为最新快照</div>`
+              : '') +
+            `</div>`
+          )
+        },
       },
       grid: [
         { left: 56, right: 16, top: 18, height: height * 0.6 },
@@ -281,5 +407,3 @@ export function groupedLevelItems(levels: StockLevels, groups: string[]): LevelG
   return out
 }
 
-/** 未使用的类型占位（避免 PriceLevel 被 tree-shake 报未使用） */
-export type _PriceLevel = PriceLevel

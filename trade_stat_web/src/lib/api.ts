@@ -278,7 +278,14 @@ export interface LevelBar {
   high: number | null
   low: number | null
   close: number | null
+  /** 昨日收盘（用于首根 K 线算涨跌幅） */
+  lastClose?: number | null
+  /** 成交量（股） */
   volume: number | null
+  /** 成交额（元） */
+  amount?: number | null
+  /** 换手率（%） */
+  turnoverRate?: number | null
 }
 
 export interface StockLevels {
