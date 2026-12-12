@@ -133,19 +133,15 @@ export default function ConceptAnalysis() {
         >
           <Repeat size={13} /> 涨幅RPS轮动
         </button>
-        <select
+        <input
+          type="date"
           value={date}
+          min={(data?.availableDates ?? []).slice(-1)[0] ?? undefined}
+          max={(data?.availableDates ?? [])[0] ?? undefined}
           onChange={(e) => setDate(e.target.value)}
           className="num h-8 rounded-input border border-border bg-surface px-2 text-[12px] text-secondary outline-none focus:border-accent"
-          title="选择交易日（只列出已有每日快照的日期）"
-        >
-          <option value="">最新交易日</option>
-          {(data?.availableDates ?? []).map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
+          title="选择交易日（无快照的日期会自动回退到最近交易日）"
+        />
         {date && (
           <button
             onClick={() => setDate('')}
