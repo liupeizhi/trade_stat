@@ -1701,19 +1701,17 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 
 ## 盈亏分析（分析 → 盈亏分析）
 
-`/analysis/profit`，五组 Top 10，全部用**横向柱状图**展示
+`/analysis/profit`，两组 Top 10（日期 + 股票）
 （第 1 名在最上方，柱长按 |值|，数值标在柱尾；盈利红、亏损绿、其他指标用主题色）：
 
 | 板块 | 数据来源 | 说明 |
 |---|---|---|
 | 盈亏最大的日期（日/月/年） | `GET /profit/calendar`（全历史区间） | 主面板用**时间轴**展示：盈利/亏损各取前 10，按日期排序排成一条轴（间隔为近似表示，非真实时间差），柱子高度按金额成比例，红上绿下；点柱子下钻该日/月/年明细。日/月 另有「查看更多」弹窗（前 100 条横向柱状图） |
 | 盈亏最大的股票 | `/position/stock_history_positions` | **只统计已清仓的股票**：按各轮清仓利润求和（不含当前持仓浮盈）。主面板用**热力图**（盈利红/亏损绿，面积按 \|盈亏\|），点方块弹出该股个股分析；「查看更多」仍是前 100 条柱状图 |
-| 操作次数最多 | `/profit/stock_stats` | `count(*)` per code |
-| 持股时长最长 | `/profit/stock_stats` | 历次清仓周期持天数之和 + 当前持仓天数 |
-| 交易流水最大 | `/profit/stock_stats` | 买入额 + 卖出额（不含费用） |
 
-后端新增 `GET /profit/stock_stats`，返回每只股票的
-`{code, profit, tradeCount, turnover, holdDays}`：
+后端 `GET /profit/stock_stats` 返回每只股票的
+`{code, profit, tradeCount, turnover, holdDays}`（页面只再用 `tradeCount` 展示个股弹窗，
+「操作次数 / 持股时长 / 交易流水」三个榜单已下线）：
 
 - `profit` 来自 `stock_position_day` 按代码汇总
 - `tradeCount` / `turnover` 来自 `trade_detail` 分组统计

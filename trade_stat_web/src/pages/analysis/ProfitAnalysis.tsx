@@ -42,7 +42,7 @@ function fmtPeriod(key: string, unit: Unit): string {
  * 盈亏分析：各种「Top 10」。
  *
  * - 日期维度（日/月/年）：盈亏最大 / 亏损最大的前 10
- * - 股票维度：盈利 / 亏损最大、操作次数、持股时长、交易流水
+ * - 股票维度：盈利 / 亏损最大（热力图 + Top 100）
  */
 export default function ProfitAnalysis() {
   const codeMap = useCodeMap()
@@ -114,8 +114,6 @@ export default function ProfitAnalysis() {
       sub: code,
       profit,
       tradeCount: statsByCode.get(code)?.tradeCount ?? 0,
-      turnover: statsByCode.get(code)?.turnover ?? 0,
-      holdDays: statsByCode.get(code)?.holdDays ?? 0,
     }))
     const byProfitDesc = [...withCode].sort((a, b) => b.profit - a.profit)
     return {
@@ -126,18 +124,6 @@ export default function ProfitAnalysis() {
         .sort((a, b) => a.profit - b.profit)
         .filter((s) => s.profit < 0)
         .map((s) => ({ label: s.label, sub: s.sub, value: s.profit, code: s.sub, tradeCount: s.tradeCount })),
-      tradeCount: [...withCode]
-        .sort((a, b) => b.tradeCount - a.tradeCount)
-        .slice(0, TOP_N)
-        .map((s) => ({ label: s.label, sub: s.sub, value: s.tradeCount })),
-      holdDays: [...withCode]
-        .sort((a, b) => b.holdDays - a.holdDays)
-        .slice(0, TOP_N)
-        .map((s) => ({ label: s.label, sub: s.sub, value: s.holdDays })),
-      turnover: [...withCode]
-        .sort((a, b) => b.turnover - a.turnover)
-        .slice(0, TOP_N)
-        .map((s) => ({ label: s.label, sub: s.sub, value: s.turnover })),
     }
   }, [statsQ.data, clearedProfit, codeMap])
 
@@ -268,24 +254,6 @@ export default function ProfitAnalysis() {
             </div>
           </Card>
 
-          {/* 操作次数 / 持股时长 / 交易流水 */}
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <Card className="p-0" title="操作次数最多">
-              <div className="p-4">
-                <TopBar rows={stockRanks.tradeCount} palette={palette} tone="neutral" format={(v) => `${v} 次`} height={320} />
-              </div>
-            </Card>
-            <Card className="p-0" title="持股时长最长">
-              <div className="p-4">
-                <TopBar rows={stockRanks.holdDays} palette={palette} tone="neutral" format={(v) => `${v} 天`} height={320} />
-              </div>
-            </Card>
-            <Card className="p-0" title="交易流水最大">
-              <div className="p-4">
-                <TopBar rows={stockRanks.turnover} palette={palette} tone="neutral" format={(v) => `¥${fmtShort(v)}`} height={320} />
-              </div>
-            </Card>
-          </div>
         </>
       )}
 
