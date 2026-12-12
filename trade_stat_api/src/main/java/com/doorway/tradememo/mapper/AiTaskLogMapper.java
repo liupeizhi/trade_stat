@@ -48,6 +48,20 @@ public interface AiTaskLogMapper {
             "</script>"})
     int count(@Param("type") String type, @Param("status") String status);
 
+    /** 按当前筛选条件汇总 token 用量 */
+    @Select({"<script>",
+            "select count(1) as cnt,",
+            " coalesce(sum(prompt_tokens), 0) as promptTokens,",
+            " coalesce(sum(completion_tokens), 0) as completionTokens,",
+            " coalesce(sum(total_tokens), 0) as totalTokens",
+            " from ai_task_log",
+            "<where>",
+            "<if test=\"type != null and type != ''\"> and task_type = #{type}</if>",
+            "<if test=\"status != null and status != ''\"> and status = #{status}</if>",
+            "</where>",
+            "</script>"})
+    java.util.Map<String, Object> summary(@Param("type") String type, @Param("status") String status);
+
     /** 服务异常重启后，把仍处于 RUNNING 的记录标为失败，避免页面永远显示运行中 */
     @Update("update ai_task_log set status='FAILED', finished_at=now(), message='服务重启，任务中断'"
             + " where status='RUNNING' and started_at < date_sub(now(), interval 1 hour)")

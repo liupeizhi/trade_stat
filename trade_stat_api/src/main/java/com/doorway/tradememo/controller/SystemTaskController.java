@@ -100,6 +100,7 @@ public class SystemTaskController {
         int p = Math.max(page == null ? 1 : page, 1);
         List<AiTaskLog> rows = aiTaskLogMapper.page(type, status, size, (p - 1) * size);
         int total = aiTaskLogMapper.count(type, status);
+        Map<String, Object> summary = aiTaskLogMapper.summary(type, status);
         List<Map<String, Object>> list = new ArrayList<>();
         for (AiTaskLog r : rows) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -121,7 +122,9 @@ public class SystemTaskController {
             m.put("totalTokens", r.getTotalTokens());
             list.add(m);
         }
-        return new CommonResponse<>(pagePayload(list, total, p, size));
+        Map<String, Object> out = pagePayload(list, total, p, size);
+        out.put("summary", summary);
+        return new CommonResponse<>(out);
     }
 
     @ApiOperation(value = "查看 AI 任务报告正文")

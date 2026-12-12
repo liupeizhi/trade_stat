@@ -98,15 +98,10 @@ function Pager({ page, pageSize, total, onPage, onPageSize }: PagerProps) {
   )
 }
 
-/** 系统设置 → 任务管理：定时任务 + 执行记录 + AI 分析任务 */
+/** 系统设置 → 任务管理：定时任务（执行记录按任务弹窗查看）+ AI 分析任务 */
 export default function Tasks() {
   const codeMap = useCodeMap()
   const qc = useQueryClient()
-
-  // 定时任务执行记录
-  const [runTaskKey, setRunTaskKey] = useState<string>('')
-  const [runPage, setRunPage] = useState(1)
-  const [runPageSize, setRunPageSize] = useState(20)
 
   // AI 任务记录
   const [aiType, setAiType] = useState<string>('')
@@ -129,12 +124,6 @@ export default function Tasks() {
     staleTime: 2_000,
   })
 
-  const { data: runs, isLoading: runsLoading } = useQuery({
-    queryKey: ['task-runs', runTaskKey, runPage, runPageSize],
-    queryFn: () => api.taskRuns(runTaskKey || null, runPage, runPageSize),
-    refetchInterval: 8_000,
-  })
-
   const { data: historyRuns, isLoading: historyLoading } = useQuery({
     queryKey: ['task-runs-modal', historyTask?.key, historyPage, historyPageSize],
     queryFn: () => api.taskRuns(historyTask!.key, historyPage, historyPageSize),
@@ -151,8 +140,6 @@ export default function Tasks() {
 
   const scheduled: ScheduledTaskInfo[] = overview?.scheduled ?? []
   const activeAi = overview?.activeAi ?? []
-
-  const taskName = (key: string) => scheduled.find((t) => t.key === key)?.name ?? key
 
   const openContent = async (row: AiTaskLogInfo) => {
     if (!row.reportId) return
@@ -264,76 +251,8 @@ export default function Tasks() {
           </div>
         )}
         <div className="border-t border-border/60 px-3 py-1.5 text-[10.5px] text-muted">
-          手动执行与定时触发共用同一把锁；每次执行都会写入 task_run_log（见下方执行记录）。
+          手动执行与定时触发共用同一把锁；每次执行都会写入 task_run_log，点击「执行记录」查看。
         </div>
-      </Card>
-
-      {/* 执行记录 */}
-      <Card className="p-0">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
-          <span className="text-[12.5px] font-medium">执行记录</span>
-          <select
-            value={runTaskKey}
-            onChange={(e) => {
-              setRunTaskKey(e.target.value)
-              setRunPage(1)
-            }}
-            className="h-7 rounded-btn border border-border bg-surface px-1.5 text-[11.5px] text-secondary outline-none"
-          >
-            <option value="">全部任务</option>
-            {scheduled.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          <span className="num ml-auto text-[11px] text-muted">{runs?.total ?? 0} 次</span>
-        </div>
-        {runsLoading && !runs ? (
-          <div className="flex h-24 items-center justify-center text-[12px] text-muted">加载中…</div>
-        ) : (runs?.list.length ?? 0) === 0 ? (
-          <div className="px-3 py-8 text-center text-[12px] text-muted">还没有执行记录</div>
-        ) : (
-          <div className="overflow-auto">
-            <table className="w-full text-[11.5px]">
-              <thead className="bg-surface">
-                <tr className="text-[10.5px] text-muted">
-                  <th className="px-3 py-1.5 text-left font-normal">开始时间</th>
-                  <th className="px-2 py-1.5 text-left font-normal">任务</th>
-                  <th className="px-2 py-1.5 text-right font-normal">耗时</th>
-                  <th className="px-2 py-1.5 text-left font-normal">状态</th>
-                  <th className="px-3 py-1.5 text-left font-normal">信息</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(runs?.list ?? []).map((r: TaskRunLogInfo) => {
-                  const st = statusMeta(r.status)
-                  return (
-                    <tr key={r.id} className="border-t border-border/40">
-                      <td className="num px-3 py-1.5 text-secondary">{r.startedAt}</td>
-                      <td className="px-2 py-1.5 text-foreground">{taskName(r.taskKey)}</td>
-                      <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(r.durationMs)}</td>
-                      <td className={cn('px-2 py-1.5', st.cls)}>{st.label}</td>
-                      <td className="max-w-[420px] truncate px-3 py-1.5 text-[10.5px] text-muted" title={r.message ?? ''}>
-                        {r.message ?? ''}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <Pager
-          page={runs?.page ?? runPage}
-          pageSize={runs?.pageSize ?? runPageSize}
-          total={runs?.total ?? 0}
-          onPage={setRunPage}
-          onPageSize={(s) => {
-            setRunPageSize(s)
-            setRunPage(1)
-          }}
-        />
       </Card>
 
       {/* AI 分析任务 */}
