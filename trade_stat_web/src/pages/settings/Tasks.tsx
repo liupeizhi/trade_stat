@@ -34,6 +34,11 @@ function fmtDuration(raw?: number | string | null): string {
   return `${Math.floor(sec / 60)} 分 ${Math.round(sec % 60)} 秒`
 }
 
+function shortText(text: string | null | undefined, max = 24): string {
+  if (!text) return ''
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
 function fmtTokens(raw?: number | string | null): string {
   const n = typeof raw === 'string' ? Number(raw) : raw
   if (n == null || !Number.isFinite(n) || n <= 0) return '—'
@@ -43,9 +48,10 @@ function fmtTokens(raw?: number | string | null): string {
 function statusMeta(status?: string | null) {
   switch (status) {
     case 'SUCCESS':
-      return { label: '成功', cls: 'text-bull' }
+      // 任务状态用固定绿色，不随涨跌色（bull/bear）变化
+      return { label: '成功', cls: 'text-[#12B76A]' }
     case 'FAILED':
-      return { label: '失败', cls: 'text-bear' }
+      return { label: '失败', cls: 'text-danger' }
     case 'RUNNING':
       return { label: '运行中', cls: 'text-accent' }
     default:
@@ -223,6 +229,7 @@ export default function Tasks() {
                       {t.lastStatus && (
                         <span className={cn('ml-2', st.cls)} title={t.lastMessage ?? undefined}>
                           {st.label}
+                          {t.lastStatus === 'FAILED' && t.lastMessage ? ` · ${shortText(t.lastMessage)}` : ''}
                         </span>
                       )}
                     </div>
@@ -368,8 +375,16 @@ export default function Tasks() {
                         <span className="text-foreground">{h.name || lookupName(codeMap, h.code) || h.code}</span>
                         <span className="num ml-1 text-[10.5px] text-muted">{h.code}</span>
                       </td>
-                      <td className={cn('px-2 py-1.5', st.cls)} title={h.message ?? undefined}>
-                        {st.label}
+                      <td className="px-2 py-1.5">
+                        <div className={st.cls}>{st.label}</div>
+                        {h.status === 'FAILED' && h.message && (
+                          <div
+                            className="max-w-[200px] truncate text-[10px] text-danger/80"
+                            title={h.message}
+                          >
+                            {h.message}
+                          </div>
+                        )}
                       </td>
                       <td className="num px-2 py-1.5 text-secondary">{h.startedAt}</td>
                       <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(h.durationMs)}</td>
@@ -457,8 +472,14 @@ export default function Tasks() {
                         <td className="num px-2 py-1.5 text-secondary">{r.finishedAt ?? '—'}</td>
                         <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(r.durationMs)}</td>
                         <td className={cn('px-2 py-1.5', st.cls)}>{st.label}</td>
-                        <td className="max-w-[220px] truncate px-4 py-1.5 text-[10.5px] text-muted" title={r.message ?? ''}>
-                          {r.message ?? ''}
+                        <td
+                          className={cn(
+                            'max-w-[220px] truncate px-4 py-1.5 text-[10.5px]',
+                            r.status === 'FAILED' ? 'text-danger/85' : 'text-muted',
+                          )}
+                          title={r.message ?? ''}
+                        >
+                          {r.message || (r.status === 'FAILED' ? '（无错误信息）' : '')}
                         </td>
                       </tr>
                     )
