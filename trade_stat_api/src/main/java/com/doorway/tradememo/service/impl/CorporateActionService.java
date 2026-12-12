@@ -6,6 +6,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.doorway.tradememo.domain.StockCorporateAction;
 import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.mapper.StockCorporateActionMapper;
+import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.quotation.QuotationChainService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
@@ -62,6 +63,9 @@ public class CorporateActionService {
     @Autowired
     private QuotationChainService quotationChainService;
 
+    @Autowired
+    private StockPositionMapper stockPositionMapper;
+
     /**
      * 每天第一次查询该股票时调用；失败不阻塞行情（下次查询会重试）。
      */
@@ -110,6 +114,41 @@ public class CorporateActionService {
                 log.warn("[除权检测] 刷新最近行情失败 code={} {}", code, ex.getMessage());
             }
         }
+    }
+
+    /**
+     * 遍历当前持仓做一次检测（盘前定时任务 + 手动触发共用）。
+     *
+     * @return 持仓股票数
+     */
+    public int checkActivePositions() {
+        java.util.Set<String> codes;
+        try {
+            codes = stockPositionMapper.getActivePositionCodes();
+        } catch (Exception e) {
+            log.warn("[除权检测] 读取持仓失败 {}", e.getMessage());
+            return 0;
+        }
+        if (CollectionUtils.isEmpty(codes)) {
+            return 0;
+        }
+        int checkedCount = 0;
+        for (String code : codes) {
+            try {
+                checkDaily(code);
+                checkedCount++;
+            } catch (Exception e) {
+                log.warn("[除权检测] 检查失败 code={} {}", code, e.getMessage());
+            }
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        log.info("[除权检测] 持仓检查完成 {} 只", checkedCount);
+        return codes.size();
     }
 
     /** 最近 N 天的除权事件（用于提示词/展示） */

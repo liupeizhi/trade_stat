@@ -1184,6 +1184,10 @@ delete from stock_condition where code='000635' and fqt=1;
 触发入口：`/quota/kline/day`、`/stock_analysis/levels`、`/stock_analysis/analyze`、`/stock_analysis/corporate_actions`。
 进程内按 `code + 日期` 幂等，同一天后续查询不再请求；接口失败不标记，下次查询重试。
 
+另外新增**盘前定时任务** `CorporateActionCheckTask`：每个交易日 **09:20** 遍历当前持仓（`vol > 0`）逐只检查，
+解决「没打开过的持仓股不会被懒检测」的盲区；与页面查询共用同一份每日幂等状态，不会重复请求。
+也可以手动触发：`POST /stock_analysis/corporate_actions/check_positions`（返回持仓只数）。
+
 | 场景 | 行为 |
 |---|---|
 | 检测到**已发生**的除权（除权日 ≤ 今天，30 天内） | 事件写入 `stock_corporate_action`（`code+ex_date` 唯一）→ 删除该股 `fqt=1`（前复权）缓存 → 强制刷新最近 10 个交易日的不复权行情 |

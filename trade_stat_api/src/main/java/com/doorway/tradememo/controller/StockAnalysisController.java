@@ -53,6 +53,12 @@ public class StockAnalysisController {
         return new CommonResponse<>(corporateActionService.recent(code, days == null ? 180 : days));
     }
 
+    @ApiOperation(value = "立即检查当前持仓的分红/除权事件（与 09:20 定时任务同逻辑）")
+    @PostMapping("/corporate_actions/check_positions")
+    public CommonResponse<Integer> checkPositionActions() {
+        return new CommonResponse<>(corporateActionService.checkActivePositions());
+    }
+
     @ApiOperation(value = "AI 分析用的外部数据（基本面/财务/公告/新闻）")
     @GetMapping("/fundamentals")
     public CommonResponse<Map<String, Object>> fundamentals(@RequestParam("code") String code,

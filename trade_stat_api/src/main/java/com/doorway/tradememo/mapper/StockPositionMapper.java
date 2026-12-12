@@ -47,4 +47,8 @@ public interface StockPositionMapper extends BaseMapper<StockPosition, String> {
     @Select("select distinct(code) from stock_position ")
     Set<String> getPositionCodes();
 
+    /** 还有持仓的股票（vol > 0），用于盘前事件检查 */
+    @Select("select distinct(code) from stock_position where vol > 0")
+    Set<String> getActivePositionCodes();
+
 }
