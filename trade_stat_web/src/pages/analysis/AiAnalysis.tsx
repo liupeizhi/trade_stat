@@ -126,7 +126,8 @@ export default function AiAnalysis() {
 
   const levelsQuery = useQuery({
     queryKey: ['stock-levels', symbol],
-    queryFn: () => api.stockLevels(symbol, 120),
+    // 取两年数据，默认视窗只看最近一年（图表内可拖回看）
+    queryFn: () => api.stockLevels(symbol, 500),
     enabled: !!symbol,
     staleTime: 60_000,
   })
@@ -381,6 +382,7 @@ export default function AiAnalysis() {
                   maPeriods={maPeriods}
                   showMacd={showMacd}
                   showKdj={showKdj}
+                  defaultWindow={250}
                   height={480 + (showMacd ? 100 : 0) + (showKdj ? 100 : 0)}
                 />
                 {/* 下方信息随开关同步：按指标分组展示 */}

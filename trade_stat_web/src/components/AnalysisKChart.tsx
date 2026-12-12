@@ -15,6 +15,8 @@ export interface AnalysisKChartProps {
   showMacd?: boolean
   /** 副图：KDJ */
   showKdj?: boolean
+  /** 默认视窗：只显示最近 N 根（默认 250 ≈ 一年交易日），可拖滑块回看更早 */
+  defaultWindow?: number
   height?: number
 }
 
@@ -141,6 +143,7 @@ export function AnalysisKChart({
   maPeriods = [5, 10, 20, 60],
   showMacd = false,
   showKdj = false,
+  defaultWindow = 250,
   height = 480,
 }: AnalysisKChartProps) {
   const palette = useChartTheme()
@@ -178,6 +181,12 @@ export function AnalysisKChart({
     })
 
     const seriesIndexes = panels.map((_, i) => i)
+
+    // 默认只显示最近一年（250 根），左侧滑块可继续回看
+    const zoomStart =
+      defaultWindow > 0 && bars.length > defaultWindow
+        ? Math.max(0, 100 - (defaultWindow / bars.length) * 100)
+        : 0
 
     const maSeries = maPeriods
       .map((period) => {
@@ -487,13 +496,13 @@ export function AnalysisKChart({
         }
       }),
       dataZoom: [
-        { type: 'inside', xAxisIndex: seriesIndexes, start: 0, end: 100 },
+        { type: 'inside', xAxisIndex: seriesIndexes, start: zoomStart, end: 100 },
         {
           type: 'slider',
           xAxisIndex: seriesIndexes,
           bottom: 6,
           height: 16,
-          start: 0,
+          start: zoomStart,
           end: 100,
           backgroundColor: 'transparent',
           borderColor: palette.axis,
@@ -540,7 +549,7 @@ export function AnalysisKChart({
         ...(kdjSeries as object[]),
       ],
     }
-  }, [levels, groups, maPeriods, showMacd, showKdj, palette, height])
+  }, [levels, groups, maPeriods, showMacd, showKdj, defaultWindow, palette, height])
 
   return <EChart option={option} height={height} />
 }
