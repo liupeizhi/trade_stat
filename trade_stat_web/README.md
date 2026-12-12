@@ -543,7 +543,9 @@ const sortedRows = useMemo(() => {
 
 **AI 分析任务**
 
-- **每次请求都会写 `ai_task_log`**：RUNNING → SUCCESS/FAILED，记录开始/结束/耗时/字数/错误信息/对应报告 id
+- 类型：个股 AI 分析（`stock`）/ 清仓 AI 复盘（`review`）/ 概念轮动分析（`rotation`）
+- **每次请求都会写 `ai_task_log`**：RUNNING → SUCCESS/FAILED，记录开始/结束/耗时/字数/token/错误信息/对应报告 id
+  （概念轮动分析没有独立报告表，只记录任务与耗时/token，不提供正文回看）
   （旧报告已在迁移 SQL 里回填，历史不丢；服务重启时超过 1 小时仍 RUNNING 的记录自动标记为失败）
 - 进行中：`AiTaskTracker` 内存态（个股分析 / 清仓复盘），显示股票与已运行秒数
 - 历史：按 `ai_task_log` 分页查询，可按类型（个股/复盘）和状态（成功/失败/运行中）过滤，
@@ -581,7 +583,7 @@ const sortedRows = useMemo(() => {
 - **加自选 / 已自选**：点击切换，写入 `stock_watchlist`
 - **AI 分析**：`window.open('/analysis/ai?code=xxx', '_blank')` **新标签页**打开，不影响当前页面
 
-AI 分析页支持 `?code=` 参数：自动选中该股票并自动发起一次分析（当天已有报告时会先弹「查看历史 / 重新分析」确认框）。
+AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开始分析**，由用户手动点「AI 个股分析」。
 
 ## 概念分析（分析 → 概念分析）
 

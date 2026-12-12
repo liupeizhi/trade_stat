@@ -68,6 +68,9 @@ public class ConceptAnalysisService {
     @Autowired
     private AiSettingService aiSettingService;
 
+    @Autowired
+    private AiTaskTracker aiTaskTracker;
+
     @Value("${ai.timeout-ms:180000}")
     private long aiTimeoutMs;
 
@@ -483,8 +486,16 @@ public class ConceptAnalysisService {
     // ================================================================
 
     public void streamRotationAnalyze(int days, String focus, OutputStream out) {
+        String code = "CONCEPT";
+        String name = "概念轮动";
+        String term = String.valueOf(days);
+        Long taskId = aiTaskTracker.start("rotation", code, name, term);
         boolean success = false;
         String failMsg = null;
+        int chars = 0;
+        Integer promptTokens = null;
+        Integer completionTokens = null;
+        Integer totalTokens = null;
         try {
             Map<String, Object> matrix = rps(days);
             @SuppressWarnings("unchecked")
@@ -492,11 +503,13 @@ public class ConceptAnalysisService {
             @SuppressWarnings("unchecked")
             Map<String, List<Object[]>> columns = (Map<String, List<Object[]>>) matrix.get("columns");
             if (CollectionUtils.isEmpty(dates)) {
+                failMsg = "暂无概念历史数据";
                 emit(out, event("error", "message", "暂无概念历史数据，请先补档概念数据"));
                 return;
             }
             AiSetting cfg = aiSettingService.resolveActive();
             if (cfg.getApiKey() == null || cfg.getApiKey().trim().isEmpty()) {
+                failMsg = "AI 未配置";
                 emit(out, event("error", "message", "AI 未配置：请在「系统设置 → AI 设置」里填写 API Key"));
                 return;
             }
@@ -534,12 +547,14 @@ public class ConceptAnalysisService {
                 if (!response.isSuccessful()) {
                     ResponseBody rb = response.body();
                     String text = rb == null ? "" : rb.string();
-                    emit(out, event("error", "message", "AI 接口返回 " + response.code() + "：" + shortText(text)));
+                    failMsg = "AI 接口返回 " + response.code();
+                    emit(out, event("error", "message", failMsg + "：" + shortText(text)));
                     return;
                 }
                 ResponseBody rb = response.body();
                 if (rb == null) {
-                    emit(out, event("error", "message", "AI 接口无响应体"));
+                    failMsg = "AI 接口无响应体";
+                    emit(out, event("error", "message", failMsg));
                     return;
                 }
                 BufferedReader reader = new BufferedReader(new InputStreamReader(rb.byteStream(), StandardCharsets.UTF_8));
@@ -561,6 +576,12 @@ public class ConceptAnalysisService {
                     if (obj == null) {
                         continue;
                     }
+                    JSONObject usage = obj.getJSONObject("usage");
+                    if (usage != null) {
+                        promptTokens = usage.getInteger("prompt_tokens");
+                        completionTokens = usage.getInteger("completion_tokens");
+                        totalTokens = usage.getInteger("total_tokens");
+                    }
                     JSONArray choices = obj.getJSONArray("choices");
                     if (choices == null || choices.isEmpty()) {
                         continue;
@@ -577,15 +598,21 @@ public class ConceptAnalysisService {
                 }
             }
             if (content.length() == 0) {
+                failMsg = "AI 未返回正文";
                 emit(out, event("error", "message", "AI 未返回正文，请重试"));
                 return;
             }
+            chars = content.length();
             success = true;
             emit(out, event("done", null, null));
         } catch (Exception e) {
+            Thread.interrupted();
             failMsg = "AI 轮动分析失败：" + e.getMessage();
             log.error("[概念轮动] 分析失败", e);
             emitQuietly(out, event("error", "message", failMsg));
+        } finally {
+            aiTaskTracker.finish(taskId, success, failMsg, null, chars,
+                    promptTokens, completionTokens, totalTokens);
         }
     }
 

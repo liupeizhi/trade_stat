@@ -283,6 +283,7 @@ export default function Tasks() {
             <option value="">全部类型</option>
             <option value="stock">个股 AI 分析</option>
             <option value="review">清仓 AI 复盘</option>
+            <option value="rotation">概念轮动分析</option>
           </select>
           <select
             value={aiStatus}
@@ -365,15 +366,23 @@ export default function Tasks() {
                             'rounded-btn border px-1.5 py-0.5 text-[10px]',
                             h.type === 'stock'
                               ? 'border-accent/30 bg-accent/10 text-accent'
-                              : 'border-warning/30 bg-warning/10 text-warning',
+                              : h.type === 'rotation'
+                                ? 'border-[#8B5CF6]/30 bg-[#8B5CF6]/10 text-[#A78BFA]'
+                                : 'border-warning/30 bg-warning/10 text-warning',
                           )}
                         >
                           {h.typeLabel}
                         </span>
                       </td>
                       <td className="px-2 py-1.5">
-                        <span className="text-foreground">{h.name || lookupName(codeMap, h.code) || h.code}</span>
-                        <span className="num ml-1 text-[10.5px] text-muted">{h.code}</span>
+                        <span className="text-foreground">
+                          {h.type === 'rotation' ? h.name || '概念轮动' : h.name || lookupName(codeMap, h.code) || h.code}
+                        </span>
+                        {h.type === 'rotation' ? (
+                          <span className="num ml-1 text-[10.5px] text-muted">近 {h.term ?? '—'} 天</span>
+                        ) : (
+                          <span className="num ml-1 text-[10.5px] text-muted">{h.code}</span>
+                        )}
                       </td>
                       <td className="px-2 py-1.5">
                         <div className={st.cls}>{st.label}</div>

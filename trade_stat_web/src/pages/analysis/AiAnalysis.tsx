@@ -116,7 +116,6 @@ export default function AiAnalysis() {
   const [searchParams] = useSearchParams()
   /** 从「自选/连板/概念」等页面新标签打开时带的股票代码 */
   const codeParam = (searchParams.get('code') ?? '').trim()
-  const autoRanRef = useRef(false)
 
   const [symbol, setSymbol] = useState('')
   const [focus, setFocus] = useState('')
@@ -160,15 +159,6 @@ export default function AiAnalysis() {
       setSymbol(codeParam)
     }
   }, [codeParam, symbol])
-
-  // 首次进入且带代码：自动发起一次分析（若当天已有报告会先弹确认框）
-  useEffect(() => {
-    if (!codeParam || symbol !== codeParam || autoRanRef.current) return
-    if (reportsQuery.isLoading) return
-    autoRanRef.current = true
-    startAnalyze(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codeParam, symbol, reportsQuery.isLoading])
 
   // 报告流式生成时自动滚到底
   useEffect(() => {

@@ -106,7 +106,15 @@ public class SystemTaskController {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", String.valueOf(r.getId()));
             m.put("type", r.getTaskType());
-            m.put("typeLabel", "review".equals(r.getTaskType()) ? "清仓 AI 复盘" : "个股 AI 分析");
+            String typeLabel;
+            if ("review".equals(r.getTaskType())) {
+                typeLabel = "清仓 AI 复盘";
+            } else if ("rotation".equals(r.getTaskType())) {
+                typeLabel = "概念轮动分析";
+            } else {
+                typeLabel = "个股 AI 分析";
+            }
+            m.put("typeLabel", typeLabel);
             m.put("code", r.getCode());
             m.put("name", r.getName());
             m.put("term", r.getTerm());

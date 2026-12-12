@@ -324,7 +324,7 @@ export interface ActiveAiTask {
 
 export interface AiTaskLogInfo {
   id: string
-  type: 'stock' | 'review'
+  type: 'stock' | 'review' | 'rotation'
   typeLabel: string
   code: string
   name?: string | null
