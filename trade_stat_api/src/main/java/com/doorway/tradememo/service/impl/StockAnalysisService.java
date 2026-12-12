@@ -618,11 +618,14 @@ public class StockAnalysisService {
         return bars;
     }
 
-    /** 本地日K：库里主要缓存不复权（fqt=0），fqt=1 往往只有零星几根，取行数更多的那个 */
+    /**
+     * 本地日K：统一用不复权（fqt=0）。
+     *
+     * 不再在 fqt=0 / fqt=1 之间挑「行数更多」的那个——前复权是随分红送转整体变化的数据，
+     * 缓存里新旧因子混在一起会让均线/指标失真；不复权价格是历史事实，缓存天然稳定。
+     */
     private List<StockQuotation> pickLocalBars(String code, String start, String end) {
-        List<StockQuotation> raw0 = stockConditionMapper.getByStartEndFqt(code, start, end, 0);
-        List<StockQuotation> raw1 = stockConditionMapper.getByStartEndFqt(code, start, end, 1);
-        return raw1.size() > raw0.size() ? raw1 : raw0;
+        return stockConditionMapper.getByStartEndFqt(code, start, end, 0);
     }
 
     private static Map<String, Object> level(double price, String label, String type) {
