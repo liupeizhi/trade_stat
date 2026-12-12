@@ -35,6 +35,8 @@ public class StockFundamentalService {
     private static final int FIN_PERIODS = 4;
     /** 公告 / 新闻条数 */
     private static final int NEWS_LIMIT = 8;
+    /** 股东人数展示期数 */
+    private static final int HOLDER_PERIODS = 10;
 
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
@@ -175,6 +177,72 @@ public class StockFundamentalService {
             }
             sb.append('\n');
         }
+
+        List<Map<String, Object>> holders = (List<Map<String, Object>>) data.get("shareholders");
+        if (holders != null && !holders.isEmpty()) {
+            sb.append("【股东人数】最近 ").append(holders.size())
+                    .append(" 期（来源：东方财富股东户数；户均持股市值单位：万元）\n");
+            int up = 0;
+            int down = 0;
+            for (Map<String, Object> h : holders) {
+                Double ratio = toDouble(h.get("changeRatio"));
+                if (ratio != null) {
+                    if (ratio > 0) {
+                        up++;
+                    } else if (ratio < 0) {
+                        down++;
+                    }
+                }
+            }
+            Map<String, Object> latest = holders.get(0);
+            Map<String, Object> earliest = holders.get(holders.size() - 1);
+            Double firstNum = toDouble(earliest.get("holders"));
+            Double lastNum = toDouble(latest.get("holders"));
+            if (firstNum != null && lastNum != null && firstNum > 0) {
+                sb.append("区间汇总：").append(str(earliest.get("period"))).append(" → ")
+                        .append(str(latest.get("period"))).append("，股东户数 ")
+                        .append(fmtCount(firstNum)).append(" → ").append(fmtCount(lastNum))
+                        .append("（").append(String.format("%+.1f", (lastNum / firstNum - 1) * 100)).append("%）");
+                Double firstPrice = toDouble(earliest.get("price"));
+                Double lastPrice = toDouble(latest.get("price"));
+                if (firstPrice != null && lastPrice != null && firstPrice > 0) {
+                    sb.append("，同期股价 ").append(num(firstPrice)).append(" → ").append(num(lastPrice))
+                            .append("（").append(String.format("%+.1f", (lastPrice / firstPrice - 1) * 100)).append("%）");
+                }
+                sb.append("；环比增加 ").append(up).append(" 期、减少 ").append(down).append(" 期\n");
+            }
+            for (Map<String, Object> h : holders) {
+                sb.append("- ").append(str(h.get("period"))).append("：股东户数 ")
+                        .append(fmtCount(toDouble(h.get("holders"))));
+                Double ratio = toDouble(h.get("changeRatio"));
+                Double change = toDouble(h.get("change"));
+                if (ratio != null) {
+                    sb.append("（环比 ").append(String.format("%+.2f", ratio)).append("%");
+                    if (change != null) {
+                        sb.append("，").append(change > 0 ? "+" : "").append(fmtCount(change)).append(" 户");
+                    }
+                    sb.append("）");
+                }
+                Double avgShares = toDouble(h.get("avgShares"));
+                if (avgShares != null) {
+                    sb.append("，户均持股 ").append(fmtCount(avgShares)).append(" 股");
+                }
+                Double avgAmount = toDouble(h.get("avgAmount"));
+                if (avgAmount != null) {
+                    sb.append("，户均持股市值 ").append(num(avgAmount / 10000)).append(" 万元");
+                }
+                Double price = toDouble(h.get("price"));
+                if (price != null) {
+                    sb.append("，股价 ").append(num(price));
+                }
+                Object focus = h.get("focus");
+                if (focus != null && !String.valueOf(focus).isEmpty()) {
+                    sb.append("，筹码状态：").append(focus);
+                }
+                sb.append('\n');
+            }
+            sb.append('\n');
+        }
         return sb.toString();
     }
 
@@ -189,6 +257,7 @@ public class StockFundamentalService {
         data.put("profile", profile);
         data.put("financials", fetchFinancials(code));
         data.put("announcements", fetchAnnouncements(code));
+        data.put("shareholders", fetchShareholders(code));
         // 用公司名搜索资讯，比用代码更准；再按名称过滤一次
         String name = profile == null ? null : (String) profile.get("name");
         data.put("news", fetchNews(name == null || name.isEmpty() ? code : name, name));
@@ -330,6 +399,55 @@ public class StockFundamentalService {
             }
         } catch (Exception e) {
             log.debug("[AI分析] 公告抓取失败 code={} {}", code, e.getMessage());
+        }
+        return out;
+    }
+
+    /** 近 10 期股东户数 */
+    private List<Map<String, Object>> fetchShareholders(String code) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        try {
+            HttpUrl url = HttpUrl.parse("https://datacenter-web.eastmoney.com/api/data/v1/get")
+                    .newBuilder()
+                    .addQueryParameter("reportName", "RPT_F10_EH_HOLDERNUM")
+                    .addQueryParameter("columns", "END_DATE,HOLDER_TOTAL_NUM,HOLDER_TOTAL_NUMCHANGE,TOTAL_NUM_RATIO,"
+                            + "HOLD_FOCUS,AVG_TOTAL_SHARES,AVG_HOLD_AMT,PRICE,NOTICE_DATE")
+                    .addQueryParameter("filter", "(SECUCODE=\"" + secucode(code) + "\")")
+                    .addQueryParameter("pageNumber", "1")
+                    .addQueryParameter("pageSize", String.valueOf(HOLDER_PERIODS))
+                    .addQueryParameter("sortColumns", "END_DATE")
+                    .addQueryParameter("sortTypes", "-1")
+                    .addQueryParameter("source", "WEB")
+                    .addQueryParameter("client", "WEB")
+                    .build();
+            JSONObject json = getJsonWithRetry(url.toString());
+            if (json == null) {
+                return out;
+            }
+            JSONObject result = json.getJSONObject("result");
+            if (result == null) {
+                return out;
+            }
+            JSONArray rows = result.getJSONArray("data");
+            if (rows == null) {
+                return out;
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                JSONObject r = rows.getJSONObject(i);
+                Map<String, Object> m = new LinkedHashMap<String, Object>();
+                m.put("period", date10(r.getString("END_DATE")));
+                m.put("holders", toDouble(r.get("HOLDER_TOTAL_NUM")));
+                m.put("change", toDouble(r.get("HOLDER_TOTAL_NUMCHANGE")));
+                m.put("changeRatio", toDouble(r.get("TOTAL_NUM_RATIO")));
+                m.put("avgShares", toDouble(r.get("AVG_TOTAL_SHARES")));
+                m.put("avgAmount", toDouble(r.get("AVG_HOLD_AMT")));
+                m.put("price", toDouble(r.get("PRICE")));
+                m.put("focus", dash(r.getString("HOLD_FOCUS")));
+                m.put("noticeDate", date10(r.getString("NOTICE_DATE")));
+                out.add(m);
+            }
+        } catch (Exception e) {
+            log.debug("[AI分析] 股东人数抓取失败 code={} {}", code, e.getMessage());
         }
         return out;
     }
@@ -486,6 +604,18 @@ public class StockFundamentalService {
     /** 东财名字里带空格（如「英 力 特」）→ 去掉 */
     private static String cleanName(String s) {
         return s == null ? null : s.replaceAll("\\s+", "");
+    }
+
+    private static String date10(String s) {
+        return s != null && s.length() >= 10 ? s.substring(0, 10) : s;
+    }
+
+    /** 户数/股数：千分位整数 */
+    private static String fmtCount(Double v) {
+        if (v == null) {
+            return "-";
+        }
+        return new DecimalFormat("#,##0").format(Math.round(v));
     }
 
     private static String dash(String s) {

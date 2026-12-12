@@ -13,9 +13,10 @@ import {
   AnalysisKChart,
   LEVEL_GROUPS,
   groupCount,
-  visibleLevelItems,
+  groupedLevelItems,
 } from '@/components/AnalysisKChart'
 import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
+import { ShareholderPanel } from '@/components/ShareholderPanel'
 import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
@@ -27,6 +28,83 @@ interface Task {
   summary: string
   close: number | null
   sources?: AnalysisSources
+}
+
+interface HistoryPanelProps {
+  reports: AnalysisReport[]
+  loading: boolean
+  variant: 'sidebar' | 'full'
+  codeMap: ReturnType<typeof useCodeMap>
+  onView: (r: AnalysisReport) => void
+  onDelete: (r: AnalysisReport) => void
+}
+
+/** 历史报告面板：侧栏（选中股票时）/ 全宽网格（未选股票时默认展示全部） */
+function HistoryPanel({ reports, loading, variant, codeMap, onView, onDelete }: HistoryPanelProps) {
+  const full = variant === 'full'
+  return (
+    <Card className="p-0">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+        <HistoryIcon size={14} className="text-accent" />
+        <span className="text-[12.5px] font-medium">历史报告</span>
+        {reports.length > 0 && (
+          <span className="num ml-auto text-[11px] text-muted">{reports.length} 份</span>
+        )}
+      </div>
+      {loading ? (
+        <div className="flex h-32 items-center justify-center text-[12px] text-muted">加载中…</div>
+      ) : reports.length === 0 ? (
+        <div className="px-3 py-10 text-center text-[12px] text-muted">还没有分析报告</div>
+      ) : (
+        <div
+          className={cn(
+            'p-2',
+            full
+              ? 'grid max-h-[560px] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3'
+              : 'max-h-[560px] overflow-y-auto',
+          )}
+        >
+          {reports.map((r) => (
+            <div
+              key={r.id}
+              className={cn(
+                'group rounded-input border border-border/50 bg-elevated/20 p-2.5 transition-colors hover:bg-elevated/50',
+                !full && 'mb-1.5',
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <button onClick={() => onView(r)} className="min-w-0 flex-1 text-left">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[12.5px] font-medium">
+                      {r.name || lookupName(codeMap, r.code) || r.code}
+                    </span>
+                    <span className="num shrink-0 text-[10.5px] text-muted">{r.code}</span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted">
+                    <span className="num">{r.createdTime ?? ''}</span>
+                    {r.closePrice != null && <span className="num">价 {Number(r.closePrice).toFixed(2)}</span>}
+                    {r.focus && <span className="truncate">关注：{r.focus}</span>}
+                  </div>
+                  {r.summary && (
+                    <div className="mt-1 overflow-hidden text-[11px] leading-snug text-muted [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]">
+                      {r.summary}
+                    </div>
+                  )}
+                </button>
+                <button
+                  onClick={() => onDelete(r)}
+                  className="shrink-0 rounded p-1 text-muted/60 opacity-0 transition-colors hover:text-danger group-hover:opacity-100"
+                  title="删除"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
 }
 
 /** AI 个股分析页：搜索 → 关键价位日K → AI 四维报告（流式） + 历史报告 */
@@ -52,7 +130,7 @@ export default function AiAnalysis() {
 
   const reportsQuery = useQuery({
     queryKey: ['analysis-reports'],
-    queryFn: () => api.analysisReports(100),
+    queryFn: () => api.analysisReports(500),
     staleTime: 30_000,
   })
   const reports = reportsQuery.data ?? []
@@ -150,7 +228,7 @@ export default function AiAnalysis() {
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">AI 分析</h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            日 K · 关键价位 · AI 四维分析（技术 / 基本面 / 财务 / 消息面），自动注入行业估值、财务指标、公告与新闻
+            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 财务 / 消息面 / 股东人数），自动注入行业估值、财务指标、公告、新闻与股东户数
           </div>
         </div>
 
@@ -179,13 +257,24 @@ export default function AiAnalysis() {
       </div>
 
       {!symbol ? (
-        <Card className="flex h-72 flex-col items-center justify-center gap-2 text-sm text-muted">
-          <LineChart size={28} className="text-muted/60" />
-          <div>选择一只股票开始分析</div>
-          <div className="text-[12px]">查看日 K 与关键价位，并让 AI 做技术面 / 基本面 / 财务面 / 消息面综合分析</div>
-        </Card>
+        <div className="flex flex-col gap-4">
+          <Card className="flex h-32 flex-col items-center justify-center gap-2 text-sm text-muted">
+            <LineChart size={24} className="text-muted/60" />
+            <div>选择一只股票开始分析</div>
+            <div className="text-[12px]">日 K + 关键价位 + AI 四维报告；下方为全部历史报告</div>
+          </Card>
+          <HistoryPanel
+            variant="full"
+            reports={reports}
+            loading={reportsQuery.isLoading}
+            codeMap={codeMap}
+            onView={(r) => setViewing(r)}
+            onDelete={deleteReport}
+          />
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="flex min-w-0 flex-col gap-4">
           {/* 图表 */}
           <Card className="p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
@@ -237,94 +326,63 @@ export default function AiAnalysis() {
             ) : (
               <>
                 <AnalysisKChart levels={levelsQuery.data} groups={groups} height={480} />
-                {/* 下方信息随开关同步：列出当前可见的价位/通道数值 */}
+                {/* 下方信息随开关同步：按指标分组展示 */}
                 {(() => {
-                  const items = visibleLevelItems(levelsQuery.data, groups)
-                  if (!items.length) {
+                  const grouped = groupedLevelItems(levelsQuery.data, groups)
+                  if (!grouped.length) {
                     return (
                       <div className="mt-2 rounded-input border border-border/60 bg-base/30 px-3 py-2 text-[11.5px] text-muted">
                         未选择任何指标
                       </div>
                     )
                   }
-                  const statics = items.filter((i) => i.kind === 'static')
-                  const curves = items.filter((i) => i.kind === 'curve')
+                  const total = grouped.reduce((n, g) => n + g.items.length, 0)
                   return (
-                    <div className="mt-2 space-y-1.5 rounded-input border border-border/60 bg-base/30 px-3 py-2">
-                      {statics.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
-                          {statics.map((i, idx) => (
-                            <span key={`${i.group}-${i.label}-${idx}`} className="inline-flex items-center gap-1.5">
-                              <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: i.color }} />
-                              <span className="text-muted">{i.group}·{i.label}</span>
-                              <span className="num text-foreground">{i.price.toFixed(2)}</span>
+                    <div className="mt-2 rounded-input border border-border/60 bg-base/30 px-3 py-2">
+                      <div className="mb-1 flex items-center gap-2">
+                        <span className="text-[11px] text-muted">可见价位</span>
+                        <span className="num text-[10.5px] text-muted">{total} 条</span>
+                        <span className="ml-auto text-[10.5px] text-muted">随上方指标开关同步</span>
+                      </div>
+                      <div className="divide-y divide-border/40">
+                        {grouped.map((g) => (
+                          <div key={g.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+                            <span className="inline-flex w-[92px] shrink-0 items-center gap-1.5 text-[11px] text-muted">
+                              <span
+                                className="inline-block h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: g.color }}
+                              />
+                              {g.label}
                             </span>
-                          ))}
-                        </div>
-                      )}
-                      {curves.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
-                          {curves.map((i, idx) => (
-                            <span key={`${i.group}-${i.label}-${idx}`} className="inline-flex items-center gap-1.5">
-                              <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: i.color }} />
-                              <span className="text-muted">{i.group}·{i.label}</span>
-                              <span className="num text-foreground">{i.price.toFixed(2)}</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                            {g.items.map((it, idx) => (
+                              <span
+                                key={`${g.key}-${it.label}-${idx}`}
+                                className="inline-flex items-baseline gap-1 text-[11.5px]"
+                              >
+                                <span className="text-muted">{it.label}</span>
+                                <span className="num text-foreground">{it.price.toFixed(2)}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )
                 })()}
               </>
             )}
           </Card>
+          <ShareholderPanel code={symbol} />
+          </div>
 
-          {/* 历史报告 */}
-          <Card className="p-0">
-            <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-              <HistoryIcon size={14} className="text-accent" />
-              <span className="text-[12.5px] font-medium">历史报告</span>
-              {reports.length > 0 && <span className="ml-auto text-[11px] text-muted">{reports.length}</span>}
-            </div>
-            {reportsQuery.isLoading ? (
-              <div className="flex h-32 items-center justify-center text-[12px] text-muted">加载中…</div>
-            ) : reports.length === 0 ? (
-              <div className="px-3 py-10 text-center text-[12px] text-muted">还没有分析报告</div>
-            ) : (
-              <div className="max-h-[560px] overflow-y-auto p-2">
-                {reports.map((r) => (
-                  <div
-                    key={r.id}
-                    className="group mb-1.5 rounded-input border border-border/50 bg-elevated/20 p-2.5 transition-colors hover:bg-elevated/50"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <button onClick={() => setViewing(r)} className="min-w-0 flex-1 text-left">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[12.5px] font-medium">
-                            {r.name || lookupName(codeMap, r.code) || r.code}
-                          </span>
-                          <span className="num shrink-0 text-[10.5px] text-muted">{r.code}</span>
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[10.5px] text-muted">
-                          <span>{r.createdTime ?? ''}</span>
-                          {r.closePrice != null && <span className="num">价 {Number(r.closePrice).toFixed(2)}</span>}
-                        </div>
-                        {r.summary && <div className="mt-1 truncate text-[11px] text-muted">{r.summary}</div>}
-                      </button>
-                      <button
-                        onClick={() => deleteReport(r)}
-                        className="shrink-0 rounded p-1 text-muted/60 opacity-0 transition-colors hover:text-danger group-hover:opacity-100"
-                        title="删除"
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
+          <HistoryPanel
+            variant="sidebar"
+            reports={reports}
+            loading={reportsQuery.isLoading}
+            codeMap={codeMap}
+            onView={(r) => setViewing(r)}
+            onDelete={deleteReport}
+          />
         </div>
       )}
 
@@ -416,6 +474,9 @@ export default function AiAnalysis() {
                 <span className="text-secondary">公告 {task.sources.announcements} 条</span>
               )}
               {task.sources.news > 0 && <span className="text-secondary">新闻 {task.sources.news} 条</span>}
+              {task.sources.shareholders > 0 && (
+                <span className="text-secondary">股东 {task.sources.shareholders} 期</span>
+              )}
               {!task.sources.profile && task.sources.financials === 0 && (
                 <span className="text-warning">外部数据获取失败，报告会标注数据不足</span>
               )}

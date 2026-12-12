@@ -293,6 +293,52 @@ export interface StockLevels {
   ma: Record<string, Array<number | null>>
 }
 
+export interface ShareholderPeriod {
+  period: string
+  holders: number | null
+  change: number | null
+  changeRatio: number | null
+  avgShares: number | null
+  avgAmount: number | null
+  price: number | null
+  focus?: string | null
+  noticeDate?: string | null
+}
+
+export interface FundamentalFinancial {
+  period: string
+  revenue: number | null
+  revenueYoy: number | null
+  netProfit: number | null
+  netProfitYoy: number | null
+  grossMargin: number | null
+  netMargin: number | null
+  roe: number | null
+  debtRatio: number | null
+  eps: number | null
+  cashPerShare: number | null
+}
+
+export interface StockProfile {
+  name?: string
+  industry?: string
+  region?: string
+  concepts?: string
+  totalMv?: number
+  floatMv?: number
+  pe?: number
+  pb?: number
+  roe?: number
+}
+
+export interface StockFundamentals {
+  profile: StockProfile
+  financials: FundamentalFinancial[]
+  announcements: Array<{ date: string; title: string; column?: string | null }>
+  news: Array<{ date: string; title: string; content?: string | null }>
+  shareholders: ShareholderPeriod[]
+}
+
 export interface AiProviderSetting {
   provider: string
   baseUrl: string
@@ -682,6 +728,12 @@ export const api = {
 
   // 回测
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
+
+  // AI 分析外部数据（基本面 / 财务 / 公告 / 新闻 / 股东人数）
+  stockFundamentals: (code: string, refresh = false) =>
+    request<StockFundamentals>(
+      `stock_analysis/fundamentals?code=${encodeURIComponent(code)}${refresh ? '&refresh=1' : ''}`,
+    ),
 
   // AI 设置
   aiSettings: () => request<AiSettingsPayload>('ai/settings'),

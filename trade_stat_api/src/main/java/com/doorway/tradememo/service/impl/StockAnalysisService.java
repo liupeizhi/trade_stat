@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -158,10 +159,11 @@ public class StockAnalysisService {
 
         // ---- 前高前低（近 60 日 4 个高点 + 4 个低点）----
         List<Map<String, Object>> extreme = new ArrayList<>();
-        for (double v : topExtremes(high, 60, 4)) {
+        // 前高 = 现价上方最近的 4 个局部高点；前低 = 现价下方最近的 4 个局部低点
+        for (double v : nearExtremes(high, 60, 4, lastClose, true)) {
             extreme.add(level(round2(v), "前高", "resistance"));
         }
-        for (double v : topExtremes(low, 60, 4)) {
+        for (double v : nearExtremes(low, 60, 4, lastClose, false)) {
             extreme.add(level(round2(v), "前低", "support"));
         }
 
@@ -280,16 +282,28 @@ public class StockAnalysisService {
         return m;
     }
 
-    /** 取区间内最大的 count 个局部高点（去重后按从大到小） */
-    private static List<Double> topExtremes(double[] v, int window, int count) {
+    /**
+     * 取区间内相对现价最近的局部极值：
+     * above=true 取现价上方的局部高点（升序，最近的压力在前）；
+     * above=false 取现价下方的局部低点（降序，最近的支撑在前）。
+     */
+    private static List<Double> nearExtremes(double[] v, int window, int count, double pivot, boolean above) {
         int from = Math.max(1, v.length - window);
         List<Double> vals = new ArrayList<>();
         for (int i = from; i < v.length - 1; i++) {
-            if (v[i] >= v[i - 1] && v[i] >= v[i + 1]) {
-                vals.add(v[i]);
+            if (above) {
+                boolean localMax = v[i] >= v[i - 1] && v[i] >= v[i + 1];
+                if (localMax && v[i] > pivot) {
+                    vals.add(v[i]);
+                }
+            } else {
+                boolean localMin = v[i] <= v[i - 1] && v[i] <= v[i + 1];
+                if (localMin && v[i] < pivot) {
+                    vals.add(v[i]);
+                }
             }
         }
-        vals.sort((a, b) -> Double.compare(b, a));
+        vals.sort(above ? Comparator.naturalOrder() : Comparator.reverseOrder());
         List<Double> out = new ArrayList<>();
         for (Double d : vals) {
             boolean dup = false;
@@ -419,6 +433,7 @@ public class StockAnalysisService {
         out.put("financials", size(snapshot, "financials"));
         out.put("announcements", size(snapshot, "announcements"));
         out.put("news", size(snapshot, "news"));
+        out.put("shareholders", size(snapshot, "shareholders"));
         return out;
     }
 
@@ -455,12 +470,13 @@ public class StockAnalysisService {
                     + "### 2. 基本面\n基于提供的行业、概念板块、市值与估值（PE/PB/ROE）数据说明公司所处行业与估值状态；数据缺失时明确说明，不得编造。\n"
                     + "### 3. 财务面\n基于提供的最近 4 个报告期财务指标（营收及同比、归母净利及同比、毛利率、净利率、ROE、资产负债率、EPS、每股经营现金流）分析盈利质量与成长性，引用时标明报告期；没有财务数据就写「暂无财务数据」。\n"
                     + "### 4. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
-                    + "### 5. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大等）。\n\n"
+                    + "### 5. 股东人数（筹码结构）\n基于提供的近 10 期股东户数、环比变化、户均持股与户均持股市值，判断筹码是趋于集中还是分散，说明变化幅度与同期股价表现；引用具体期数、户数与环比百分比，没有数据就写「暂无股东人数数据」。\n"
+                    + "### 6. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n\n"
                     + "硬性约束：\n"
                     + "1. 禁止输出买入/卖出/加仓/减仓/止损/止盈/目标价/仓位建议等交易指令；只描述客观状态与风险。\n"
                     + "2. 每个结论尽量引用具体数字（价格、跌幅、均线值、量比等）。\n"
                     + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容。\n"
-                    + "4. 全文使用简体中文，控制在 1200~2000 字。";
+                    + "4. 全文使用简体中文，控制在 1800~2600 字，每节 250~400 字（风险提示 3~5 条）。";
 
     private String buildUserPrompt(String code, List<StockQuotation> bars,
                                    Map<String, Object> levelInfo, String focus) {

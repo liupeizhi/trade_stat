@@ -226,25 +226,56 @@ export function AnalysisKChart({ levels, groups, height = 480 }: AnalysisKChartP
   return <EChart option={option} height={height} />
 }
 
-/** 供页面底部「可见价位」面板使用：当前开启分组的条目 */
-export function visibleLevelItems(levels: StockLevels, groups: string[]) {
-  const out: Array<{ group: string; label: string; price: number; color: string; kind: 'static' | 'curve' }> = []
-  for (const g of groups) {
-    const meta = LEVEL_GROUPS.find((x) => x.key === g)
-    if (!meta) continue
+/** 通道字段名 → 中文名 */
+const CURVE_LABEL: Record<string, string> = {
+  upper: '上轨',
+  mid: '中轨',
+  lower: '下轨',
+  upper1: '+1 ATR',
+  lower1: '-1 ATR',
+  upper2: '+2 ATR',
+  lower2: '-2 ATR',
+}
+
+export interface LevelItemView {
+  label: string
+  price: number
+}
+
+export interface LevelGroupView {
+  key: string
+  label: string
+  color: string
+  kind: 'static' | 'curve'
+  items: LevelItemView[]
+}
+
+/**
+ * 按指标分组整理当前可见价位（供图表下方面板分类展示）。
+ * 顺序固定为 LEVEL_GROUPS 的顺序，避免开关顺序导致列表跳动。
+ */
+export function groupedLevelItems(levels: StockLevels, groups: string[]): LevelGroupView[] {
+  const out: LevelGroupView[] = []
+  for (const meta of LEVEL_GROUPS) {
+    if (!groups.includes(meta.key)) continue
+    const items: LevelItemView[] = []
     if (meta.kind === 'static') {
-      for (const lv of levels.levels[g] ?? []) {
-        out.push({ group: meta.label, label: lv.label, price: lv.price, color: meta.color, kind: 'static' })
+      for (const lv of levels.levels[meta.key] ?? []) {
+        items.push({ label: lv.label, price: lv.price })
       }
     } else {
-      const s = levels.series[g]
-      if (!s) continue
-      for (const [name, arr] of Object.entries(s)) {
-        const last = [...(arr ?? [])].reverse().find((v) => typeof v === 'number' && Number.isFinite(v))
-        if (typeof last === 'number') {
-          out.push({ group: meta.label, label: name, price: last, color: meta.color, kind: 'curve' })
+      const set = levels.series[meta.key]
+      if (set) {
+        for (const [name, arr] of Object.entries(set)) {
+          const last = [...(arr ?? [])].reverse().find((v) => typeof v === 'number' && Number.isFinite(v))
+          if (typeof last === 'number') {
+            items.push({ label: CURVE_LABEL[name] ?? name, price: last })
+          }
         }
       }
+    }
+    if (items.length) {
+      out.push({ key: meta.key, label: meta.label, color: meta.color, kind: meta.kind, items })
     }
   }
   return out

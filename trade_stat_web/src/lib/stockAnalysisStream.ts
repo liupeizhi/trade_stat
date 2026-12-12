@@ -14,6 +14,7 @@ export interface AnalysisSources {
   financials: number
   announcements: number
   news: number
+  shareholders: number
 }
 
 export type AnalyzeEvent =
