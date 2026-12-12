@@ -63,6 +63,9 @@ public class StockAnalysisService {
     @Autowired
     private AiSettingService aiSettingService;
 
+    @Autowired
+    private StockFundamentalService stockFundamentalService;
+
     @Value("${ai.base-url:https://api.deepseek.com/v1}")
     private String aiBaseUrl;
 
@@ -328,12 +331,15 @@ public class StockAnalysisService {
             }
 
             Map<String, Object> levelInfo = levels(code, KLINE_WINDOW);
+            // 外部数据先抓一次（后面拼提示词直接命中缓存），并把条数回传给前端展示
+            Map<String, Object> snapshot = stockFundamentalService.snapshot(code);
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("type", "meta");
             meta.put("code", code);
             meta.put("close", levelInfo.get("close"));
             meta.put("summary", levelInfo.get("summary"));
             meta.put("levels", levelInfo.get("levels"));
+            meta.put("sources", sourceCounts(snapshot));
             emit(out, JSON.toJSONString(meta));
 
             String userPrompt = buildUserPrompt(code, bars, levelInfo, focus);
@@ -404,6 +410,24 @@ public class StockAnalysisService {
         }
     }
 
+    /** 前端展示「AI 拿到哪些数据」的条数摘要 */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> sourceCounts(Map<String, Object> snapshot) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Map<String, Object> profile = snapshot == null ? null : (Map<String, Object>) snapshot.get("profile");
+        out.put("profile", profile != null && !profile.isEmpty());
+        out.put("financials", size(snapshot, "financials"));
+        out.put("announcements", size(snapshot, "announcements"));
+        out.put("news", size(snapshot, "news"));
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int size(Map<String, Object> snapshot, String key) {
+        Object v = snapshot == null ? null : snapshot.get(key);
+        return v instanceof List ? ((List<Object>) v).size() : 0;
+    }
+
     private String buildRequestBody(String userPrompt, String model) {
         JSONArray messages = new JSONArray();
         JSONObject sys = new JSONObject();
@@ -428,21 +452,26 @@ public class StockAnalysisService {
                     + "你的任务是：基于提供的个股数据，产出一份客观、中立、不包含任何买卖或操作建议的技术分析报告。\n\n"
                     + "报告结构（Markdown，标题用 ###）：\n"
                     + "### 1. 技术面\n结合趋势、均线排列、量价配合、关键支撑压力位，说明当前技术状态。\n"
-                    + "### 2. 基本面\n结合行业属性与已知信息简述，数据缺失时明确说明，不得编造。\n"
-                    + "### 3. 财务面\n基于提供的财务数据说明盈利质量与成长性；没有财务数据就写「暂无财务数据」。\n"
-                    + "### 4. 消息面\n只能基于价量异动做合理推断，不得虚构新闻事件。\n"
+                    + "### 2. 基本面\n基于提供的行业、概念板块、市值与估值（PE/PB/ROE）数据说明公司所处行业与估值状态；数据缺失时明确说明，不得编造。\n"
+                    + "### 3. 财务面\n基于提供的最近 4 个报告期财务指标（营收及同比、归母净利及同比、毛利率、净利率、ROE、资产负债率、EPS、每股经营现金流）分析盈利质量与成长性，引用时标明报告期；没有财务数据就写「暂无财务数据」。\n"
+                    + "### 4. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
                     + "### 5. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大等）。\n\n"
                     + "硬性约束：\n"
                     + "1. 禁止输出买入/卖出/加仓/减仓/止损/止盈/目标价/仓位建议等交易指令；只描述客观状态与风险。\n"
                     + "2. 每个结论尽量引用具体数字（价格、跌幅、均线值、量比等）。\n"
-                    + "3. 数据不足时直接说明「数据不足」，严禁编造。\n"
-                    + "4. 全文使用简体中文，控制在 900~1500 字。";
+                    + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容。\n"
+                    + "4. 全文使用简体中文，控制在 1200~2000 字。";
 
     private String buildUserPrompt(String code, List<StockQuotation> bars,
                                    Map<String, Object> levelInfo, String focus) {
         StringBuilder sb = new StringBuilder();
         sb.append("股票代码：").append(code).append('\n');
         sb.append("关键价位概览：").append(levelInfo.get("summary")).append("\n\n");
+        // 外部数据：基本面 / 财务 / 公告 / 新闻（抓不到就为空，AI 需明确说明数据不足）
+        String extra = stockFundamentalService.promptBlock(code);
+        if (extra != null && !extra.isEmpty()) {
+            sb.append(extra);
+        }
         sb.append("以下是最近 ").append(bars.size()).append(" 个交易日的日K数据（JSON，升序，含均线与指标）：\n```json\n");
         sb.append(JSON.toJSONString(buildKlinePayload(bars)));
         sb.append("\n```\n\n");

@@ -3,6 +3,7 @@ package com.doorway.tradememo.controller;
 import com.doorway.tradememo.domain.StockAnalysisReport;
 import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.service.impl.StockAnalysisService;
+import com.doorway.tradememo.service.impl.StockFundamentalService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import lombok.extern.slf4j.Slf4j;
@@ -27,11 +28,24 @@ public class StockAnalysisController {
     @Autowired
     private StockAnalysisService stockAnalysisService;
 
+    @Autowired
+    private StockFundamentalService stockFundamentalService;
+
     @ApiOperation(value = "关键价位（支撑/压力/枢轴/斐波那契/整数关口 + 布林带/ATR 序列）")
     @GetMapping("/levels")
     public CommonResponse<Map<String, Object>> levels(@RequestParam("code") String code,
                                                       @RequestParam(value = "days", defaultValue = "120") Integer days) {
         return new CommonResponse<>(stockAnalysisService.levels(code, days == null ? 120 : days));
+    }
+
+    @ApiOperation(value = "AI 分析用的外部数据（基本面/财务/公告/新闻）")
+    @GetMapping("/fundamentals")
+    public CommonResponse<Map<String, Object>> fundamentals(@RequestParam("code") String code,
+                                                            @RequestParam(value = "refresh", defaultValue = "0") Integer refresh) {
+        if (refresh != null && refresh == 1) {
+            stockFundamentalService.invalidate(code);
+        }
+        return new CommonResponse<>(stockFundamentalService.snapshot(code));
     }
 
     /**

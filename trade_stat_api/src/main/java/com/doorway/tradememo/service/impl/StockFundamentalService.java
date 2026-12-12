@@ -1,0 +1,564 @@
+package com.doorway.tradememo.service.impl;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import org.springframework.stereotype.Service;
+
+import java.text.DecimalFormat;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 个股基本面 / 财务 / 公告 / 新闻数据抓取（东方财富公开接口）。
+ *
+ * 只用于给 AI 分析补充上下文：抓不到时返回空，不影响主流程（AI 会明确写「数据不足」）。
+ * 结果按股票缓存 30 分钟，避免重复生成报告时反复请求外部接口。
+ */
+@Slf4j
+@Service
+public class StockFundamentalService {
+
+    private static final String UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+    private static final long TTL_MS = 30 * 60 * 1000L;
+    /** 注入给模型的财务报告期数 */
+    private static final int FIN_PERIODS = 4;
+    /** 公告 / 新闻条数 */
+    private static final int NEWS_LIMIT = 8;
+
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
+            .build();
+
+    private final Map<String, CacheEntry> cache = new ConcurrentHashMap<String, CacheEntry>();
+
+    private static class CacheEntry {
+        final long time = System.currentTimeMillis();
+        final Map<String, Object> data;
+
+        CacheEntry(Map<String, Object> data) {
+            this.data = data;
+        }
+
+        boolean expired() {
+            return System.currentTimeMillis() - time > TTL_MS;
+        }
+    }
+
+    // ================================================================
+    // 对外接口
+    // ================================================================
+
+    /** 结构化快照：profile / financials / announcements / news */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> snapshot(String code) {
+        CacheEntry e = cache.get(code);
+        if (e != null && !e.expired()) {
+            return e.data;
+        }
+        Map<String, Object> data = load(code);
+        cache.put(code, new CacheEntry(data));
+        return data;
+    }
+
+    /** 清掉某只股票的缓存（下次请求重新抓取） */
+    public void invalidate(String code) {
+        cache.remove(code);
+    }
+
+    /** 拼成提示词里的数据块（各段缺失时自动省略） */
+    public String promptBlock(String code) {
+        Map<String, Object> data;
+        try {
+            data = snapshot(code);
+        } catch (Exception e) {
+            log.warn("[AI分析] 外部数据抓取失败 code={} err={}", code, e.getMessage());
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+
+        Map<String, Object> profile = (Map<String, Object>) data.get("profile");
+        if (profile != null && !profile.isEmpty()) {
+            sb.append("【基本面与估值】（来源：东方财富公开行情接口）\n");
+            sb.append("公司：").append(str(profile.get("name"))).append("（").append(code).append("）");
+            appendIf(sb, "｜行业：", profile.get("industry"));
+            appendIf(sb, "｜地区：", profile.get("region"));
+            sb.append('\n');
+            appendIf(sb, "概念板块：", profile.get("concepts"));
+            if (profile.get("concepts") != null) {
+                sb.append('\n');
+            }
+            List<String> metrics = new ArrayList<String>();
+            Double totalMv = toDouble(profile.get("totalMv"));
+            Double floatMv = toDouble(profile.get("floatMv"));
+            Double pe = toDouble(profile.get("pe"));
+            Double pb = toDouble(profile.get("pb"));
+            Double roe = toDouble(profile.get("roe"));
+            if (totalMv != null) {
+                metrics.add("总市值 " + num(totalMv) + " 亿元");
+            }
+            if (floatMv != null) {
+                metrics.add("流通市值 " + num(floatMv) + " 亿元");
+            }
+            if (pe != null) {
+                metrics.add("市盈率(动) " + num(pe));
+            }
+            if (pb != null) {
+                metrics.add("市净率 " + num(pb));
+            }
+            if (roe != null) {
+                metrics.add("ROE " + num(roe) + "%");
+            }
+            if (!metrics.isEmpty()) {
+                sb.append(String.join("｜", metrics)).append('\n');
+            }
+            sb.append('\n');
+        }
+
+        List<Map<String, Object>> fins = (List<Map<String, Object>>) data.get("financials");
+        if (fins != null && !fins.isEmpty()) {
+            sb.append("【财务数据】最近 ").append(fins.size())
+                    .append(" 个报告期（来源：东方财富财务指标；金额单位：亿元）\n");
+            for (Map<String, Object> f : fins) {
+                sb.append("- ").append(str(f.get("period"))).append('：');
+                List<String> parts = new ArrayList<String>();
+                addMoney(parts, "营收", f.get("revenue"));
+                addRatio(parts, "营收同比", f.get("revenueYoy"));
+                addMoney(parts, "归母净利", f.get("netProfit"));
+                addRatio(parts, "净利同比", f.get("netProfitYoy"));
+                addRatio(parts, "毛利率", f.get("grossMargin"));
+                addRatio(parts, "净利率", f.get("netMargin"));
+                addRatio(parts, "ROE", f.get("roe"));
+                addRatio(parts, "资产负债率", f.get("debtRatio"));
+                addPlain(parts, "EPS", f.get("eps"));
+                addPlain(parts, "每股经营现金流", f.get("cashPerShare"));
+                sb.append(String.join("，", parts)).append('\n');
+            }
+            sb.append('\n');
+        }
+
+        List<Map<String, Object>> anns = (List<Map<String, Object>>) data.get("announcements");
+        if (anns != null && !anns.isEmpty()) {
+            sb.append("【近期公告】（来源：东方财富公告接口）\n");
+            for (Map<String, Object> a : anns) {
+                sb.append("- ").append(str(a.get("date"))).append(' ').append(str(a.get("title")));
+                Object col = a.get("column");
+                if (col != null && !String.valueOf(col).isEmpty()) {
+                    sb.append("（").append(col).append("）");
+                }
+                sb.append('\n');
+            }
+            sb.append('\n');
+        }
+
+        List<Map<String, Object>> news = (List<Map<String, Object>>) data.get("news");
+        if (news != null && !news.isEmpty()) {
+            sb.append("【近期新闻标题与摘要】（来源：东方财富资讯搜索）\n");
+            for (Map<String, Object> n : news) {
+                sb.append("- ").append(str(n.get("date"))).append(' ').append(str(n.get("title")));
+                Object content = n.get("content");
+                if (content != null && !String.valueOf(content).isEmpty()) {
+                    sb.append("：").append(content);
+                }
+                sb.append('\n');
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    // ================================================================
+    // 抓取
+    // ================================================================
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> load(String code) {
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        Map<String, Object> profile = fetchProfile(code);
+        data.put("profile", profile);
+        data.put("financials", fetchFinancials(code));
+        data.put("announcements", fetchAnnouncements(code));
+        // 用公司名搜索资讯，比用代码更准；再按名称过滤一次
+        String name = profile == null ? null : (String) profile.get("name");
+        data.put("news", fetchNews(name == null || name.isEmpty() ? code : name, name));
+        return data;
+    }
+
+    /** 基本面 + 实时估值：push2 行情接口 */
+    private Map<String, Object> fetchProfile(String code) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        try {
+            JSONObject json = null;
+            // 东财 push2 偶发直接断连，主站失败时换备用域名重试
+            for (String host : new String[]{"push2", "push2delay", "push2his"}) {
+                json = getJsonWithRetry("https://" + host + ".eastmoney.com/api/qt/stock/get?secid=" + secid(code)
+                        + "&fields=f57,f58,f84,f85,f116,f117,f127,f128,f129,f162,f167,f173");
+                if (json != null && json.getJSONObject("data") != null) {
+                    break;
+                }
+            }
+            if (json == null) {
+                return out;
+            }
+            JSONObject d = json.getJSONObject("data");
+            if (d == null) {
+                return out;
+            }
+            putIfValue(out, "name", cleanName(d.getString("f58")));
+            putIfValue(out, "industry", dash(d.getString("f127")));
+            putIfValue(out, "region", dash(d.getString("f128")));
+            putIfValue(out, "concepts", dash(d.getString("f129")));
+            // 元 → 亿元
+            Double totalMv = scale(d.get("f116"), 1e8);
+            Double floatMv = scale(d.get("f117"), 1e8);
+            if (totalMv != null) {
+                out.put("totalMv", totalMv);
+            }
+            if (floatMv != null) {
+                out.put("floatMv", floatMv);
+            }
+            // 接口里 PE / PB 放大了 100 倍
+            Double pe = scale(d.get("f162"), 100);
+            Double pb = scale(d.get("f167"), 100);
+            if (pe != null) {
+                out.put("pe", pe);
+            }
+            if (pb != null) {
+                out.put("pb", pb);
+            }
+            Double roe = toDouble(d.get("f173"));
+            if (roe != null) {
+                out.put("roe", round2(roe));
+            }
+        } catch (Exception e) {
+            log.debug("[AI分析] 基本面抓取失败 code={} {}", code, e.getMessage());
+        }
+        return out;
+    }
+
+    /** 最近 4 个报告期的财务指标 */
+    private List<Map<String, Object>> fetchFinancials(String code) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        try {
+            HttpUrl url = HttpUrl.parse("https://datacenter-web.eastmoney.com/api/data/v1/get")
+                    .newBuilder()
+                    .addQueryParameter("reportName", "RPT_F10_FINANCE_MAINFINADATA")
+                    .addQueryParameter("columns", "REPORT_DATE_NAME,REPORT_TYPE,TOTALOPERATEREVE,TOTALOPERATEREVETZ,"
+                            + "PARENTNETPROFIT,PARENTNETPROFITTZ,XSMLL,XSJLL,ROEJQ,ZCFZL,EPSJB,MGJYXJJE")
+                    .addQueryParameter("filter", "(SECUCODE=\"" + secucode(code) + "\")")
+                    .addQueryParameter("pageNumber", "1")
+                    .addQueryParameter("pageSize", String.valueOf(FIN_PERIODS))
+                    .addQueryParameter("sortColumns", "REPORT_DATE")
+                    .addQueryParameter("sortTypes", "-1")
+                    .addQueryParameter("source", "WEB")
+                    .addQueryParameter("client", "WEB")
+                    .build();
+            JSONObject json = getJsonWithRetry(url.toString());
+            if (json == null) {
+                return out;
+            }
+            JSONObject result = json.getJSONObject("result");
+            if (result == null) {
+                return out;
+            }
+            JSONArray rows = result.getJSONArray("data");
+            if (rows == null) {
+                return out;
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                JSONObject r = rows.getJSONObject(i);
+                Map<String, Object> m = new LinkedHashMap<String, Object>();
+                m.put("period", r.getString("REPORT_DATE_NAME"));
+                m.put("revenue", scale(r.get("TOTALOPERATEREVE"), 1e8));
+                m.put("revenueYoy", toDouble(r.get("TOTALOPERATEREVETZ")));
+                m.put("netProfit", scale(r.get("PARENTNETPROFIT"), 1e8));
+                m.put("netProfitYoy", toDouble(r.get("PARENTNETPROFITTZ")));
+                m.put("grossMargin", toDouble(r.get("XSMLL")));
+                m.put("netMargin", toDouble(r.get("XSJLL")));
+                m.put("roe", toDouble(r.get("ROEJQ")));
+                m.put("debtRatio", toDouble(r.get("ZCFZL")));
+                m.put("eps", toDouble(r.get("EPSJB")));
+                m.put("cashPerShare", toDouble(r.get("MGJYXJJE")));
+                out.add(m);
+            }
+        } catch (Exception e) {
+            log.debug("[AI分析] 财务数据抓取失败 code={} {}", code, e.getMessage());
+        }
+        return out;
+    }
+
+    /** 近期公告 */
+    private List<Map<String, Object>> fetchAnnouncements(String code) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        try {
+            String url = "https://np-anotice-stock.eastmoney.com/api/security/ann"
+                    + "?sr=-1&page_size=" + NEWS_LIMIT + "&page_index=1&ann_type=A&client_source=web&stock_list=" + code;
+            JSONObject json = getJsonWithRetry(url);
+            if (json == null) {
+                return out;
+            }
+            JSONObject data = json.getJSONObject("data");
+            if (data == null) {
+                return out;
+            }
+            JSONArray list = data.getJSONArray("list");
+            if (list == null) {
+                return out;
+            }
+            for (int i = 0; i < list.size(); i++) {
+                JSONObject a = list.getJSONObject(i);
+                Map<String, Object> m = new LinkedHashMap<String, Object>();
+                String date = a.getString("notice_date");
+                m.put("date", date != null && date.length() >= 10 ? date.substring(0, 10) : date);
+                m.put("title", a.getString("title"));
+                JSONArray cols = a.getJSONArray("columns");
+                if (cols != null && !cols.isEmpty()) {
+                    m.put("column", cols.getJSONObject(0).getString("column_name"));
+                }
+                out.add(m);
+            }
+        } catch (Exception e) {
+            log.debug("[AI分析] 公告抓取失败 code={} {}", code, e.getMessage());
+        }
+        return out;
+    }
+
+    /** 近期新闻（标题 + 摘要）；keyword 用公司名或代码，name 非空时按名称过滤 */
+    private List<Map<String, Object>> fetchNews(String keyword, String name) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("searchScope", "default");
+            inner.put("sort", "time");
+            inner.put("pageIndex", 1);
+            inner.put("pageSize", NEWS_LIMIT);
+            inner.put("preTag", "");
+            inner.put("postTag", "");
+            JSONObject param = new JSONObject();
+            param.put("cmsArticleWebOld", inner);
+            JSONObject req = new JSONObject();
+            req.put("uid", "");
+            req.put("keyword", keyword);
+            req.put("type", new String[]{"cmsArticleWebOld"});
+            req.put("client", "web");
+            req.put("clientType", "web");
+            req.put("clientVersion", "curr");
+            req.put("param", param);
+
+            HttpUrl url = HttpUrl.parse("https://search-api-web.eastmoney.com/search/jsonp")
+                    .newBuilder()
+                    .addQueryParameter("cb", "cb")
+                    .addQueryParameter("param", req.toJSONString())
+                    .build();
+            JSONObject json = getJsonWithRetry(url.toString());
+            if (json == null) {
+                return out;
+            }
+            JSONObject result = json.getJSONObject("result");
+            if (result == null) {
+                return out;
+            }
+            JSONArray list = result.getJSONArray("cmsArticleWebOld");
+            if (list == null) {
+                return out;
+            }
+            // 标题命中优先，其次摘要命中，避免"行业周报"这类凑数内容排前面
+            List<Map<String, Object>> titleHits = new ArrayList<Map<String, Object>>();
+            List<Map<String, Object>> contentHits = new ArrayList<Map<String, Object>>();
+            for (int i = 0; i < list.size(); i++) {
+                JSONObject n = list.getJSONObject(i);
+                String title = n.getString("title");
+                String rawContent = n.getString("content");
+                if (name != null && !name.isEmpty()) {
+                    boolean inTitle = title != null && title.contains(name);
+                    boolean inContent = rawContent != null && rawContent.contains(name);
+                    if (!inTitle && !inContent) {
+                        continue;
+                    }
+                    Map<String, Object> m = toNewsItem(n, title, rawContent);
+                    if (inTitle) {
+                        titleHits.add(m);
+                    } else {
+                        contentHits.add(m);
+                    }
+                } else {
+                    titleHits.add(toNewsItem(n, title, rawContent));
+                }
+            }
+            titleHits.addAll(contentHits);
+            out.addAll(titleHits);
+        } catch (Exception e) {
+            log.debug("[AI分析] 新闻抓取失败 keyword={} {}", keyword, e.getMessage());
+        }
+        return out;
+    }
+
+    private static Map<String, Object> toNewsItem(JSONObject n, String title, String rawContent) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        String date = n.getString("date");
+        m.put("date", date != null && date.length() >= 10 ? date.substring(0, 10) : date);
+        m.put("title", title);
+        String content = rawContent;
+        if (content != null) {
+            content = content.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ").trim();
+            if (content.length() > 90) {
+                content = content.substring(0, 90) + "…";
+            }
+        }
+        m.put("content", content);
+        return m;
+    }
+
+    // ================================================================
+    // 工具
+    // ================================================================
+
+    /** 带一次重试：东财接口偶发 EOF / 断连 */
+    private JSONObject getJsonWithRetry(String url) {
+        JSONObject json = getJson(url);
+        if (json != null) {
+            return json;
+        }
+        try {
+            Thread.sleep(150);
+        } catch (InterruptedException ignore) {
+            Thread.currentThread().interrupt();
+        }
+        return getJson(url);
+    }
+
+    private JSONObject getJson(String url) {
+        Request request = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://quote.eastmoney.com/")
+                .get()
+                .build();
+        try (Response resp = client.newCall(request).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) {
+                return null;
+            }
+            String text = resp.body().string().trim();
+            // 兼容 jsonp：cb({...}) / cb1({...})
+            if (!text.startsWith("{")) {
+                int from = text.indexOf('(');
+                int to = text.lastIndexOf(')');
+                if (from < 0 || to <= from) {
+                    return null;
+                }
+                text = text.substring(from + 1, to);
+            }
+            return JSON.parseObject(text);
+        } catch (Exception e) {
+            log.debug("[AI分析] 请求失败 url={} err={}", url, e.getMessage());
+            return null;
+        }
+    }
+
+    private static String secid(String code) {
+        return (code != null && code.startsWith("6") ? "1." : "0.") + code;
+    }
+
+    private static String secucode(String code) {
+        if (code == null) {
+            return "";
+        }
+        if (code.startsWith("6")) {
+            return code + ".SH";
+        }
+        if (code.startsWith("4") || code.startsWith("8")) {
+            return code + ".BJ";
+        }
+        return code + ".SZ";
+    }
+
+    /** 东财名字里带空格（如「英 力 特」）→ 去掉 */
+    private static String cleanName(String s) {
+        return s == null ? null : s.replaceAll("\\s+", "");
+    }
+
+    private static String dash(String s) {
+        return s == null || "-".equals(s.trim()) ? null : s.trim();
+    }
+
+    private static Double scale(Object v, double divisor) {
+        Double d = toDouble(v);
+        return d == null ? null : round2(d / divisor);
+    }
+
+    private static Double toDouble(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            return Double.isNaN(d) || Double.isInfinite(d) ? null : d;
+        }
+        String s = String.valueOf(v).trim();
+        if (s.isEmpty() || "-".equals(s)) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(s);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+
+    private static String num(double v) {
+        DecimalFormat df = new DecimalFormat("0.##");
+        return df.format(v);
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    private static void putIfValue(Map<String, Object> m, String k, String v) {
+        if (v != null && !v.isEmpty()) {
+            m.put(k, v);
+        }
+    }
+
+    private static void appendIf(StringBuilder sb, String prefix, Object v) {
+        if (v != null && !String.valueOf(v).isEmpty()) {
+            sb.append(prefix).append(v);
+        }
+    }
+
+    private static void addMoney(List<String> parts, String label, Object v) {
+        Double d = toDouble(v);
+        if (d != null) {
+            parts.add(label + " " + num(d) + " 亿");
+        }
+    }
+
+    private static void addRatio(List<String> parts, String label, Object v) {
+        Double d = toDouble(v);
+        if (d != null) {
+            parts.add(label + " " + num(d) + "%");
+        }
+    }
+
+    private static void addPlain(List<String> parts, String label, Object v) {
+        Double d = toDouble(v);
+        if (d != null) {
+            parts.add(label + " " + num(d));
+        }
+    }
+}

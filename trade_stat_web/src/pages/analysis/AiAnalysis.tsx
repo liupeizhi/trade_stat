@@ -16,7 +16,7 @@ import {
   visibleLevelItems,
 } from '@/components/AnalysisKChart'
 import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
-import { analyzeStockStream, findTodayReport } from '@/lib/stockAnalysisStream'
+import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
 
@@ -26,6 +26,7 @@ interface Task {
   error: string
   summary: string
   close: number | null
+  sources?: AnalysisSources
 }
 
 /** AI 个股分析页：搜索 → 关键价位日K → AI 四维报告（流式） + 历史报告 */
@@ -87,7 +88,11 @@ export default function AiAnalysis() {
         signal: controller.signal,
         onEvent: (ev) => {
           if (ev.type === 'meta') {
-            setTask((t) => (t ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close } : t))
+            setTask((t) =>
+              t
+                ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close, sources: ev.sources }
+                : t,
+            )
           } else if (ev.type === 'delta') {
             setTask((t) => (t ? { ...t, status: 'streaming', content: t.content + ev.content } : t))
           } else if (ev.type === 'error') {
@@ -144,7 +149,9 @@ export default function AiAnalysis() {
       <div className="flex flex-wrap items-end gap-3">
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">AI 分析</h1>
-          <div className="mt-0.5 text-[12px] text-muted">日 K · 关键价位 · AI 四维分析（技术 / 基本面 / 财务 / 消息面）</div>
+          <div className="mt-0.5 text-[12px] text-muted">
+            日 K · 关键价位 · AI 四维分析（技术 / 基本面 / 财务 / 消息面），自动注入行业估值、财务指标、公告与新闻
+          </div>
         </div>
 
         <div className="w-[260px]">
@@ -396,6 +403,24 @@ export default function AiAnalysis() {
               ✕
             </button>
           </div>
+
+          {task?.sources && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-base/20 px-4 py-1.5 text-[11px] text-muted">
+              <span>AI 已读取：</span>
+              <span className="num">日K 90</span>
+              {task.sources.profile && <span className="text-secondary">基本面 / 估值</span>}
+              {task.sources.financials > 0 && (
+                <span className="text-secondary">财务 {task.sources.financials} 期</span>
+              )}
+              {task.sources.announcements > 0 && (
+                <span className="text-secondary">公告 {task.sources.announcements} 条</span>
+              )}
+              {task.sources.news > 0 && <span className="text-secondary">新闻 {task.sources.news} 条</span>}
+              {!task.sources.profile && task.sources.financials === 0 && (
+                <span className="text-warning">外部数据获取失败，报告会标注数据不足</span>
+              )}
+            </div>
+          )}
 
           {(task?.summary || viewing?.summary) && (
             <div className="border-b border-border/60 px-4 py-2 text-[11.5px] text-muted">

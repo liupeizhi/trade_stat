@@ -9,8 +9,22 @@ import type { AnalysisReport } from '@/lib/api'
  *   {"type":"error","message":"..."}
  *   {"type":"done"}
  */
+export interface AnalysisSources {
+  profile: boolean
+  financials: number
+  announcements: number
+  news: number
+}
+
 export type AnalyzeEvent =
-  | { type: 'meta'; code: string; close: number | null; summary: string; levels: unknown }
+  | {
+      type: 'meta'
+      code: string
+      close: number | null
+      summary: string
+      levels: unknown
+      sources?: AnalysisSources
+    }
   | { type: 'delta'; content: string }
   | { type: 'error'; message: string }
   | { type: 'done' }
