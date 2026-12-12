@@ -97,6 +97,24 @@ public class QuotationChainService {
     }
 
     /**
+     * 强制刷新最近 N 个交易日（忽略缓存），用于除权/分红后校正最近行情。
+     * 不复权价格本身不会变，这里主要是把源端最新的几根重新 upsert 一遍。
+     */
+    public List<StockQuotation> refreshRecent(String code, int tradingDays) {
+        if (code == null || code.isEmpty()) {
+            return new ArrayList<>();
+        }
+        String end = LocalDate.now().toString();
+        String start = LocalDate.now().minusDays(Math.max(tradingDays, 1) * 2L + 10).toString();
+        List<StockQuotation> remote = fetchWithFallback(code, start, end, 0);
+        if (!CollectionUtils.isEmpty(remote)) {
+            saveQuietly(remote, 0);
+        }
+        List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, end, 0);
+        return CollectionUtils.isEmpty(merged) ? remote : merged;
+    }
+
+    /**
      * 请求区间包含今天的场景：历史段信缓存，今天这段每次回源。
      */
     private List<StockQuotation> getKlineIncludingToday(String code, String start, String end, int fqt, String today) {

@@ -10,6 +10,7 @@ import com.doorway.tradememo.quotation.IntradayQuotationService;
 import com.doorway.tradememo.quotation.IntradaySeries;
 import com.doorway.tradememo.quotation.RealtimeQuoteService;
 import com.doorway.tradememo.service.IStockQuotationService;
+import com.doorway.tradememo.service.impl.CorporateActionService;
 import com.doorway.tradememo.service.impl.IntradayArchiveService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -44,6 +45,9 @@ public class QuotaController {
 
     @Autowired
     private IntradayArchiveService intradayArchiveService;
+
+    @Autowired
+    private CorporateActionService corporateActionService;
 
     /**
      * 单只股票的当日分时（分钟线）：时间 / 价格 / 成交量（手）。
@@ -105,6 +109,8 @@ public class QuotaController {
     @ApiOperation(value="获取股票日K线数据")
     @GetMapping("/kline/day")
     public CommonResponse<List<StockQuotation>> klineDayData(@RequestParam("code") String code, @RequestParam("start") String start, @RequestParam("end") String end) {
+        // 每天第一次查这只股票：检测分红/除权，必要时刷新最近行情
+        corporateActionService.checkDaily(code);
         return new CommonResponse<>(stockQuotationService.getStockDayKlineByRange(code,start,end,0));
     }
 

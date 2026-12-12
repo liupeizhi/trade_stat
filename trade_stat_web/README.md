@@ -1176,6 +1176,26 @@ public void computeTodayPosition() {
 delete from stock_condition where code='000635' and fqt=1;
 ```
 
+### 每天首次查询：检测分红/除权并刷新行情
+
+免费源没有“除权事件推送”，所以改成**按需检测**：每只股票每天第一次查行情时，调一次东财分红送转接口
+（`RPT_SHAREBONUS_DET`），只看除权日在「前 30 天 ~ 后 30 天」的记录。
+
+触发入口：`/quota/kline/day`、`/stock_analysis/levels`、`/stock_analysis/analyze`、`/stock_analysis/corporate_actions`。
+进程内按 `code + 日期` 幂等，同一天后续查询不再请求；接口失败不标记，下次查询重试。
+
+| 场景 | 行为 |
+|---|---|
+| 检测到**已发生**的除权（除权日 ≤ 今天，30 天内） | 事件写入 `stock_corporate_action`（`code+ex_date` 唯一）→ 删除该股 `fqt=1`（前复权）缓存 → 强制刷新最近 10 个交易日的不复权行情 |
+| 检测到**未来**除权（已公告） | 只记事件，不刷新（价格还没变） |
+| 当天重复查询 | 直接跳过检测 |
+| 东财接口失败 | 跳过，不改缓存，下次查询再试 |
+
+- 不复权价格本身不会因分红变化，所以刷新是“校正最近几根 + 让前复权重新取因子”，不会重写历史
+- AI 分析页会在图表上方提示：`2026-12-11 除权除息：10派0.60元…当前为不复权口径，除权日 K 线会有自然缺口`
+- 事件表同时注入 AI 提示词（【近期分红送转】），要求模型注意除权缺口对技术指标的影响
+- 接口：`GET /stock_analysis/corporate_actions?code=&days=180`
+
 ### 本轮修掉的 7 个数据截断 bug
 
 | # | 问题 | 后果 | 修复 |

@@ -300,6 +300,16 @@ export interface StockLevels {
   ma: Record<string, Array<number | null>>
 }
 
+export interface CorporateAction {
+  code: string
+  /** 除权除息日 yyyy-MM-dd */
+  exDate: string
+  cashDivPer10?: number | null
+  bonusRatioPer10?: number | null
+  planProfile?: string | null
+  reportDate?: string | null
+}
+
 export interface ShareholderPeriod {
   period: string
   holders: number | null
@@ -750,6 +760,12 @@ export const api = {
 
   // 回测
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
+
+  // 分红送转 / 除权事件
+  corporateActions: (code: string, days = 180) =>
+    request<CorporateAction[]>(
+      `stock_analysis/corporate_actions?code=${encodeURIComponent(code)}&days=${days}`,
+    ),
 
   // 清仓交易 AI 复盘
   positionReview: (code: string, openTime: string) =>

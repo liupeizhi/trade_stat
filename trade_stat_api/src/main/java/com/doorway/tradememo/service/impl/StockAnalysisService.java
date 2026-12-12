@@ -71,6 +71,9 @@ public class StockAnalysisService {
     @Autowired
     private QuotationChainService quotationChainService;
 
+    @Autowired
+    private CorporateActionService corporateActionService;
+
     @Value("${ai.base-url:https://api.deepseek.com/v1}")
     private String aiBaseUrl;
 
@@ -337,6 +340,7 @@ public class StockAnalysisService {
     /** NDJSON 事件流：meta / delta / error / done */
     public void streamAnalyze(String code, String focus, OutputStream out) {
         try {
+            corporateActionService.checkDaily(code);
             List<StockQuotation> bars = loadBars(code, KLINE_WINDOW);
             if (CollectionUtils.isEmpty(bars)) {
                 emit(out, event("error", "message", "该股票暂无日K数据"));
@@ -494,6 +498,10 @@ public class StockAnalysisService {
         String extra = stockFundamentalService.promptBlock(code);
         if (extra != null && !extra.isEmpty()) {
             sb.append(extra);
+        }
+        String corporate = corporateActionService.promptBlock(code, 90);
+        if (corporate != null && !corporate.isEmpty()) {
+            sb.append(corporate);
         }
         sb.append("以下是最近 ").append(bars.size()).append(" 个交易日的日K数据（JSON，升序，含均线与指标）：\n```json\n");
         sb.append(JSON.toJSONString(buildKlinePayload(bars)));

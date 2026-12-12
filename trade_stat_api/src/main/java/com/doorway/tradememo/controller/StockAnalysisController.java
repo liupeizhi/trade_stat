@@ -1,8 +1,10 @@
 package com.doorway.tradememo.controller;
 
 import com.doorway.tradememo.domain.StockAnalysisReport;
+import com.doorway.tradememo.domain.StockCorporateAction;
 import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.service.impl.StockAnalysisService;
+import com.doorway.tradememo.service.impl.CorporateActionService;
 import com.doorway.tradememo.service.impl.StockFundamentalService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -31,11 +33,24 @@ public class StockAnalysisController {
     @Autowired
     private StockFundamentalService stockFundamentalService;
 
+    @Autowired
+    private CorporateActionService corporateActionService;
+
     @ApiOperation(value = "关键价位（支撑/压力/枢轴/斐波那契/整数关口 + 布林带/ATR 序列）")
     @GetMapping("/levels")
     public CommonResponse<Map<String, Object>> levels(@RequestParam("code") String code,
                                                       @RequestParam(value = "days", defaultValue = "120") Integer days) {
+        corporateActionService.checkDaily(code);
         return new CommonResponse<>(stockAnalysisService.levels(code, days == null ? 120 : days));
+    }
+
+    @ApiOperation(value = "近期分红送转/除权事件")
+    @GetMapping("/corporate_actions")
+    public CommonResponse<List<StockCorporateAction>> corporateActions(
+            @RequestParam("code") String code,
+            @RequestParam(value = "days", defaultValue = "180") Integer days) {
+        corporateActionService.checkDaily(code);
+        return new CommonResponse<>(corporateActionService.recent(code, days == null ? 180 : days));
     }
 
     @ApiOperation(value = "AI 分析用的外部数据（基本面/财务/公告/新闻）")

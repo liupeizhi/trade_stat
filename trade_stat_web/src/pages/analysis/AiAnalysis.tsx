@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
 import { api, type AnalysisReport } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
@@ -132,6 +133,15 @@ export default function AiAnalysis() {
     staleTime: 60_000,
   })
 
+  const actionsQuery = useQuery({
+    queryKey: ['corporate-actions', symbol],
+    queryFn: () => api.corporateActions(symbol, 60),
+    enabled: !!symbol,
+    staleTime: 60 * 60_000,
+  })
+  const todayStr = dayjs().format('YYYY-MM-DD')
+  const recentAction = (actionsQuery.data ?? []).find((a) => a.exDate <= todayStr)
+
   const reportsQuery = useQuery({
     queryKey: ['analysis-reports'],
     queryFn: () => api.analysisReports(500),
@@ -259,6 +269,14 @@ export default function AiAnalysis() {
           AI 个股分析
         </button>
       </div>
+
+      {recentAction && (
+        <div className="rounded-input border border-warning/30 bg-warning/10 px-3 py-1.5 text-[11.5px] leading-relaxed text-warning">
+          {recentAction.exDate} 除权除息
+          {recentAction.planProfile ? `：${recentAction.planProfile}` : ''}
+          。当前为不复权口径，除权日 K 线会有自然缺口；均线/涨跌幅按真实成交价计算。
+        </div>
+      )}
 
       {!symbol ? (
         <div className="flex flex-col gap-4">

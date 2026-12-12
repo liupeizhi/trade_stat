@@ -18,6 +18,10 @@ import java.util.List;
 public interface StockConditionMapper extends BaseMapper<StockQuotation, String> {
 
     /** 区间内有行情数据的交易日（盈亏日历用来区分「休市」） */
+    /** 清掉某只股票的前复权缓存（除权后因子变化，旧数据不可再用） */
+    @org.apache.ibatis.annotations.Delete("delete from stock_condition where code=#{code} and fqt=1")
+    int deleteAdjusted(@org.apache.ibatis.annotations.Param("code") String code);
+
     @Select("select distinct day from stock_condition where day >= #{start} and day <= #{end} order by day asc")
     List<String> getTradeDaysBetween(@Param("start") String start, @Param("end") String end);
 
