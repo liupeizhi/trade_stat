@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Layers, Loader2, RefreshCw, Search, TrendingDown, TrendingUp } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Layers, Loader2, RefreshCw, Repeat, Search, TrendingDown, TrendingUp } from 'lucide-react'
 import { api, type ConceptOverviewItem } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Card } from '@/components/ui'
 import { StockChartModal } from '@/components/StockChartModal'
+import { RpsRotationModal } from '@/components/RpsRotationModal'
 
 type SortMode = 'heat' | 'pct' | 'down' | 'amount'
 type StockSort = 'pct' | 'amount' | 'turnover'
@@ -39,6 +40,8 @@ function fmtCap(v?: number | null): string {
  * 概念热度排行 + 市场宽度 + 领涨/领跌概念 + 选中概念的成分股，点击个股看 K 线。
  */
 export default function ConceptAnalysis() {
+  const [date, setDate] = useState('')
+  const [showRps, setShowRps] = useState(false)
   const [search, setSearch] = useState('')
   const [sortMode, setSortMode] = useState<SortMode>('heat')
   const [selected, setSelected] = useState<string | null>(null)
@@ -47,10 +50,11 @@ export default function ConceptAnalysis() {
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
 
   const { data, isLoading, isError, isFetching, refetch } = useQuery({
-    queryKey: ['concept-overview'],
-    queryFn: api.conceptOverview,
+    queryKey: ['concept-overview', date],
+    queryFn: () => api.conceptOverview(date || null),
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    // 只有「最新」视图需要自动刷新；历史快照是静态的
+    refetchInterval: date ? false : 60_000,
   })
 
   const concepts = data?.concepts ?? []
@@ -61,11 +65,11 @@ export default function ConceptAnalysis() {
     const sorted = [...base].sort((a, b) => {
       switch (sortMode) {
         case 'pct':
-          return b.pct - a.pct
+          return (b.pct ?? 0) - (a.pct ?? 0)
         case 'down':
-          return a.pct - b.pct
+          return (a.pct ?? 0) - (b.pct ?? 0)
         case 'amount':
-          return b.amount - a.amount
+          return (b.amount ?? 0) - (a.amount ?? 0)
         default:
           return b.heatScore - a.heatScore
       }
@@ -93,11 +97,11 @@ export default function ConceptAnalysis() {
     staleTime: 30_000,
   })
 
-  const moversTop = useMemo(() => [...concepts].sort((a, b) => b.pct - a.pct).slice(0, 10), [concepts])
-  const moversBottom = useMemo(() => [...concepts].sort((a, b) => a.pct - b.pct).slice(0, 10), [concepts])
+  const moversTop = useMemo(() => [...concepts].sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0)).slice(0, 10), [concepts])
+  const moversBottom = useMemo(() => [...concepts].sort((a, b) => (a.pct ?? 0) - (b.pct ?? 0)).slice(0, 10), [concepts])
   const strongest = moversTop[0]
   const weakest = moversBottom[0]
-  const mostActive = useMemo(() => [...concepts].sort((a, b) => b.amount - a.amount)[0], [concepts])
+  const mostActive = useMemo(() => [...concepts].sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0))[0], [concepts])
   const breadth = data?.breadth
   const breadthTotal = (breadth?.up ?? 0) + (breadth?.down ?? 0) + (breadth?.flat ?? 0)
 
@@ -113,7 +117,7 @@ export default function ConceptAnalysis() {
             <Layers size={18} className="text-accent" /> 概念分析
           </h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            {data?.time ?? '—'} · <span className="num text-secondary">{data?.total ?? 0}</span> 个概念
+            {data?.date ?? data?.time ?? '—'} · <span className="num text-secondary">{data?.total ?? 0}</span> 个概念
             {breadth && (
               <span className="ml-3">
                 上涨 <span className="num text-bull">{breadth.up}</span> / 下跌{' '}
@@ -124,8 +128,30 @@ export default function ConceptAnalysis() {
           </div>
         </div>
         <button
+          onClick={() => setShowRps(true)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-warning/40 bg-warning/10 px-3 text-[12.5px] text-warning transition-colors hover:bg-warning/20"
+        >
+          <Repeat size={13} /> 涨幅RPS轮动
+        </button>
+        <input
+          type="date"
+          value={date}
+          max={new Date().toISOString().slice(0, 10)}
+          onChange={(e) => setDate(e.target.value)}
+          className="num h-8 rounded-input border border-border bg-surface px-2 text-[12px] text-secondary outline-none focus:border-accent"
+          title="选择历史日期（读取每日快照）"
+        />
+        {date && (
+          <button
+            onClick={() => setDate('')}
+            className="h-8 rounded-btn border border-border px-2.5 text-[12px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+          >
+            最新
+          </button>
+        )}
+        <button
           onClick={() => refetch()}
-          disabled={isFetching}
+          disabled={isFetching || !!date}
           className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-border px-3 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
         >
           <RefreshCw size={13} className={isFetching ? 'animate-spin' : ''} /> 刷新
@@ -241,10 +267,10 @@ export default function ConceptAnalysis() {
                             {c.name}
                           </div>
                           <div className="num text-[10px] text-muted">
-                            涨 {c.upCount} · 跌 {c.downCount} · {fmtAmount(c.amount)}
+                            涨 {c.upCount ?? '—'} · 跌 {c.downCount ?? '—'} · {fmtAmount(c.amount)}
                           </div>
                         </div>
-                        <span className={cn('num shrink-0 text-[12.5px] font-medium', c.pct > 0 ? 'text-bull' : c.pct < 0 ? 'text-bear' : 'text-muted')}>
+                        <span className={cn('num shrink-0 text-[12.5px] font-medium', (c.pct ?? 0) > 0 ? 'text-bull' : (c.pct ?? 0) < 0 ? 'text-bear' : 'text-muted')}>
                           {fmtPct(c.pct)}
                         </span>
                       </button>
@@ -260,12 +286,13 @@ export default function ConceptAnalysis() {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-2.5">
                     <span className="text-[13px] font-medium">{selectedConcept.name}</span>
                     <span className="num text-[10.5px] text-muted">{selectedConcept.code}</span>
-                    <span className={cn('num text-[15px] font-semibold', selectedConcept.pct > 0 ? 'text-bull' : selectedConcept.pct < 0 ? 'text-bear' : 'text-foreground')}>
+                    <span className={cn('num text-[15px] font-semibold', (selectedConcept.pct ?? 0) > 0 ? 'text-bull' : (selectedConcept.pct ?? 0) < 0 ? 'text-bear' : 'text-foreground')}>
                       {fmtPct(selectedConcept.pct)}
                     </span>
                     <span className="text-[11px] text-muted">成交 {fmtAmount(selectedConcept.amount)}</span>
                     <span className="text-[11px] text-muted">
-                      涨 {selectedConcept.upCount} / 跌 {selectedConcept.downCount} / 平 {selectedConcept.flatCount}
+                      涨 {selectedConcept.upCount ?? '—'} / 跌 {selectedConcept.downCount ?? '—'} / 平{' '}
+                      {selectedConcept.flatCount ?? '—'}
                     </span>
                     {selectedConcept.leaderName && (
                       <button
@@ -391,6 +418,7 @@ export default function ConceptAnalysis() {
       )}
 
       {chart && <StockChartModal code={chart.code} name={chart.name} onClose={() => setChart(null)} />}
+      {showRps && <RpsRotationModal onClose={() => setShowRps(false)} />}
     </div>
   )
 }
@@ -422,7 +450,7 @@ function HeroCard({
             </span>
           </div>
           <div className="mt-1 text-[11px] text-muted">
-            涨 {concept.upCount} / 跌 {concept.downCount} · 成交 {fmtAmount(concept.amount)}
+            涨 {concept.upCount ?? '—'} / 跌 {concept.downCount ?? '—'} · 成交 {fmtAmount(concept.amount)}
           </div>
           {concept.leaderName && (
             <div className="mt-0.5 text-[11px] text-muted">
@@ -457,7 +485,7 @@ function MoverRow({
             className="inline-flex items-center gap-1 rounded-btn border border-border/60 bg-elevated/20 px-1.5 py-0.5 text-[11px] text-secondary transition-colors hover:border-accent/40 hover:text-foreground"
           >
             {c.name}
-            <span className={cn('num', c.pct > 0 ? 'text-bull' : c.pct < 0 ? 'text-bear' : 'text-muted')}>
+            <span className={cn('num', (c.pct ?? 0) > 0 ? 'text-bull' : (c.pct ?? 0) < 0 ? 'text-bear' : 'text-muted')}>
               {fmtPct(c.pct)}
             </span>
           </button>

@@ -400,27 +400,35 @@ export interface WatchlistPayload {
 export interface ConceptOverviewItem {
   code: string
   name: string
-  pct: number
-  amount: number
-  mainInflow: number
-  upCount: number
-  downCount: number
-  flatCount: number
-  count: number
-  upRate: number
+  pct: number | null
+  amount: number | null
+  mainInflow: number | null
+  upCount: number | null
+  downCount: number | null
+  flatCount: number | null
+  count: number | null
+  upRate: number | null
   leaderName?: string | null
   leaderCode?: string | null
-  leaderPct: number
+  leaderPct: number | null
   heatScore: number
   riskScore: number
   leaderScore: number
 }
 
+export interface ConceptRpsResult {
+  dates: string[]
+  columns: Record<string, Array<[string, number]>>
+  conceptCount: number
+}
+
 export interface ConceptOverview {
   time: string
+  date?: string
   total: number
   breadth: { up: number; down: number; flat: number }
   concepts: ConceptOverviewItem[]
+  availableDates?: string[]
 }
 
 export interface ConceptStock {
@@ -972,7 +980,9 @@ export const api = {
     request<boolean>(`watchlist/${encodeURIComponent(code)}`, { method: 'DELETE' }),
 
   // 概念分析
-  conceptOverview: () => request<ConceptOverview>('concept_analysis/overview'),
+  conceptOverview: (date?: string | null) =>
+    request<ConceptOverview>(`concept_analysis/overview${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+  conceptRps: (days = 12) => request<ConceptRpsResult>(`concept_analysis/rps?days=${days}`),
   conceptStocks: (code: string, sort: 'pct' | 'amount' | 'turnover' = 'pct', page = 1, pageSize = 30) => {
     const q = new URLSearchParams({ code, sort, page: String(page), pageSize: String(pageSize) })
     return request<ConceptStocksResult>(`concept_analysis/stocks?${q.toString()}`)

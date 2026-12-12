@@ -3,12 +3,31 @@ package com.doorway.tradememo.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.domain.AiSetting;
+import com.doorway.tradememo.domain.ConceptDaily;
+import com.doorway.tradememo.mapper.ConceptDailyMapper;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -18,27 +37,39 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 概念分析：东财概念板块（BK 代码）实时快照 + 成分股。
+ * 概念分析：东财概念板块实时快照 + 成分股 + 概念每日快照持久化 + RPS 轮动。
  *
- * - 一次 clist 请求拿全部概念（约 570 个）：涨跌幅、成交额、主力净流入、涨跌家数、领涨股
- * - 选中概念后再拉成分股（约 1 个请求）
- * - 热度分参考 tick-stock-panel：涨幅 + 上涨占比 + 成交额 + 领涨股强度
+ * - 实时概览：clist 分页取全约 580 个概念（接口单页上限 100）
+ * - 每日快照：concept_daily（day+code 唯一），供日期回看与 RPS
+ * - 历史补档：按概念逐个拉板块日 K（pct/成交额）回填
+ * - RPS：取最近 N 个交易日的概念涨幅，按日排序成矩阵；可选 AI 轮动分析
  */
 @Slf4j
 @Service
 public class ConceptAnalysisService {
 
     private static final String CLIST = "https://push2.eastmoney.com/api/qt/clist/get";
+    private static final String KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
     private static final String UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+    private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     private static final long TTL_MS = 30_000L;
 
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
             .build();
 
     private final Map<String, Cache> cache = new ConcurrentHashMap<>();
+
+    @Autowired
+    private ConceptDailyMapper dailyMapper;
+
+    @Autowired
+    private AiSettingService aiSettingService;
+
+    @Value("${ai.timeout-ms:180000}")
+    private long aiTimeoutMs;
 
     private static class Cache {
         final long at = System.currentTimeMillis();
@@ -53,16 +84,92 @@ public class ConceptAnalysisService {
         }
     }
 
-    /** 概念列表 + 市场宽度 */
+    // ================================================================
+    // 概览（实时 / 历史）
+    // ================================================================
+
     @SuppressWarnings("unchecked")
-    public Map<String, Object> overview() {
+    public Map<String, Object> overview(String dateParam) {
+        String date = normalizeDate(dateParam);
+        if (date != null) {
+            return historicalOverview(date);
+        }
+
         Cache c = cache.get("overview");
+        Map<String, Object> live;
         if (c != null && !c.expired()) {
-            return (Map<String, Object>) c.data;
+            live = (Map<String, Object>) c.data;
+        } else {
+            live = fetchLiveOverview();
+            cache.put("overview", new Cache(live));
+        }
+        // 落当日快照（同一交易日反复 upsert，收盘后即为最终版）
+        String day = dataDay();
+        live.put("date", day);
+        try {
+            saveSnapshot(day, (List<Map<String, Object>>) live.get("concepts"));
+        } catch (Exception e) {
+            log.warn("[概念分析] 快照落库失败 {}", e.getMessage());
+        }
+        live.put("availableDates", dailyMapper.recentDays(60));
+        return live;
+    }
+
+    private Map<String, Object> historicalOverview(String date) {
+        List<ConceptDaily> rows = dailyMapper.listByDay(date);
+        List<Map<String, Object>> concepts = new ArrayList<>();
+        int upConcepts = 0;
+        int downConcepts = 0;
+        int flatConcepts = 0;
+        for (ConceptDaily r : rows) {
+            Map<String, Object> m = toConceptMap(r);
+            double pct = r.getPct() == null ? 0 : r.getPct().doubleValue();
+            if (pct > 0) {
+                upConcepts++;
+            } else if (pct < 0) {
+                downConcepts++;
+            } else {
+                flatConcepts++;
+            }
+            concepts.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        List<Map<String, Object>> concepts = new ArrayList<>();
+        out.put("date", date);
+        out.put("time", date + " 收盘");
+        out.put("total", concepts.size());
+        out.put("breadth", breadth(upConcepts, downConcepts, flatConcepts));
+        out.put("concepts", concepts);
+        out.put("availableDates", dailyMapper.recentDays(60));
+        return out;
+    }
 
+    private Map<String, Object> toConceptMap(ConceptDaily r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("code", r.getCode());
+        m.put("name", r.getName());
+        m.put("pct", r.getPct() == null ? null : r.getPct().doubleValue());
+        m.put("amount", r.getAmount() == null ? null : r.getAmount().doubleValue());
+        m.put("mainInflow", r.getMainInflow() == null ? null : r.getMainInflow().doubleValue());
+        m.put("upCount", r.getUpCount());
+        m.put("downCount", r.getDownCount());
+        m.put("flatCount", r.getFlatCount());
+        m.put("count", r.getMemberCount());
+        int up = r.getUpCount() == null ? 0 : r.getUpCount();
+        int down = r.getDownCount() == null ? 0 : r.getDownCount();
+        int flat = r.getFlatCount() == null ? 0 : r.getFlatCount();
+        int total = up + down + flat;
+        m.put("upRate", total > 0 ? round(up * 100.0 / total, 2) : null);
+        m.put("leaderName", r.getLeaderName());
+        m.put("leaderCode", r.getLeaderCode());
+        m.put("leaderPct", r.getLeaderPct() == null ? null : r.getLeaderPct().doubleValue());
+        m.put("heatScore", r.getHeatScore() == null ? 0 : r.getHeatScore().doubleValue());
+        m.put("riskScore", r.getRiskScore() == null ? 0 : r.getRiskScore().doubleValue());
+        m.put("leaderScore", r.getLeaderPct() == null ? 0
+                : round(clamp((r.getLeaderPct().doubleValue() + 2) / 12) * 100, 1));
+        return m;
+    }
+
+    private Map<String, Object> fetchLiveOverview() {
         // 接口单页最多返回 100 条，分页取全（约 570 个概念 → 6 页）
         String fields = "f12,f14,f2,f3,f6,f62,f104,f105,f106,f128,f140,f136";
         JSONObject first = clist("m:90+t:3", 1, 100, "f3", fields);
@@ -88,78 +195,100 @@ public class ConceptAnalysisService {
                     rows.add(d.getJSONObject(i));
                 }
             }
-            try {
-                Thread.sleep(60);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        if (!rows.isEmpty()) {
-            for (int i = 0; i < rows.size(); i++) {
-                JSONObject o = rows.get(i);
-                if (o == null) {
-                    continue;
-                }
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("code", o.getString("f12"));
-                m.put("name", o.getString("f14"));
-                m.put("pct", dbl(o, "f3"));
-                m.put("amount", dbl(o, "f6"));
-                m.put("mainInflow", dbl(o, "f62"));
-                int up = (int) dbl(o, "f104");
-                int down = (int) dbl(o, "f105");
-                int flat = (int) dbl(o, "f106");
-                int count = up + down + flat;
-                m.put("upCount", up);
-                m.put("downCount", down);
-                m.put("flatCount", flat);
-                m.put("count", count);
-                m.put("upRate", count > 0 ? round(up * 100.0 / count, 2) : 0);
-                m.put("leaderName", o.getString("f128"));
-                m.put("leaderCode", o.getString("f140"));
-                m.put("leaderPct", dbl(o, "f136"));
-
-                double pct = dbl(o, "f3");
-                double upRate = count > 0 ? up * 1.0 / count : 0;
-                double amount = dbl(o, "f6");
-                double leaderPct = dbl(o, "f136");
-                double heat = (clamp((pct + 2) / 9) * 0.5
-                        + clamp((upRate - 0.35) / 0.55) * 0.3
-                        + clamp(Math.log1p(Math.max(amount, 0)) / Math.log1p(80_000_000_000d)) * 0.2) * 100;
-                double risk = (clamp((-pct + 1) / 8) * 0.65
-                        + clamp((0.65 - upRate) / 0.5) * 0.35) * 100;
-                m.put("heatScore", round(heat, 1));
-                m.put("riskScore", round(risk, 1));
-                m.put("leaderScore", round(clamp((leaderPct + 2) / 12) * 100, 1));
-                concepts.add(m);
-            }
+            sleep(60);
         }
 
+        List<Map<String, Object>> concepts = new ArrayList<>();
         int upConcepts = 0;
         int downConcepts = 0;
         int flatConcepts = 0;
-        for (Map<String, Object> m : concepts) {
-            double p = ((Number) m.get("pct")).doubleValue();
-            if (p > 0) {
+        for (JSONObject o : rows) {
+            if (o == null) {
+                continue;
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("code", o.getString("f12"));
+            m.put("name", o.getString("f14"));
+            m.put("pct", dbl(o, "f3"));
+            m.put("amount", dbl(o, "f6"));
+            m.put("mainInflow", dbl(o, "f62"));
+            int up = (int) dbl(o, "f104");
+            int down = (int) dbl(o, "f105");
+            int flat = (int) dbl(o, "f106");
+            int count = up + down + flat;
+            m.put("upCount", up);
+            m.put("downCount", down);
+            m.put("flatCount", flat);
+            m.put("count", count);
+            m.put("upRate", count > 0 ? round(up * 100.0 / count, 2) : 0);
+            m.put("leaderName", o.getString("f128"));
+            m.put("leaderCode", o.getString("f140"));
+            m.put("leaderPct", dbl(o, "f136"));
+
+            double pct = dbl(o, "f3");
+            double upRate = count > 0 ? up * 1.0 / count : 0;
+            double amount = dbl(o, "f6");
+            double leaderPct = dbl(o, "f136");
+            double heat = (clamp((pct + 2) / 9) * 0.5
+                    + clamp((upRate - 0.35) / 0.55) * 0.3
+                    + clamp(Math.log1p(Math.max(amount, 0)) / Math.log1p(80_000_000_000d)) * 0.2) * 100;
+            double risk = (clamp((-pct + 1) / 8) * 0.65
+                    + clamp((0.65 - upRate) / 0.5) * 0.35) * 100;
+            m.put("heatScore", round(heat, 1));
+            m.put("riskScore", round(risk, 1));
+            m.put("leaderScore", round(clamp((leaderPct + 2) / 12) * 100, 1));
+            concepts.add(m);
+
+            if (pct > 0) {
                 upConcepts++;
-            } else if (p < 0) {
+            } else if (pct < 0) {
                 downConcepts++;
             } else {
                 flatConcepts++;
             }
         }
 
-        out.put("time", java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("time", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         out.put("total", concepts.size());
         out.put("breadth", breadth(upConcepts, downConcepts, flatConcepts));
         out.put("concepts", concepts);
-        cache.put("overview", new Cache(out));
         return out;
     }
 
-    /** 某概念成分股（分页 + 排序） */
+    private void saveSnapshot(String day, List<Map<String, Object>> concepts) {
+        if (CollectionUtils.isEmpty(concepts)) {
+            return;
+        }
+        List<ConceptDaily> rows = new ArrayList<>(concepts.size());
+        for (Map<String, Object> c : concepts) {
+            ConceptDaily d = new ConceptDaily();
+            d.setDay(day);
+            d.setCode((String) c.get("code"));
+            d.setName((String) c.get("name"));
+            d.setPct(bd(c.get("pct")));
+            d.setAmount(bd(c.get("amount")));
+            d.setMainInflow(bd(c.get("mainInflow")));
+            d.setUpCount(intObj(c.get("upCount")));
+            d.setDownCount(intObj(c.get("downCount")));
+            d.setFlatCount(intObj(c.get("flatCount")));
+            d.setMemberCount(intObj(c.get("count")));
+            d.setLeaderName((String) c.get("leaderName"));
+            d.setLeaderCode((String) c.get("leaderCode"));
+            d.setLeaderPct(bd(c.get("leaderPct")));
+            d.setHeatScore(bd(c.get("heatScore")));
+            d.setRiskScore(bd(c.get("riskScore")));
+            rows.add(d);
+        }
+        for (int i = 0; i < rows.size(); i += 300) {
+            dailyMapper.upsertBatch(rows.subList(i, Math.min(i + 300, rows.size())));
+        }
+    }
+
+    // ================================================================
+    // 成分股
+    // ================================================================
+
     @SuppressWarnings("unchecked")
     public Map<String, Object> stocks(String code, String sort, int page, int pageSize) {
         String fid;
@@ -178,8 +307,7 @@ public class ConceptAnalysisService {
             return (Map<String, Object>) c.data;
         }
 
-        JSONObject data = clist("b:" + code, pn, pz, fid,
-                "f2,f3,f5,f6,f8,f9,f10,f12,f14,f20,f21");
+        JSONObject data = clist("b:" + code, pn, pz, fid, "f2,f3,f5,f6,f8,f9,f10,f12,f14,f20,f21");
         List<Map<String, Object>> list = new ArrayList<>();
         int total = 0;
         if (data != null) {
@@ -219,6 +347,332 @@ public class ConceptAnalysisService {
     }
 
     // ================================================================
+    // RPS 轮动矩阵
+    // ================================================================
+
+    public Map<String, Object> rps(int days) {
+        int n = Math.max(7, Math.min(days <= 0 ? 12 : days, 30));
+        List<String> dates = dailyMapper.recentDays(n);
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (CollectionUtils.isEmpty(dates)) {
+            out.put("dates", new ArrayList<>());
+            out.put("columns", new LinkedHashMap<>());
+            out.put("conceptCount", 0);
+            return out;
+        }
+        List<ConceptDaily> rows = dailyMapper.listByDays(dates);
+        Map<String, List<Object[]>> columns = new LinkedHashMap<>();
+        java.util.Set<String> codes = new java.util.LinkedHashSet<>();
+        for (String d : dates) {
+            columns.put(d, new ArrayList<>());
+        }
+        for (ConceptDaily r : rows) {
+            if (r.getPct() == null) {
+                continue;
+            }
+            List<Object[]> col = columns.get(r.getDay());
+            if (col == null) {
+                continue;
+            }
+            col.add(new Object[]{r.getName(), r.getPct().doubleValue()});
+            codes.add(r.getCode());
+        }
+        for (List<Object[]> col : columns.values()) {
+            col.sort((a, b) -> Double.compare((Double) b[1], (Double) a[1]));
+        }
+        out.put("dates", new ArrayList<>(columns.keySet()));
+        out.put("columns", columns);
+        out.put("conceptCount", codes.size());
+        return out;
+    }
+
+    /** 手工回填概念历史：逐个概念拉板块日 K，只写 pct/成交额（其他字段保持已有快照） */
+    public Map<String, Object> backfill(int days) {
+        int n = Math.max(7, Math.min(days <= 0 ? 30 : days, 60));
+        Map<String, Object> live = fetchLiveOverview();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> concepts = (List<Map<String, Object>>) live.get("concepts");
+        String end = LocalDate.now().toString().replace("-", "");
+        String start = LocalDate.now().minusDays(n * 2L + 10).toString().replace("-", "");
+        log.info("[概念分析] 回填开始 概念数={} 区间={}~{}", concepts.size(), start, end);
+        int conceptCount = 0;
+        int rowCount = 0;
+        int emptyKlines = 0;
+        List<ConceptDaily> buf = new ArrayList<>();
+        for (Map<String, Object> c : concepts) {
+            String code = (String) c.get("code");
+            if (code == null) {
+                continue;
+            }
+            List<String[]> klines = fetchBoardKline(code, start, end);
+            if (klines.isEmpty()) {
+                emptyKlines++;
+                if (emptyKlines <= 3) {
+                    log.warn("[概念分析] 板块K线为空 code={}", code);
+                }
+                continue;
+            }
+            if (conceptCount < 3) {
+                log.info("[概念分析] 板块K线样例 code={} rows={}", code, klines.size());
+            }
+            for (String[] k : klines) {
+                // date,open,close,high,low,vol,amount,amplitude,pct,change,turnover
+                if (k.length < 9) {
+                    continue;
+                }
+                try {
+                    ConceptDaily d = new ConceptDaily();
+                    d.setDay(k[0]);
+                    d.setCode(code);
+                    d.setName((String) c.get("name"));
+                    d.setPct(new BigDecimal(k[8]).setScale(3, java.math.RoundingMode.HALF_UP));
+                    d.setAmount(new BigDecimal(k[6]).setScale(2, java.math.RoundingMode.HALF_UP));
+                    buf.add(d);
+                    rowCount++;
+                } catch (Exception ignore) {
+                }
+            }
+            conceptCount++;
+            if (buf.size() >= 300) {
+                dailyMapper.upsertPctBatch(buf);
+                buf.clear();
+            }
+            sleep(80);
+        }
+        if (!buf.isEmpty()) {
+            dailyMapper.upsertPctBatch(buf);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("concepts", conceptCount);
+        out.put("rows", rowCount);
+        out.put("days", dailyMapper.recentDays(60).size());
+        log.info("[概念分析] 历史回填完成 概念={} 行数={} 空K线={}", conceptCount, rowCount, emptyKlines);
+        return out;
+    }
+
+    private List<String[]> fetchBoardKline(String code, String beg, String end) {
+        String url = KLINE + "?secid=90." + code + "&fields1=f1,f2,f3"
+                + "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
+                + "&klt=101&fqt=1&beg=" + beg + "&end=" + end + "&lmt=1000"
+                + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
+        List<String[]> out = new ArrayList<>();
+        // 板块 K 线接口会偶发限流/断连，重试一次
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            JSONObject root = getJson(url);
+            if (root != null) {
+                JSONObject data = root.getJSONObject("data");
+                JSONArray arr = data == null ? null : data.getJSONArray("klines");
+                if (arr != null && !arr.isEmpty()) {
+                    for (int i = 0; i < arr.size(); i++) {
+                        String line = arr.getString(i);
+                        if (line != null) {
+                            out.add(line.split(","));
+                        }
+                    }
+                    return out;
+                }
+                log.debug("[概念分析] 板块K线为空 code={} rc={}", code, root.get("rc"));
+            }
+            sleep(200);
+        }
+        return out;
+    }
+
+    // ================================================================
+    // AI 轮动分析（流式）
+    // ================================================================
+
+    public void streamRotationAnalyze(int days, String focus, OutputStream out) {
+        boolean success = false;
+        String failMsg = null;
+        try {
+            Map<String, Object> matrix = rps(days);
+            @SuppressWarnings("unchecked")
+            List<String> dates = (List<String>) matrix.get("dates");
+            @SuppressWarnings("unchecked")
+            Map<String, List<Object[]>> columns = (Map<String, List<Object[]>>) matrix.get("columns");
+            if (CollectionUtils.isEmpty(dates)) {
+                emit(out, event("error", "message", "暂无概念历史数据，请先补档概念数据"));
+                return;
+            }
+            AiSetting cfg = aiSettingService.resolveActive();
+            if (cfg.getApiKey() == null || cfg.getApiKey().trim().isEmpty()) {
+                emit(out, event("error", "message", "AI 未配置：请在「系统设置 → AI 设置」里填写 API Key"));
+                return;
+            }
+
+            String prompt = buildRotationPrompt(dates, columns, focus);
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("type", "meta");
+            meta.put("summary", dates.size() + " 个交易日 · " + matrix.get("conceptCount") + " 个概念");
+            emit(out, JSON.toJSONString(meta));
+
+            JSONArray messages = new JSONArray();
+            JSONObject sys = new JSONObject();
+            sys.put("role", "system");
+            sys.put("content", ROTATION_SYSTEM_PROMPT);
+            messages.add(sys);
+            JSONObject user = new JSONObject();
+            user.put("role", "user");
+            user.put("content", prompt);
+            messages.add(user);
+            JSONObject body = new JSONObject();
+            body.put("model", cfg.getModel());
+            body.put("messages", messages);
+            body.put("temperature", 0.4);
+            body.put("stream", true);
+            body.put("stream_options", JSON.parseObject("{\"include_usage\":true}"));
+
+            Request request = new Request.Builder()
+                    .url(trimSlash(cfg.getBaseUrl()) + "/chat/completions")
+                    .addHeader("Authorization", "Bearer " + cfg.getApiKey())
+                    .post(RequestBody.create(JSON_TYPE, body.toJSONString()))
+                    .build();
+
+            StringBuilder content = new StringBuilder();
+            try (Response response = client().newCall(request).execute()) {
+                if (!response.isSuccessful()) {
+                    ResponseBody rb = response.body();
+                    String text = rb == null ? "" : rb.string();
+                    emit(out, event("error", "message", "AI 接口返回 " + response.code() + "：" + shortText(text)));
+                    return;
+                }
+                ResponseBody rb = response.body();
+                if (rb == null) {
+                    emit(out, event("error", "message", "AI 接口无响应体"));
+                    return;
+                }
+                BufferedReader reader = new BufferedReader(new InputStreamReader(rb.byteStream(), StandardCharsets.UTF_8));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) {
+                        continue;
+                    }
+                    String payload = line.substring(5).trim();
+                    if ("[DONE]".equals(payload)) {
+                        break;
+                    }
+                    JSONObject obj;
+                    try {
+                        obj = JSON.parseObject(payload);
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    if (obj == null) {
+                        continue;
+                    }
+                    JSONArray choices = obj.getJSONArray("choices");
+                    if (choices == null || choices.isEmpty()) {
+                        continue;
+                    }
+                    JSONObject delta = choices.getJSONObject(0) == null ? null : choices.getJSONObject(0).getJSONObject("delta");
+                    String piece = delta == null ? null : delta.getString("content");
+                    if (piece != null && !piece.isEmpty()) {
+                        content.append(piece);
+                        Map<String, Object> ev = new LinkedHashMap<>();
+                        ev.put("type", "delta");
+                        ev.put("content", piece);
+                        emit(out, JSON.toJSONString(ev));
+                    }
+                }
+            }
+            if (content.length() == 0) {
+                emit(out, event("error", "message", "AI 未返回正文，请重试"));
+                return;
+            }
+            success = true;
+            emit(out, event("done", null, null));
+        } catch (Exception e) {
+            failMsg = "AI 轮动分析失败：" + e.getMessage();
+            log.error("[概念轮动] 分析失败", e);
+            emitQuietly(out, event("error", "message", failMsg));
+        }
+    }
+
+    private static final String ROTATION_SYSTEM_PROMPT =
+            "你是一位有 15 年 A 股经验的概念轮动分析师。基于给定的概念涨幅排名矩阵（每列一天，已按当日涨幅从高到低排序），"
+                    + "写成一份客观的轮动分析，不使用买卖建议。\n\n"
+                    + "报告结构（Markdown，标题用 ###）：\n"
+                    + "### 1. 主线研判\n最近一天排名前列的概念、涨幅、集中度，判断当前主线是什么。\n"
+                    + "### 2. 新晋强势\n对比窗口首日与最新日排名，找出名次提升最大的概念（引用排名与涨幅变化）。\n"
+                    + "### 3. 退潮预警\n找出名次下滑最大、连续走弱的概念（引用排名变化）。\n"
+                    + "### 4. 轮动节奏\n说明这 N 天里热点的切换路径（谁接力谁、持续几天）。\n"
+                    + "### 5. 风险提示\n3~4 条客观风险（追高、持续性不足、集中度过高等）。\n\n"
+                    + "硬性约束：\n1. 只依据给定数据，引用具体日期、概念名、涨幅与排名；数据不足就写「数据不足」。\n"
+                    + "2. 禁止买入/卖出/加仓/减仓/目标价等交易指令。\n3. 简体中文，600~900 字。";
+
+    private String buildRotationPrompt(List<String> dates, Map<String, List<Object[]>> columns, String focus) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【概念涨幅排名矩阵】共 ").append(dates.size()).append(" 个交易日（最新在前），每列按当日涨幅降序：\n\n");
+        int limit = Math.min(dates.size(), 15);
+        for (int i = 0; i < limit; i++) {
+            String d = dates.get(i);
+            List<Object[]> col = columns.get(d);
+            if (col == null) {
+                continue;
+            }
+            sb.append(d).append("（前 15 / 共 ").append(col.size()).append("）：");
+            int n = Math.min(15, col.size());
+            for (int j = 0; j < n; j++) {
+                Object[] cell = col.get(j);
+                sb.append(j == 0 ? "" : "；")
+                        .append(cell[0]).append(" ").append(String.format("%+.2f%%", ((Double) cell[1])));
+            }
+            sb.append('\n');
+        }
+        // 排名变化摘要
+        if (dates.size() >= 2) {
+            String latest = dates.get(0);
+            String first = dates.get(dates.size() - 1);
+            Map<String, Integer> latestRank = rankMap(columns.get(latest));
+            Map<String, Integer> firstRank = rankMap(columns.get(first));
+            List<Map.Entry<String, Integer>> gains = new ArrayList<>();
+            for (Map.Entry<String, Integer> e : latestRank.entrySet()) {
+                Integer old = firstRank.get(e.getKey());
+                if (old == null) {
+                    continue;
+                }
+                gains.add(new java.util.AbstractMap.SimpleEntry<>(e.getKey(), old - e.getValue()));
+            }
+            gains.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+            sb.append("\n【排名变化（").append(first).append(" → ").append(latest).append("）】\n");
+            sb.append("名次提升最大：");
+            for (int i = 0; i < Math.min(10, gains.size()); i++) {
+                sb.append(i == 0 ? "" : "、").append(gains.get(i).getKey()).append(" +").append(gains.get(i).getValue());
+            }
+            sb.append("\n名次下滑最大：");
+            for (int i = Math.max(0, gains.size() - 10); i < gains.size(); i++) {
+                sb.append(i == Math.max(0, gains.size() - 10) ? "" : "、")
+                        .append(gains.get(i).getKey()).append(" ").append(gains.get(i).getValue());
+            }
+            sb.append('\n');
+        }
+        if (focus != null && !focus.trim().isEmpty()) {
+            sb.append("\n用户关注点：").append(focus.trim()).append("\n请先用「### 0. 关注重点回应」回应，再按结构展开。\n");
+        }
+        return sb.toString();
+    }
+
+    private static Map<String, Integer> rankMap(List<Object[]> col) {
+        Map<String, Integer> m = new LinkedHashMap<>();
+        if (col == null) {
+            return m;
+        }
+        for (int i = 0; i < col.size(); i++) {
+            m.put((String) col.get(i)[0], i + 1);
+        }
+        return m;
+    }
+
+    private OkHttpClient client() {
+        return new OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(aiTimeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .build();
+    }
+
+    // ================================================================
     // 抓取 / 工具
     // ================================================================
 
@@ -229,41 +683,41 @@ public class ConceptAnalysisService {
                 + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
         JSONObject last = null;
         for (int attempt = 1; attempt <= 2; attempt++) {
-            Request request = new Request.Builder()
-                    .url(url)
-                    .header("User-Agent", UA)
-                    .header("Referer", "https://quote.eastmoney.com/")
-                    .get()
-                    .build();
-            try (Response resp = client.newCall(request).execute()) {
-                if (!resp.isSuccessful() || resp.body() == null) {
-                    log.warn("[概念分析] HTTP 异常 fs={} http={}", fs, resp.code());
-                } else {
-                    String body = resp.body().string();
-                    JSONObject root = JSON.parseObject(body);
-                    JSONObject data = root == null ? null : root.getJSONObject("data");
-                    if (data != null) {
-                        JSONArray diff = data.getJSONArray("diff");
-                        if (diff != null && !diff.isEmpty()) {
-                            return data;
-                        }
-                        last = data;
-                        log.warn("[概念分析] 空列表 fs={} pn={} total={} len={}", fs, pn, data.get("total"), body.length());
-                    } else {
-                        log.warn("[概念分析] 返回空数据 fs={} pn={} len={}", fs, pn, body.length() > 200 ? 200 : body.length());
+            JSONObject root = getJson(url);
+            if (root != null) {
+                JSONObject data = root.getJSONObject("data");
+                if (data != null) {
+                    JSONArray diff = data.getJSONArray("diff");
+                    if (diff != null && !diff.isEmpty()) {
+                        return data;
                     }
+                    last = data;
+                    log.warn("[概念分析] 空列表 fs={} pn={} total={}", fs, pn, data.get("total"));
+                } else {
+                    log.warn("[概念分析] 返回空数据 fs={} pn={}", fs, pn);
                 }
-            } catch (Exception e) {
-                log.warn("[概念分析] 请求失败 fs={} pn={} {}", fs, pn, e.getMessage());
             }
-            try {
-                Thread.sleep(150);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
+            sleep(150);
         }
         return last;
+    }
+
+    private JSONObject getJson(String url) {
+        Request request = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://quote.eastmoney.com/")
+                .get()
+                .build();
+        try (Response resp = client.newCall(request).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) {
+                return null;
+            }
+            return JSON.parseObject(resp.body().string());
+        } catch (Exception e) {
+            log.debug("[概念分析] 请求失败 {} {}", url, e.getMessage());
+            return null;
+        }
     }
 
     private static Map<String, Object> breadth(int up, int down, int flat) {
@@ -274,7 +728,6 @@ public class ConceptAnalysisService {
         return m;
     }
 
-    /** 东财停牌/无数据的字段是 "-"，不能直接 getDouble */
     private static double dbl(JSONObject o, String key) {
         if (o == null) {
             return 0;
@@ -294,6 +747,28 @@ public class ConceptAnalysisService {
         }
     }
 
+    private static BigDecimal bd(Object v) {
+        if (v == null) {
+            return null;
+        }
+        try {
+            return new BigDecimal(String.valueOf(v));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Integer intObj(Object v) {
+        if (v == null) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(v));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static double clamp(double v) {
         if (!Double.isFinite(v)) {
             return 0;
@@ -304,5 +779,74 @@ public class ConceptAnalysisService {
     private static double round(double v, int digits) {
         double p = Math.pow(10, digits);
         return Math.round(v * p) / p;
+    }
+
+    private static String normalizeDate(String date) {
+        if (date == null || date.trim().isEmpty()) {
+            return null;
+        }
+        String d = date.trim().replace("/", "-");
+        if (d.length() == 8 && d.chars().allMatch(Character::isDigit)) {
+            return d.substring(0, 4) + "-" + d.substring(4, 6) + "-" + d.substring(6, 8);
+        }
+        return d;
+    }
+
+    /** 快照归属日：交易日盘中/收盘后记今天；周末或开盘前记上一个工作日 */
+    private static String dataDay() {
+        LocalDate d = LocalDate.now();
+        LocalTime t = LocalTime.now();
+        if (t.isBefore(LocalTime.of(9, 25))) {
+            d = d.minusDays(1);
+        }
+        while (d.getDayOfWeek() == DayOfWeek.SATURDAY || d.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            d = d.minusDays(1);
+        }
+        return d.toString();
+    }
+
+    private static String trimSlash(String s) {
+        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    }
+
+    private static String shortText(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() > 200 ? s.substring(0, 200) : s;
+    }
+
+    private static String event(String type, String key, String value) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", type);
+        if (key != null) {
+            m.put(key, value);
+        }
+        return JSON.toJSONString(m);
+    }
+
+    private static void emit(OutputStream out, String json) {
+        try {
+            out.write(json.getBytes(StandardCharsets.UTF_8));
+            out.write('\n');
+            out.flush();
+        } catch (Exception e) {
+            throw new RuntimeException("写入流失败", e);
+        }
+    }
+
+    private static void emitQuietly(OutputStream out, String json) {
+        try {
+            emit(out, json);
+        } catch (Exception ignore) {
+        }
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
