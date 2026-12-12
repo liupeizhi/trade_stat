@@ -6,6 +6,7 @@ import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,6 +23,14 @@ public class LimitLadderController {
 
     @Autowired
     private LimitLadderService limitLadderService;
+
+    @ApiOperation(value = "归档连板梯队原始池（day 指定单日；否则补最近 days 个交易日）")
+    @PostMapping("/archive")
+    public CommonResponse<Map<String, Object>> archive(
+            @RequestParam(value = "day", required = false) String day,
+            @RequestParam(value = "days", defaultValue = "30") Integer days) {
+        return new CommonResponse<>(limitLadderService.archive(day, days == null ? 30 : days));
+    }
 
     @ApiOperation(value = "连板梯队（date 为空取最新交易日；direction=up|down）")
     @GetMapping

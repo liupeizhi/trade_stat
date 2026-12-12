@@ -3,11 +3,14 @@ package com.doorway.tradememo.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.domain.LimitPoolDaily;
+import com.doorway.tradememo.mapper.LimitPoolDailyMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.DayOfWeek;
@@ -52,6 +55,9 @@ public class LimitLadderService {
 
     private final Map<String, Cache> cache = new ConcurrentHashMap<>();
 
+    @Autowired
+    private LimitPoolDailyMapper poolMapper;
+
     private static class Cache {
         final long at = System.currentTimeMillis();
         final boolean live;
@@ -91,18 +97,18 @@ public class LimitLadderService {
             throw new IllegalArgumentException("日期格式应为 yyyy-MM-dd 或 yyyyMMdd");
         }
 
-        String api = down ? "getTopicDTPool" : "getTopicZTPool";
-        String sort = down ? "fund:asc" : "fbt:asc";
-        Pool main;
+        String mainType = down ? "DT" : "ZT";
         String target;
+        Pool main;
+        boolean live = date == null;
         if (date != null) {
             target = date;
-            main = fetchPool(api, target, sort);
+            main = poolFor(mainType, target, false);
             if (main == null) {
                 throw new IllegalArgumentException("行情接口暂时不可用，请稍后重试");
             }
         } else {
-            // 不传日期：从今天往回找第一个有数据的交易日（周末/节假日自动跳过）
+            // 最新：从今天往回找第一个有数据的交易日（周末/节假日自动跳过），并强制回源落库
             main = null;
             target = null;
             java.time.LocalDate d = java.time.LocalDate.now();
@@ -110,11 +116,16 @@ public class LimitLadderService {
                 if (d.getDayOfWeek() != java.time.DayOfWeek.SATURDAY
                         && d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
                     String ds = d.format(DateTimeFormatter.BASIC_ISO_DATE);
-                    Pool p = fetchPool(api, ds, sort);
+                    Pool p = poolFor(mainType, ds, true);
                     if (p != null && !p.items.isEmpty()) {
-                        main = p;
-                        // 周末请求时接口会返回上一个交易日，用 qdate 校正展示日期
                         target = p.qdate != null ? p.qdate : ds;
+                        main = p;
+                        if (!target.equals(ds)) {
+                            Pool exact = poolFor(mainType, target, true);
+                            if (exact != null && !exact.items.isEmpty()) {
+                                main = exact;
+                            }
+                        }
                         break;
                     }
                 }
@@ -123,37 +134,27 @@ public class LimitLadderService {
             if (main == null || target == null) {
                 throw new IllegalArgumentException("暂无可用的交易日数据");
             }
-            if (!target.equals(d.format(DateTimeFormatter.BASIC_ISO_DATE))) {
-                // qdate 与候选日不同（周末/节假日），按真实日期重取一次，保证池子与日期一致
-                Pool exact = fetchPool(api, target, sort);
-                if (exact != null) {
-                    main = exact;
-                }
-            }
         }
 
-        // 双方向计数（前端始终同时显示涨跌停数量）
+        // 双方向计数（前端始终同时显示涨跌停数量），并顺带把另一方向也落库
+        String oppositeType = down ? "ZT" : "DT";
+        Pool opposite = poolFor(oppositeType, target, live);
         int upCount;
         int downCount;
         if (down) {
             downCount = main.items.size();
-            Pool upPool = fetchPool("getTopicZTPool", target, "fbt:asc");
-            upCount = upPool == null ? 0 : upPool.items.size();
+            upCount = opposite == null ? 0 : opposite.items.size();
         } else {
             upCount = main.items.size();
-            Pool downPool = fetchPool("getTopicDTPool", target, "fund:asc");
-            downCount = downPool == null ? 0 : downPool.items.size();
+            downCount = opposite == null ? 0 : opposite.items.size();
         }
 
-        String prevDate = previousTradingDate(target, down);
+        // 上一交易日的池子（从库里取；没有则回源一次并落库，供断板/翘板计算）
+        Pool prev = poolForPrev(mainType, target);
         Map<String, JSONObject> prevMap = new LinkedHashMap<>();
-        if (prevDate != null) {
-            Pool prev = fetchPool(down ? "getTopicDTPool" : "getTopicZTPool", prevDate,
-                    down ? "fund:asc" : "fbt:asc");
-            if (prev != null) {
-                for (JSONObject o : prev.items) {
-                    prevMap.put(str(o, "c"), o);
-                }
+        if (prev != null) {
+            for (JSONObject o : prev.items) {
+                prevMap.put(str(o, "c"), o);
             }
         }
 
@@ -181,7 +182,7 @@ public class LimitLadderService {
         int failedCount = 0;
 
         if (!down) {
-            Pool zb = fetchPool("getTopicZBPool", target, "fbt:asc");
+            Pool zb = poolFor("ZB", target, live);
             if (zb != null) {
                 for (JSONObject o : zb.items) {
                     String code = str(o, "c");
@@ -191,9 +192,9 @@ public class LimitLadderService {
                     todayCodes.add(code);
                     Map<String, Object> s = baseStock(o);
                     s.put("status", "broken");
-                    JSONObject prev = prevMap.get(code);
+                    JSONObject prevStock = prevMap.get(code);
                     // 炸板：昨日 N 连板 → 今日冲 N+1 未封住，记 N+1 板；昨日没涨停的首板炸板记 1
-                    int boards = prev == null ? 1 : Math.max(intVal(prev, "lbc", 1) + 1, 2);
+                    int boards = prevStock == null ? 1 : Math.max(intVal(prevStock, "lbc", 1) + 1, 2);
                     s.put("boards", boards);
                     s.put("brokenTimes", intVal(o, "zbc", 0));
                     stocks.add(s);
@@ -209,15 +210,15 @@ public class LimitLadderService {
             }
             Map<String, double[]> quotes = fetchQuotes(failedCodes);
             for (String code : failedCodes) {
-                JSONObject prev = prevMap.get(code);
+                JSONObject prevStock = prevMap.get(code);
                 Map<String, Object> s = new LinkedHashMap<>();
                 s.put("code", code);
-                s.put("name", str(prev, "n"));
+                s.put("name", str(prevStock, "n"));
                 s.put("status", "failed");
-                s.put("boards", Math.max(intVal(prev, "lbc", 1) + 1, 2));
-                s.put("industry", str(prev, "hybk"));
+                s.put("boards", Math.max(intVal(prevStock, "lbc", 1) + 1, 2));
+                s.put("industry", str(prevStock, "hybk"));
                 s.put("boardType", boardType(code));
-                Object zttj = prev.get("zttj");
+                Object zttj = prevStock.get("zttj");
                 if (zttj instanceof JSONObject) {
                     s.put("ztDays", ((JSONObject) zttj).getInteger("days"));
                     s.put("ztCount", ((JSONObject) zttj).getInteger("ct"));
@@ -240,15 +241,15 @@ public class LimitLadderService {
             }
             Map<String, double[]> quotes = fetchQuotes(rest);
             for (String code : rest) {
-                JSONObject prev = prevMap.get(code);
+                JSONObject prevStock = prevMap.get(code);
                 double[] q = quotes.get(code);
                 double pct = q == null ? 0 : q[1];
                 Map<String, Object> s = new LinkedHashMap<>();
                 s.put("code", code);
-                s.put("name", str(prev, "n"));
+                s.put("name", str(prevStock, "n"));
                 s.put("status", pct > 0 ? "recovery" : "failed");
-                s.put("boards", Math.max(intVal(prev, "days", 1) + 1, 2));
-                s.put("industry", str(prev, "hybk"));
+                s.put("boards", Math.max(intVal(prevStock, "days", 1) + 1, 2));
+                s.put("industry", str(prevStock, "hybk"));
                 s.put("boardType", boardType(code));
                 if (q != null) {
                     s.put("price", round(q[0]));
@@ -351,7 +352,7 @@ public class LimitLadderService {
         List<JSONObject> items = new ArrayList<>();
     }
 
-    private Pool fetchPool(String api, String date, String sort) {
+    private Pool fetchPoolRemote(String api, String date, String sort) {
         Pool pool = new Pool();
         HttpUrl.Builder b = HttpUrl.parse(BASE + api).newBuilder()
                 .addQueryParameter("ut", UT)
@@ -384,6 +385,239 @@ public class LimitLadderService {
             }
         }
         return pool;
+    }
+
+    private static String apiOf(String type) {
+        switch (type) {
+            case "ZB":
+                return "getTopicZBPool";
+            case "DT":
+                return "getTopicDTPool";
+            default:
+                return "getTopicZTPool";
+        }
+    }
+
+    private static String sortOf(String type) {
+        return "DT".equals(type) ? "fund:asc" : "fbt:asc";
+    }
+
+    /**
+     * 取某日某类型的池子：优先读库；库里没有（或最新交易日需要刷新）才回源并落库。
+     * live=true 表示最新交易日，必须回源，保证盘中/收盘后的数据是最新的。
+     */
+    private Pool poolFor(String type, String day, boolean live) {
+        if (!live) {
+            List<LimitPoolDaily> rows = poolMapper.listByDayType(day, type);
+            if (!rows.isEmpty()) {
+                return poolFromRows(day, rows);
+            }
+        }
+        Pool p = fetchPoolRemote(apiOf(type), day, sortOf(type));
+        if (p != null && !p.items.isEmpty()) {
+            savePool(day, type, p);
+        }
+        if (p == null || p.items.isEmpty()) {
+            List<LimitPoolDaily> rows = poolMapper.listByDayType(day, type);
+            if (!rows.isEmpty()) {
+                return poolFromRows(day, rows);
+            }
+        }
+        return p;
+    }
+
+    /** 上一交易日的池子（库里没有则回源一次并落库） */
+    private Pool poolForPrev(String type, String target) {
+        String prevDay = null;
+        try {
+            prevDay = poolMapper.maxDayBefore(target);
+        } catch (Exception e) {
+            log.debug("[连板梯队] 查询上一交易日失败 {}", e.getMessage());
+        }
+        if (prevDay == null) {
+            try {
+                java.time.LocalDate d = java.time.LocalDate.parse(target, DateTimeFormatter.BASIC_ISO_DATE);
+                for (int i = 0; i < 10; i++) {
+                    d = d.minusDays(1);
+                    if (d.getDayOfWeek() == java.time.DayOfWeek.SATURDAY
+                            || d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+                        continue;
+                    }
+                    String ds = d.format(DateTimeFormatter.BASIC_ISO_DATE);
+                    Pool p = poolFor(type, ds, false);
+                    if (p != null && !p.items.isEmpty()) {
+                        prevDay = ds;
+                        break;
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[连板梯队] 回源上一交易日失败 {}", e.getMessage());
+            }
+        }
+        return prevDay == null ? null : poolFor(type, prevDay, false);
+    }
+
+    /** 把池子写入 limit_pool_daily（按 day+type+code 幂等） */
+    private void savePool(String day, String type, Pool p) {
+        try {
+            List<LimitPoolDaily> rows = new ArrayList<>(p.items.size());
+            for (JSONObject o : p.items) {
+                LimitPoolDaily row = toRow(day, type, o);
+                if (row != null) {
+                    rows.add(row);
+                }
+            }
+            if (!rows.isEmpty()) {
+                poolMapper.upsertBatch(rows);
+            }
+        } catch (Exception e) {
+            log.warn("[连板梯队] 落库失败 day={} type={} {}", day, type, e.getMessage());
+        }
+    }
+
+    private static LimitPoolDaily toRow(String day, String type, JSONObject o) {
+        String code = str(o, "c");
+        if (code == null) {
+            return null;
+        }
+        LimitPoolDaily row = new LimitPoolDaily();
+        row.setDay(day);
+        row.setPoolType(type);
+        row.setCode(code);
+        row.setMarket(o.getInteger("m"));
+        row.setName(str(o, "n"));
+        double price = intVal(o, "p", 0) / 1000.0;
+        if (price > 0) {
+            row.setPrice(java.math.BigDecimal.valueOf(price).setScale(3, java.math.RoundingMode.HALF_UP));
+        }
+        if (o.get("zdp") != null) {
+            row.setChangePct(java.math.BigDecimal.valueOf(dblVal(o, "zdp", 0))
+                    .setScale(3, java.math.RoundingMode.HALF_UP));
+        }
+        if ("DT".equals(type)) {
+            row.setBoards(intVal(o, "days", 0));
+        } else if ("ZT".equals(type)) {
+            row.setBoards(intVal(o, "lbc", 0));
+        }
+        row.setIndustry(str(o, "hybk"));
+        if (o.get("fund") != null) {
+            row.setSealFund(java.math.BigDecimal.valueOf(dblVal(o, "fund", 0))
+                    .setScale(2, java.math.RoundingMode.HALF_UP));
+        }
+        row.setFirstSealTime(intVal(o, "fbt", 0));
+        row.setLastSealTime(intVal(o, "lbt", 0));
+        row.setBrokenTimes(intVal(o, "zbc", 0));
+        Object zttj = o.get("zttj");
+        if (zttj instanceof JSONObject) {
+            row.setZtDays(((JSONObject) zttj).getInteger("days"));
+            row.setZtCount(((JSONObject) zttj).getInteger("ct"));
+        }
+        return row;
+    }
+
+    private static Pool poolFromRows(String day, List<LimitPoolDaily> rows) {
+        Pool p = new Pool();
+        p.qdate = day;
+        for (LimitPoolDaily r : rows) {
+            JSONObject o = new JSONObject();
+            o.put("c", r.getCode());
+            o.put("m", r.getMarket());
+            o.put("n", r.getName());
+            if (r.getPrice() != null) {
+                o.put("p", (int) Math.round(r.getPrice().doubleValue() * 1000));
+            }
+            if (r.getChangePct() != null) {
+                o.put("zdp", r.getChangePct().doubleValue());
+            }
+            if ("DT".equals(r.getPoolType())) {
+                o.put("days", r.getBoards());
+            } else if ("ZT".equals(r.getPoolType())) {
+                o.put("lbc", r.getBoards());
+            }
+            if (r.getIndustry() != null) {
+                o.put("hybk", r.getIndustry());
+            }
+            if (r.getSealFund() != null) {
+                o.put("fund", r.getSealFund().doubleValue());
+            }
+            if (r.getFirstSealTime() != null) {
+                o.put("fbt", r.getFirstSealTime());
+            }
+            if (r.getLastSealTime() != null) {
+                o.put("lbt", r.getLastSealTime());
+            }
+            if (r.getBrokenTimes() != null) {
+                o.put("zbc", r.getBrokenTimes());
+            }
+            if (r.getZtDays() != null || r.getZtCount() != null) {
+                JSONObject zttj = new JSONObject();
+                zttj.put("days", r.getZtDays());
+                zttj.put("ct", r.getZtCount());
+                o.put("zttj", zttj);
+            }
+            p.items.add(o);
+        }
+        return p;
+    }
+
+    // ================================================================
+    // 归档
+    // ================================================================
+
+    /** 手工归档：day 指定单日；否则从今天往回补最近 days 个有数据的交易日 */
+    public Map<String, Object> archive(String day, int days) {
+        int targetDays = Math.max(1, Math.min(days <= 0 ? 30 : days, 120));
+        List<String> saved = new ArrayList<>();
+        int rows = 0;
+        if (day != null && !day.trim().isEmpty()) {
+            String ds = day.replace("-", "").trim();
+            int n = archiveOne(ds);
+            if (n > 0) {
+                saved.add(ds);
+                rows += n;
+            }
+        } else {
+            java.time.LocalDate d = java.time.LocalDate.now();
+            int guard = 0;
+            while (saved.size() < targetDays && guard < targetDays * 3 + 10) {
+                guard++;
+                if (d.getDayOfWeek() != java.time.DayOfWeek.SATURDAY
+                        && d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) {
+                    String ds = d.format(DateTimeFormatter.BASIC_ISO_DATE);
+                    int n = archiveOne(ds);
+                    if (n > 0) {
+                        saved.add(ds);
+                        rows += n;
+                    }
+                }
+                d = d.minusDays(1);
+            }
+        }
+        cache.clear();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("days", saved.size());
+        out.put("rows", rows);
+        out.put("dates", saved);
+        log.info("[连板梯队] 归档完成 天数={} 行数={}", saved.size(), rows);
+        return out;
+    }
+
+    private int archiveOne(String day) {
+        int n = 0;
+        for (String type : new String[]{"ZT", "ZB", "DT"}) {
+            Pool p = fetchPoolRemote(apiOf(type), day, sortOf(type));
+            if (p != null && !p.items.isEmpty()) {
+                savePool(day, type, p);
+                n += p.items.size();
+            }
+            try {
+                Thread.sleep(80);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return n;
     }
 
     /** 批量取现价/涨跌幅（断板、止跌、翘板在池子里没有当日行情） */
@@ -440,7 +674,7 @@ public class LimitLadderService {
                     continue;
                 }
                 String ds = d.format(DateTimeFormatter.BASIC_ISO_DATE);
-                Pool p = fetchPool(down ? "getTopicDTPool" : "getTopicZTPool", ds,
+                Pool p = fetchPoolRemote(down ? "getTopicDTPool" : "getTopicZTPool", ds,
                         down ? "fund:asc" : "fbt:asc");
                 if (p != null && !p.items.isEmpty()) {
                     return ds;
