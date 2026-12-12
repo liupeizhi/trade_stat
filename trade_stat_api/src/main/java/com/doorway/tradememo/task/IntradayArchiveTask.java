@@ -1,10 +1,13 @@
 package com.doorway.tradememo.task;
 
 import com.doorway.tradememo.service.impl.IntradayArchiveService;
+import com.doorway.tradememo.service.impl.TaskRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import javax.annotation.PostConstruct;
 
 import java.util.Map;
 
@@ -18,11 +21,27 @@ import java.util.Map;
 @Component
 public class IntradayArchiveTask {
 
+    private static final String KEY = "intraday_archive";
+    private static final String CRON = "0 5 15 * * MON-FRI";
+
     @Autowired
     private IntradayArchiveService intradayArchiveService;
 
-    @Scheduled(cron = "0 5 15 * * MON-FRI")
+    @Autowired
+    private TaskRegistry taskRegistry;
+
+    @PostConstruct
+    public void init() {
+        taskRegistry.register(KEY, "分钟分时归档", CRON,
+                "收盘后把当天 1 分钟分时落库（当前持仓 + 近 90 天有成交）", this::doArchive);
+    }
+
+    @Scheduled(cron = CRON)
     public void archiveToday() {
+        taskRegistry.run(KEY, this::doArchive);
+    }
+
+    private void doArchive() {
         try {
             Map<String, Object> r = intradayArchiveService.archive(null, null);
             if (Integer.parseInt(String.valueOf(r.get("archivedCodes"))) == 0) {

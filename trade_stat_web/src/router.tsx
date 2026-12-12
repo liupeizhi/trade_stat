@@ -19,6 +19,7 @@ const Compute = lazy(() => import('@/pages/settings/Compute'))
 const ScoreSettings = lazy(() => import('@/pages/settings/Score'))
 const FeeSettingsPage = lazy(() => import('@/pages/settings/FeeSettings'))
 const AiSettingsPage = lazy(() => import('@/pages/settings/AiSettings'))
+const TasksPage = lazy(() => import('@/pages/settings/Tasks'))
 const NotFound = lazy(() => import('@/pages/NotFound'))
 
 function withSuspense(node: React.ReactNode) {
@@ -50,6 +51,7 @@ export const router = createBrowserRouter([
       { path: 'settings/score', element: withSuspense(<ScoreSettings />) },
       { path: 'settings/fee', element: withSuspense(<FeeSettingsPage />) },
       { path: 'settings/ai', element: withSuspense(<AiSettingsPage />) },
+      { path: 'settings/tasks', element: withSuspense(<TasksPage />) },
       { path: '*', element: withSuspense(<NotFound />) },
     ],
   },

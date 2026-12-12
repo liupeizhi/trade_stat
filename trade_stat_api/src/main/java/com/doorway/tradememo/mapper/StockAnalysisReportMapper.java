@@ -19,6 +19,15 @@ public interface StockAnalysisReportMapper {
             + "(#{id}, #{code}, #{name}, #{focus}, #{content}, #{summary}, #{closePrice}, #{levelsJson}, now())")
     int insert(StockAnalysisReport report);
 
+    /** 任务管理页：最近报告摘要（不取全文） */
+    @Select("select id, code, name, created_time, char_length(content) as chars,"
+            + " left(replace(content, char(10), ' '), 120) as preview"
+            + " from stock_analysis_report order by created_time desc limit #{limit}")
+    java.util.List<java.util.Map<String, Object>> recentSummaries(@Param("limit") int limit);
+
+    @Select("select content from stock_analysis_report where id=#{id}")
+    String contentById(@Param("id") String id);
+
     @Select("select * from stock_analysis_report order by created_time desc limit #{limit}")
     List<StockAnalysisReport> list(@Param("limit") int limit);
 

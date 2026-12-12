@@ -74,6 +74,9 @@ public class StockAnalysisService {
     @Autowired
     private CorporateActionService corporateActionService;
 
+    @Autowired
+    private AiTaskTracker aiTaskTracker;
+
     @Value("${ai.base-url:https://api.deepseek.com/v1}")
     private String aiBaseUrl;
 
@@ -339,6 +342,7 @@ public class StockAnalysisService {
 
     /** NDJSON 事件流：meta / delta / error / done */
     public void streamAnalyze(String code, String focus, OutputStream out) {
+        String taskId = aiTaskTracker.start("stock", code, null);
         try {
             corporateActionService.checkDaily(code);
             List<StockQuotation> bars = loadBars(code, KLINE_WINDOW);
@@ -432,6 +436,8 @@ public class StockAnalysisService {
         } catch (Exception e) {
             log.error("[AI分析] 失败 code={}", code, e);
             emit(out, event("error", "message", "AI 分析失败：" + e.getMessage()));
+        } finally {
+            aiTaskTracker.finish(taskId);
         }
     }
 

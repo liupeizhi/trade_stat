@@ -76,6 +76,9 @@ public class PositionReviewService {
     @Autowired
     private AiSettingService aiSettingService;
 
+    @Autowired
+    private AiTaskTracker aiTaskTracker;
+
     @Value("${ai.timeout-ms:180000}")
     private long aiTimeoutMs;
 
@@ -103,6 +106,7 @@ public class PositionReviewService {
      * 生成成功后自动落库（同一笔清仓覆盖旧报告）。
      */
     public void streamReview(String code, String term, OutputStream out) {
+        String taskId = aiTaskTracker.start("review", code, null);
         try {
             StockHistoryPosition h = historyPositionMapper.getByTerm(code, term);
             if (h == null) {
@@ -234,6 +238,8 @@ public class PositionReviewService {
             Thread.interrupted();
             log.error("[清仓复盘] 失败 code={} term={}", code, term, e);
             emitQuietly(out, event("error", "message", "AI 复盘失败：" + e.getMessage()));
+        } finally {
+            aiTaskTracker.finish(taskId);
         }
     }
 

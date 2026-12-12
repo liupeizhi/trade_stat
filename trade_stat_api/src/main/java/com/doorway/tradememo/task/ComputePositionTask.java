@@ -3,11 +3,14 @@ package com.doorway.tradememo.task;
 import com.doorway.tradememo.service.IPositionService;
 import com.doorway.tradememo.service.IStockQuotationService;
 import com.doorway.tradememo.service.impl.ScoreBatchService;
+import com.doorway.tradememo.service.impl.TaskRegistry;
 import com.doorway.tradememo.utils.DateUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import javax.annotation.PostConstruct;
 import org.springframework.util.CollectionUtils;
 
 import java.util.Date;
@@ -40,8 +43,24 @@ public class ComputePositionTask {
     @Autowired
     private ScoreBatchService scoreBatchService;
 
-    @Scheduled(cron = "0 10 15 * * MON-FRI")
+    @Autowired
+    private TaskRegistry taskRegistry;
+
+    private static final String KEY = "compute_position";
+    private static final String CRON = "0 10 15 * * MON-FRI";
+
+    @PostConstruct
+    public void init() {
+        taskRegistry.register(KEY, "收盘持仓计算 + 评分", CRON,
+                "计算当日持仓盈亏，随后给当日清仓记录评分", this::doCompute);
+    }
+
+    @Scheduled(cron = CRON)
     public void computeTodayPosition() {
+        taskRegistry.run(KEY, this::doCompute);
+    }
+
+    private void doCompute() {
         String today = DateUtils.parseDateToStr(new Date(), DateUtils.DATE_FORMAT_YYYY_MM_DD);
 
         if (!isTradingDay(today)) {

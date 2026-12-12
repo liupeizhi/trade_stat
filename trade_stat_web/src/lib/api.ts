@@ -300,6 +300,46 @@ export interface StockLevels {
   ma: Record<string, Array<number | null>>
 }
 
+export interface ScheduledTaskInfo {
+  key: string
+  name: string
+  cron: string
+  description: string
+  running: boolean
+  lastStart?: string | null
+  lastEnd?: string | null
+  lastStatus?: string | null
+  lastMessage?: string | null
+  lastDurationMs?: number | string | null
+}
+
+export interface ActiveAiTask {
+  id: string
+  type: 'stock' | 'review'
+  code: string
+  name?: string | null
+  startAt: string
+  elapsedMs: number
+}
+
+export interface AiHistoryTask {
+  type: 'stock' | 'review'
+  typeLabel: string
+  id: string
+  code: string
+  name?: string | null
+  term?: string | null
+  time: string
+  chars: number
+  preview: string
+}
+
+export interface SystemTasksPayload {
+  scheduled: ScheduledTaskInfo[]
+  activeAi: ActiveAiTask[]
+  aiHistory: AiHistoryTask[]
+}
+
 export interface CorporateAction {
   code: string
   /** 除权除息日 yyyy-MM-dd */
@@ -760,6 +800,15 @@ export const api = {
 
   // 回测
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
+
+  // 系统任务管理
+  systemTasks: (limit = 50) => request<SystemTasksPayload>(`system/tasks?limit=${limit}`),
+  runSystemTask: (key: string) =>
+    request<boolean>(`system/tasks/${encodeURIComponent(key)}/run`, { method: 'POST' }),
+  aiTaskContent: (type: string, id: string) =>
+    request<{ type: string; id: string; content: string }>(
+      `system/ai_tasks/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+    ),
 
   // 分红送转 / 除权事件
   corporateActions: (code: string, days = 180) =>

@@ -1,11 +1,14 @@
 package com.doorway.tradememo.task;
 
 import com.doorway.tradememo.service.impl.StockInfoSyncService;
+import com.doorway.tradememo.service.impl.TaskRegistry;
 import com.doorway.tradememo.vo.StockSyncResultVO;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import javax.annotation.PostConstruct;
 
 /**
  * 股票基础信息每日同步。
@@ -21,11 +24,27 @@ import org.springframework.stereotype.Component;
 @Component
 public class StockInfoSyncTask {
 
+    private static final String KEY = "stock_info_sync";
+    private static final String CRON = "0 30 16 * * MON-FRI";
+
     @Autowired
     private StockInfoSyncService stockInfoSyncService;
 
-    @Scheduled(cron = "0 30 16 * * MON-FRI")
+    @Autowired
+    private TaskRegistry taskRegistry;
+
+    @PostConstruct
+    public void init() {
+        taskRegistry.register(KEY, "股票基础信息同步", CRON,
+                "拉取全量快照，处理新股上市 / ST 更名 / 退市", this::doSync);
+    }
+
+    @Scheduled(cron = CRON)
     public void syncDaily() {
+        taskRegistry.run(KEY, this::doSync);
+    }
+
+    private void doSync() {
         log.info("定时任务：开始同步股票基础信息");
         try {
             StockSyncResultVO r = stockInfoSyncService.syncAll();

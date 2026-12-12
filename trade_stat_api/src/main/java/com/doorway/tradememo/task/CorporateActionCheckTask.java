@@ -1,10 +1,13 @@
 package com.doorway.tradememo.task;
 
 import com.doorway.tradememo.service.impl.CorporateActionService;
+import com.doorway.tradememo.service.impl.TaskRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import javax.annotation.PostConstruct;
 
 /**
  * 盘前检查当前持仓的分红/除权事件（09:20，开盘前 10 分钟）。
@@ -20,11 +23,27 @@ import org.springframework.stereotype.Component;
 @Component
 public class CorporateActionCheckTask {
 
+    private static final String KEY = "corporate_action_check";
+    private static final String CRON = "0 20 9 * * MON-FRI";
+
     @Autowired
     private CorporateActionService corporateActionService;
 
-    @Scheduled(cron = "0 20 9 * * MON-FRI")
+    @Autowired
+    private TaskRegistry taskRegistry;
+
+    @PostConstruct
+    public void init() {
+        taskRegistry.register(KEY, "盘前分红/除权检查", CRON,
+                "遍历当前持仓检测分红送转，除权当天清理前复权缓存并刷新最近行情", this::doCheck);
+    }
+
+    @Scheduled(cron = CRON)
     public void checkHeldPositions() {
+        taskRegistry.run(KEY, this::doCheck);
+    }
+
+    private void doCheck() {
         try {
             int total = corporateActionService.checkActivePositions();
             if (total == 0) {
