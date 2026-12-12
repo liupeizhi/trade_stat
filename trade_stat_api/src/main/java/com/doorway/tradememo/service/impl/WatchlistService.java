@@ -1,0 +1,174 @@
+package com.doorway.tradememo.service.impl;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.domain.StockWatchlist;
+import com.doorway.tradememo.mapper.StockWatchlistMapper;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 自选股：列表 + 批量实时行情。
+ *
+ * 行情走东财 ulist 批量接口（一次最多 80 只），失败时仍返回自选列表（价格为空）。
+ */
+@Slf4j
+@Service
+public class WatchlistService {
+
+    private static final String QUOTE_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get";
+    private static final String UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
+
+    @Autowired
+    private StockWatchlistMapper watchlistMapper;
+
+    public Map<String, Object> listWithQuotes() {
+        List<StockWatchlist> items = watchlistMapper.list();
+        Map<String, Map<String, Object>> quotes = fetchQuotes(items);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (StockWatchlist w : items) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("code", w.getCode());
+            m.put("name", w.getName());
+            m.put("createdTime", w.getCreatedTime());
+            Map<String, Object> q = quotes.get(w.getCode());
+            if (q != null) {
+                m.putAll(q);
+                if (m.get("name") == null) {
+                    m.put("name", q.get("quoteName"));
+                }
+            }
+            list.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("list", list);
+        out.put("time", java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        return out;
+    }
+
+    public boolean add(String code, String name) {
+        if (code == null || code.trim().isEmpty()) {
+            return false;
+        }
+        watchlistMapper.upsert(code.trim(), name == null ? null : name.trim());
+        return true;
+    }
+
+    public boolean remove(String code) {
+        return watchlistMapper.delete(code) > 0;
+    }
+
+    public boolean contains(String code) {
+        return watchlistMapper.get(code) != null;
+    }
+
+    private Map<String, Map<String, Object>> fetchQuotes(List<StockWatchlist> items) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (CollectionUtils.isEmpty(items)) {
+            return out;
+        }
+        int from = 0;
+        while (from < items.size()) {
+            int to = Math.min(from + 80, items.size());
+            StringBuilder secids = new StringBuilder();
+            for (int i = from; i < to; i++) {
+                if (secids.length() > 0) {
+                    secids.append(',');
+                }
+                secids.append(marketPrefix(items.get(i).getCode())).append('.').append(items.get(i).getCode());
+            }
+            String url = QUOTE_URL + "?secids=" + secids
+                    + "&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f20,f21"
+                    + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
+            Request request = new Request.Builder()
+                    .url(url)
+                    .header("User-Agent", UA)
+                    .header("Referer", "https://quote.eastmoney.com/")
+                    .get()
+                    .build();
+            try (Response resp = client.newCall(request).execute()) {
+                if (resp.isSuccessful() && resp.body() != null) {
+                    JSONObject root = JSON.parseObject(resp.body().string());
+                    JSONObject data = root == null ? null : root.getJSONObject("data");
+                    JSONArray diff = data == null ? null : data.getJSONArray("diff");
+                    if (diff != null) {
+                        for (int i = 0; i < diff.size(); i++) {
+                            JSONObject o = diff.getJSONObject(i);
+                            String code = o.getString("f12");
+                            if (code == null) {
+                                continue;
+                            }
+                            Map<String, Object> q = new LinkedHashMap<>();
+                            String name = o.getString("f14");
+                            q.put("quoteName", name == null ? null : name.replaceAll("\\s+", ""));
+                            // ulist 接口的价格/涨跌幅/换手/量比/高低开昨收都放大了 100 倍
+                            q.put("price", round(dbl(o, "f2") / 100));
+                            q.put("pct", round(dbl(o, "f3") / 100));
+                            q.put("volume", dbl(o, "f5"));
+                            q.put("amount", dbl(o, "f6"));
+                            q.put("turnoverRate", round(dbl(o, "f8") / 100));
+                            q.put("volRatio", round(dbl(o, "f10") / 100));
+                            q.put("high", round(dbl(o, "f15") / 100));
+                            q.put("low", round(dbl(o, "f16") / 100));
+                            q.put("open", round(dbl(o, "f17") / 100));
+                            q.put("preClose", round(dbl(o, "f18") / 100));
+                            q.put("marketCap", dbl(o, "f20"));
+                            q.put("floatCap", dbl(o, "f21"));
+                            out.put(code, q);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[自选股] 行情请求失败 {}", e.getMessage());
+            }
+            from = to;
+        }
+        return out;
+    }
+
+    private static String marketPrefix(String code) {
+        if (code == null) {
+            return "0";
+        }
+        return code.startsWith("6") ? "1" : "0";
+    }
+
+    private static double dbl(JSONObject o, String key) {
+        Object v = o.get(key);
+        if (v == null) {
+            return 0;
+        }
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            return Double.isFinite(d) ? d : 0;
+        }
+        try {
+            return Double.parseDouble(String.valueOf(v).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static double round(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+}

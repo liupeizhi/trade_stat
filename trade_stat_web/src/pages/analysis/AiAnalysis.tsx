@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
@@ -112,6 +113,10 @@ function HistoryPanel({ reports, loading, variant, codeMap, onView, onDelete }: 
 export default function AiAnalysis() {
   const codeMap = useCodeMap()
   const qc = useQueryClient()
+  const [searchParams] = useSearchParams()
+  /** 从「自选/连板/概念」等页面新标签打开时带的股票代码 */
+  const codeParam = (searchParams.get('code') ?? '').trim()
+  const autoRanRef = useRef(false)
 
   const [symbol, setSymbol] = useState('')
   const [focus, setFocus] = useState('')
@@ -148,6 +153,22 @@ export default function AiAnalysis() {
     staleTime: 30_000,
   })
   const reports = reportsQuery.data ?? []
+
+  // 带 ?code= 打开时自动选中该股票（新标签页不影响原页面）
+  useEffect(() => {
+    if (codeParam && symbol !== codeParam) {
+      setSymbol(codeParam)
+    }
+  }, [codeParam, symbol])
+
+  // 首次进入且带代码：自动发起一次分析（若当天已有报告会先弹确认框）
+  useEffect(() => {
+    if (!codeParam || symbol !== codeParam || autoRanRef.current) return
+    if (reportsQuery.isLoading) return
+    autoRanRef.current = true
+    startAnalyze(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [codeParam, symbol, reportsQuery.isLoading])
 
   // 报告流式生成时自动滚到底
   useEffect(() => {

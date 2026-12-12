@@ -374,6 +374,29 @@ export interface SystemTasksPayload {
   activeAi: ActiveAiTask[]
 }
 
+export interface WatchlistItem {
+  code: string
+  name?: string | null
+  createdTime?: string | null
+  price?: number | null
+  pct?: number | null
+  volume?: number | null
+  amount?: number | null
+  turnoverRate?: number | null
+  volRatio?: number | null
+  high?: number | null
+  low?: number | null
+  open?: number | null
+  preClose?: number | null
+  marketCap?: number | null
+  floatCap?: number | null
+}
+
+export interface WatchlistPayload {
+  list: WatchlistItem[]
+  time: string
+}
+
 export interface ConceptOverviewItem {
   code: string
   name: string
@@ -939,6 +962,14 @@ export const api = {
     request<{ type: string; id: string; content: string }>(
       `system/ai_tasks/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
     ),
+
+  // 自选股
+  watchlist: () => request<WatchlistPayload>('watchlist'),
+  watchStatus: (code: string) => request<boolean>(`watchlist/status?code=${encodeURIComponent(code)}`),
+  addWatch: (code: string, name?: string | null) =>
+    request<boolean>('watchlist', { method: 'POST', body: JSON.stringify({ code, name }) }),
+  removeWatch: (code: string) =>
+    request<boolean>(`watchlist/${encodeURIComponent(code)}`, { method: 'DELETE' }),
 
   // 概念分析
   conceptOverview: () => request<ConceptOverview>('concept_analysis/overview'),

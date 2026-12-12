@@ -564,6 +564,25 @@ const sortedRows = useMemo(() => {
   - `GET /system/ai_tasks?type=&status=&page=&pageSize=` → AI 任务记录（分页）
   - `GET /system/ai_tasks/{type}/{reportId}` → 报告正文
 
+## 自选股（仓位 → 自选股）
+
+`/watchlist`，自选个股列表 + 实时行情：
+
+| 项 | 说明 |
+|---|---|
+| 列表字段 | 名称/代码、现价、涨跌幅、成交额、换手率、量比、今日高低区间、流通市值 |
+| 添加 | 顶部搜索框选中即加入；行情弹窗「加自选」也可加入 |
+| 操作 | K线（弹窗）、AI 分析（新标签页打开）、移出自选 |
+| 行情 | 东财 `ulist` 批量接口（一次 80 只），20 秒自动刷新 |
+| 存储 | 表 `stock_watchlist`（code 唯一），接口 GET/POST/DELETE `/watchlist`、`/watchlist/status` |
+
+**行情弹窗（所有页面共用）** 新增两个按钮：
+
+- **加自选 / 已自选**：点击切换，写入 `stock_watchlist`
+- **AI 分析**：`window.open('/analysis/ai?code=xxx', '_blank')` **新标签页**打开，不影响当前页面
+
+AI 分析页支持 `?code=` 参数：自动选中该股票并自动发起一次分析（当天已有报告时会先弹「查看历史 / 重新分析」确认框）。
+
 ## 概念分析（分析 → 概念分析）
 
 `/analysis/concept`，参考 tick-stock-panel 的 `/concept-analysis` 复刻核心能力：

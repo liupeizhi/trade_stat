@@ -48,6 +48,7 @@ const NAV = [
     group: '仓位',
     items: [
       { to: '/position/current', label: '当前持仓', icon: Wallet },
+      { to: '/watchlist', label: '自选股', icon: Star },
       { to: '/position/history', label: '历史清仓', icon: History },
       { to: '/position/calendar', label: '盈亏日历', icon: CalendarRange },
     ],

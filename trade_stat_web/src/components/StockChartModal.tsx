@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { X } from 'lucide-react'
+import { Sparkles, Star, X } from 'lucide-react'
 import type { EChartsOption } from 'echarts'
 import { api, type IntradayQuote, type StockQuotation, type TradeDetail } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
@@ -14,6 +14,7 @@ import { Modal } from '@/components/Modal'
 import { EChart } from '@/components/EChart'
 import { KLineChart } from '@/components/KLineChart'
 import { PageLoading } from '@/components/PageLoading'
+import { toast } from '@/components/Toast'
 
 type ViewMode = 'intraday' | 'days5' | 'day' | 'week' | 'month'
 
@@ -48,7 +49,9 @@ export interface StockChartModalProps {
  * - 周/月 K 由日 K 在前端聚合（开=首日开，收=末日收，高/低取极值，量额求和）
  */
 export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
+  const qc = useQueryClient()
   const [mode, setMode] = useState<ViewMode>('intraday')
+  const [watchBusy, setWatchBusy] = useState(false)
   /** 分时：null = 最新（实时），否则查看某个归档交易日 */
   const [archiveDay, setArchiveDay] = useState<string | null>(null)
   const [ma, setMa] = useState<Record<number, boolean>>({ 5: true, 10: true, 20: true })
@@ -62,6 +65,31 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
       takeProfit: rule?.takeProfit && rule.takeProfit > 0 ? rule.takeProfit : null,
     }
   }, [code])
+
+  const watchQuery = useQuery({
+    queryKey: ['watch-status', code],
+    queryFn: () => api.watchStatus(code),
+    staleTime: 30_000,
+  })
+  const watched = !!watchQuery.data
+  const toggleWatch = async () => {
+    setWatchBusy(true)
+    try {
+      if (watched) {
+        await api.removeWatch(code)
+        toast('已移出自选', 'success')
+      } else {
+        await api.addWatch(code, name)
+        toast('已加入自选', 'success')
+      }
+      qc.invalidateQueries({ queryKey: ['watch-status', code] })
+      qc.invalidateQueries({ queryKey: ['watchlist'] })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '操作失败', 'error')
+    } finally {
+      setWatchBusy(false)
+    }
+  }
 
   const isIntraday = mode === 'intraday'
   const isDays5 = mode === 'days5'
@@ -314,6 +342,30 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
               ))}
             </div>
           )}
+
+          {/* 自选 / AI 分析 */}
+          <button
+            onClick={toggleWatch}
+            disabled={watchBusy}
+            className={cn(
+              'inline-flex h-7 items-center gap-1 rounded-btn border px-2 text-[11.5px] transition-colors disabled:opacity-50',
+              watched
+                ? 'border-warning/40 bg-warning/10 text-warning'
+                : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+            )}
+            title={watched ? '点击移出自选' : '加入自选'}
+          >
+            <Star size={12} className={watched ? 'fill-warning' : ''} />
+            {watched ? '已自选' : '加自选'}
+          </button>
+          <button
+            onClick={() => window.open(`/analysis/ai?code=${encodeURIComponent(code)}`, '_blank', 'noopener,noreferrer')}
+            className="inline-flex h-7 items-center gap-1 rounded-btn border border-accent/40 bg-accent/10 px-2 text-[11.5px] text-accent transition-colors hover:bg-accent/20"
+            title="在新标签页打开该股的 AI 分析"
+          >
+            <Sparkles size={12} />
+            AI 分析
+          </button>
 
           <button
             onClick={onClose}
