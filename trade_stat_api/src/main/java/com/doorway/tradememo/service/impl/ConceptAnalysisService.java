@@ -456,25 +456,46 @@ public class ConceptAnalysisService {
         return fetched.size();
     }
 
-    /** 批量回填所有概念成分股（一次性；外部接口可用时执行） */
-    public Map<String, Object> backfillMembers() {
+    /**
+     * 分批回填概念成分股：默认只补没有成员的 concept，每批 limit 个。
+     * 东财限流时会连续失败，连续 8 个失败后暂停 5 秒再继续；单次调用建议 limit<=100。
+     */
+    public Map<String, Object> backfillMembers(int limit, boolean force) {
         String latest = dailyMapper.maxDay();
         if (latest == null) {
             throw new IllegalArgumentException("暂无概念快照，无法回填成分股");
         }
+        java.util.Set<String> existing = new java.util.HashSet<>(memberMapper.listConceptCodes());
         List<String> codes = new ArrayList<>();
         for (ConceptDaily d : dailyMapper.listByDay(latest)) {
-            if (d.getCode() != null) {
-                codes.add(d.getCode());
+            if (d.getCode() == null) {
+                continue;
             }
+            if (!force && existing.contains(d.getCode())) {
+                continue;
+            }
+            codes.add(d.getCode());
         }
+        int max = limit <= 0 ? 100 : Math.min(limit, codes.size());
         int saved = 0;
         int failed = 0;
         int rows = 0;
+        int processed = 0;
+        int consecutiveFail = 0;
         for (String code : codes) {
+            if (processed >= max) {
+                break;
+            }
+            processed++;
             List<ConceptMember> fetched = fetchAllMembers(code);
             if (fetched.isEmpty()) {
                 failed++;
+                consecutiveFail++;
+                if (consecutiveFail >= 8) {
+                    log.warn("[概念分析] 连续失败 {} 次，暂停 10 秒（疑似限流）", consecutiveFail);
+                    sleep(10000);
+                    consecutiveFail = 0;
+                }
             } else {
                 try {
                     memberMapper.deleteByConcept(code);
@@ -483,18 +504,23 @@ public class ConceptAnalysisService {
                     }
                     saved++;
                     rows += fetched.size();
+                    consecutiveFail = 0;
                 } catch (Exception e) {
                     failed++;
                 }
             }
-            sleep(60);
+            // 放慢节奏：东财对高频 clist 很容易临时限流
+            sleep(700);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("concepts", codes.size());
+        out.put("candidates", codes.size());
+        out.put("processed", processed);
         out.put("saved", saved);
         out.put("failed", failed);
         out.put("rows", rows);
-        log.info("[概念分析] 成分股回填完成 概念={} 成功={} 失败={} 行数={}", codes.size(), saved, failed, rows);
+        out.put("remaining", Math.max(0, codes.size() - processed));
+        log.info("[概念分析] 成分股回填完成 候选={} 处理={} 成功={} 失败={} 行数={} 剩余={}",
+                codes.size(), processed, saved, failed, rows, out.get("remaining"));
         return out;
     }
 

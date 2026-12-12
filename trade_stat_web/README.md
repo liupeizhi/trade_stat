@@ -629,7 +629,8 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 | 实时快照 | 每次拉实时概览时顺带 upsert 当天快照（30 秒缓存），收盘后即为最终值 |
 | 定时任务 | `ConceptSnapshotTask` 每个交易日 **15:30** 落当日快照（任务管理页可手动执行） |
 | 历史回填 | `POST /concept_analysis/backfill?days=30`：逐个概念拉板块日 K（pct/成交额），只补 pct 不动完整快照 |
-| 成分股回填 | `POST /concept_analysis/members/backfill`：一次性把全部概念成员写入 `concept_member`；单概念可用 `POST /concept_analysis/members/refresh?code=` |
+| 成分股回填 | `POST /concept_analysis/members/backfill?limit=100&force=0`：**分批**回填（默认只补缺失、每批 100 个）；单概念 `POST /concept_analysis/members/refresh?code=` |
+| 自动回填 | `ConceptMemberBackfillTask` 每 20 分钟补 100 个缺失概念（放慢到 700ms/个、连续失败暂停 10 秒），限流恢复后自动补完 |
 | 读取策略 | 板块概览默认读最新快照（`refresh=1` 才回源）；成分股优先读 `concept_member`，外部接口失败时仍可展示已有成员 |
 | RPS | `GET /concept_analysis/rps?days=12` 读最近 N 天快照按日排序 |
 | AI 轮动 | `POST /concept_analysis/rps/analyze` NDJSON 流（meta/delta/error/done） |

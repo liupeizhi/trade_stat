@@ -36,10 +36,13 @@ public class ConceptAnalysisController {
         return new CommonResponse<>(conceptAnalysisService.availableDates(limit == null ? 120 : limit));
     }
 
-    @ApiOperation(value = "批量回填所有概念成分股（一次性，外部接口可用时执行）")
+    @ApiOperation(value = "分批回填概念成分股（limit 默认 100；force=1 时重拉已有成员）")
     @PostMapping("/members/backfill")
-    public CommonResponse<Map<String, Object>> backfillMembers() {
-        return new CommonResponse<>(conceptAnalysisService.backfillMembers());
+    public CommonResponse<Map<String, Object>> backfillMembers(
+            @RequestParam(value = "limit", defaultValue = "100") Integer limit,
+            @RequestParam(value = "force", defaultValue = "0") Integer force) {
+        return new CommonResponse<>(conceptAnalysisService.backfillMembers(
+                limit == null ? 100 : limit, force != null && force == 1));
     }
 
     @ApiOperation(value = "刷新某概念成分股（写入 concept_member）")
