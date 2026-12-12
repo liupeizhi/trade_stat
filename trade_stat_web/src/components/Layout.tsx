@@ -18,6 +18,7 @@ import {
   Calculator,
   Star,
   Percent,
+  KeyRound,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -59,6 +60,7 @@ const NAV = [
       { to: '/settings/compute', label: '交易计算', icon: Calculator },
       { to: '/settings/score', label: '评分管理', icon: Star },
       { to: '/settings/fee', label: '费率设置', icon: Percent },
+      { to: '/settings/ai', label: 'AI 设置', icon: KeyRound },
     ],
   },
 ]

@@ -281,6 +281,21 @@ export interface StockLevels {
   ma: Record<string, Array<number | null>>
 }
 
+export interface AiProviderSetting {
+  provider: string
+  baseUrl: string
+  model: string
+  active: boolean
+  hasKey: boolean
+  apiKeyMasked: string
+  updatedTime?: string | null
+}
+
+export interface AiSettingsPayload {
+  list: AiProviderSetting[]
+  active: { provider: string; baseUrl: string; model: string; hasKey: boolean }
+}
+
 export interface AnalysisReport {
   id: string
   code: string
@@ -655,6 +670,16 @@ export const api = {
 
   // 回测
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
+
+  // AI 设置
+  aiSettings: () => request<AiSettingsPayload>('ai/settings'),
+  saveAiSetting: (payload: { provider: string; baseUrl: string; apiKey: string; model: string }) =>
+    request<boolean>('ai/settings', { method: 'POST', body: JSON.stringify(payload) }),
+  setActiveAi: (provider: string) =>
+    request<boolean>('ai/settings/active', {
+      method: 'POST',
+      body: JSON.stringify({ provider }),
+    }),
 
   // AI 个股分析
   stockLevels: (code: string, days = 120) =>

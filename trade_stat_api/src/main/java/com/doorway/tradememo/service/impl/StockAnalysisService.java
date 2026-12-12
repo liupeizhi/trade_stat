@@ -8,6 +8,7 @@ import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.domain.StockQuotation;
 import com.doorway.tradememo.mapper.StockAnalysisReportMapper;
 import com.doorway.tradememo.mapper.StockConditionMapper;
+import com.doorway.tradememo.domain.AiSetting;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
@@ -58,6 +59,9 @@ public class StockAnalysisService {
 
     @Autowired
     private StockPositionMapper stockPositionMapper;
+
+    @Autowired
+    private AiSettingService aiSettingService;
 
     @Value("${ai.base-url:https://api.deepseek.com/v1}")
     private String aiBaseUrl;
@@ -211,8 +215,12 @@ public class StockAnalysisService {
                 emit(out, event("error", "message", "该股票暂无日K数据"));
                 return;
             }
-            if (aiApiKey == null || aiApiKey.trim().isEmpty()) {
-                emit(out, event("error", "message", "AI 未配置：请设置环境变量 AI_API_KEY（或 application.yml 的 ai.api-key）"));
+            AiSetting cfg = aiSettingService.resolveActive();
+            String baseUrl = cfg.getBaseUrl();
+            String apiKey = cfg.getApiKey();
+            String model = cfg.getModel();
+            if (apiKey == null || apiKey.trim().isEmpty()) {
+                emit(out, event("error", "message", "AI 未配置：请在「系统设置 → AI 设置」里填写 API Key，或设置环境变量 AI_API_KEY"));
                 return;
             }
 
@@ -226,11 +234,11 @@ public class StockAnalysisService {
             emit(out, JSON.toJSONString(meta));
 
             String userPrompt = buildUserPrompt(code, bars, levelInfo, focus);
-            String body = buildRequestBody(userPrompt);
+            String body = buildRequestBody(userPrompt, model);
 
             Request request = new Request.Builder()
-                    .url(trimSlash(aiBaseUrl) + "/chat/completions")
-                    .addHeader("Authorization", "Bearer " + aiApiKey)
+                    .url(trimSlash(baseUrl) + "/chat/completions")
+                    .addHeader("Authorization", "Bearer " + apiKey)
                     .post(RequestBody.create(JSON_TYPE, body))
                     .build();
 
@@ -293,7 +301,7 @@ public class StockAnalysisService {
         }
     }
 
-    private String buildRequestBody(String userPrompt) {
+    private String buildRequestBody(String userPrompt, String model) {
         JSONArray messages = new JSONArray();
         JSONObject sys = new JSONObject();
         sys.put("role", "system");
@@ -305,7 +313,7 @@ public class StockAnalysisService {
         messages.add(user);
 
         JSONObject body = new JSONObject();
-        body.put("model", aiModel);
+        body.put("model", model);
         body.put("messages", messages);
         body.put("temperature", 0.5);
         body.put("stream", true);

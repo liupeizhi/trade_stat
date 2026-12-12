@@ -1623,7 +1623,7 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 | `POST /stock_analysis/analyze` | NDJSON 流式：`meta` / `delta` / `error` / `done`，内部调用 OpenAI 兼容接口 |
 | `GET/POST/DELETE /stock_analysis/reports` | 报告持久化（新表 `stock_analysis_report`） |
 
-**AI 配置**（`application.yml` 的 `ai.*`，均可用环境变量覆盖）：
+**AI 配置优先级**：系统设置 → AI 设置（数据库 `ai_setting`）> `application.yml` 的 `ai.*`（可用环境变量覆盖）：
 
 ```yaml
 ai:
@@ -1633,7 +1633,8 @@ ai:
   timeout-ms: ${AI_TIMEOUT_MS:180000}
 ```
 
-- 默认 DeepSeek（`deepseek-chat`）；未配置 `AI_API_KEY` 时页面会提示「AI 未配置」而不是静默失败
+- 默认 DeepSeek（`deepseek-chat`）；页面「AI 设置」可配置多家厂商的 Key/模型并选择当前使用
+- 未配置任何 Key 时页面会提示「AI 未配置」而不是静默失败
 - 提示词注入最近 90 根日K（OHLCV + MA/RSI/MACD/BOLL）、关键价位摘要、当前持仓成本与浮盈；
   系统提示词要求只做客观技术分析，**不输出买卖建议/目标价**
 - 无新增前端依赖：Markdown 渲染器从参考项目零依赖移植（`lib/markdown/MarkdownRenderer.tsx`）
@@ -1674,3 +1675,21 @@ ai:
 - 「恢复默认」一键还原 5‱ / 0.8‱ / 不免五
 - 计算逻辑抽到 `src/lib/feeSettings.ts` 的 `calcTradeFees()`（有单测覆盖：
   最低 5 元、免五、大额、零成交额、自定义费率等）
+
+## AI 设置（系统设置 → AI 设置）
+
+`/settings/ai`：多厂商分别保存 Key / Base URL / 模型，全局只有一个「当前使用」。
+
+| 厂商 | 默认 Base URL | 常用模型 |
+|---|---|---|
+| DeepSeek | `https://api.deepseek.com/v1` | deepseek-chat / deepseek-reasoner |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | glm-4.6 / glm-4.5 / glm-4.5-air |
+| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | qwen3-max / qwen-max / qwen-plus |
+| Moonshot | `https://api.moonshot.cn/v1` | kimi-k2-0905-preview / moonshot-v1-128k |
+| OpenAI | `https://api.openai.com/v1` | gpt-4o / gpt-4o-mini / o3-mini |
+| 自定义 | 手填 | 手填（支持任意 OpenAI 兼容接口） |
+
+- 模型输入框带常用模型提示，也支持手填——厂商上新后直接填最新模型即可
+- Key 保存在服务端 `ai_setting` 表，页面只回显脱敏值（`sk-****27cd`）；**留空保存不会覆盖原 Key**
+- 接口：`GET /ai/settings`（列表+当前生效）、`POST /ai/settings`（保存）、`POST /ai/settings/active`（切换）
+- AI 个股分析优先用数据库里 active 的配置；没有则回退 `application.yml` 的 `ai.*` / 环境变量
