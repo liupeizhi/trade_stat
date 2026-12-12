@@ -21,11 +21,31 @@ public class ConceptAnalysisController {
     @Autowired
     private ConceptAnalysisService conceptAnalysisService;
 
-    @ApiOperation(value = "概念概览（date 为空取实时；否则读当日快照）")
+    @ApiOperation(value = "概念概览（date 为空优先读当日快照；refresh=1 强制回源）")
     @GetMapping("/overview")
     public CommonResponse<Map<String, Object>> overview(
-            @RequestParam(value = "date", required = false) String date) {
-        return new CommonResponse<>(conceptAnalysisService.overview(date));
+            @RequestParam(value = "date", required = false) String date,
+            @RequestParam(value = "refresh", defaultValue = "0") Integer refresh) {
+        return new CommonResponse<>(conceptAnalysisService.overview(date, refresh != null && refresh == 1));
+    }
+
+    @ApiOperation(value = "已有快照的交易日（倒序）")
+    @GetMapping("/dates")
+    public CommonResponse<java.util.List<String>> dates(
+            @RequestParam(value = "limit", defaultValue = "120") Integer limit) {
+        return new CommonResponse<>(conceptAnalysisService.availableDates(limit == null ? 120 : limit));
+    }
+
+    @ApiOperation(value = "批量回填所有概念成分股（一次性，外部接口可用时执行）")
+    @PostMapping("/members/backfill")
+    public CommonResponse<Map<String, Object>> backfillMembers() {
+        return new CommonResponse<>(conceptAnalysisService.backfillMembers());
+    }
+
+    @ApiOperation(value = "刷新某概念成分股（写入 concept_member）")
+    @PostMapping("/members/refresh")
+    public CommonResponse<Integer> refreshMembers(@RequestParam("code") String code) {
+        return new CommonResponse<>(conceptAnalysisService.refreshMembers(code));
     }
 
     @ApiOperation(value = "概念涨幅 RPS 轮动矩阵（最近 N 个交易日）")

@@ -38,7 +38,7 @@ public class ConceptSnapshotTask {
     }
 
     private void doSnapshot() {
-        Map<String, Object> data = conceptAnalysisService.overview(null);
+        Map<String, Object> data = conceptAnalysisService.overview(null, true);
         log.info("定时任务：概念快照完成 date={} 概念数={}", data.get("date"), data.get("total"));
     }
 }

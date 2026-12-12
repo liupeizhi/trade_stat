@@ -5,7 +5,9 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.doorway.tradememo.domain.AiSetting;
 import com.doorway.tradememo.domain.ConceptDaily;
+import com.doorway.tradememo.domain.ConceptMember;
 import com.doorway.tradememo.mapper.ConceptDailyMapper;
+import com.doorway.tradememo.mapper.ConceptMemberMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -87,6 +89,12 @@ public class ConceptAnalysisService {
     private ConceptDailyMapper dailyMapper;
 
     @Autowired
+    private ConceptMemberMapper memberMapper;
+
+    @Autowired
+    private QuoteBatchService quoteBatchService;
+
+    @Autowired
     private AiSettingService aiSettingService;
 
     @Autowired
@@ -113,30 +121,39 @@ public class ConceptAnalysisService {
     // ================================================================
 
     @SuppressWarnings("unchecked")
-    public Map<String, Object> overview(String dateParam) {
+    public Map<String, Object> overview(String dateParam, boolean refresh) {
         String date = normalizeDate(dateParam);
         if (date != null) {
             return historicalOverview(date);
         }
 
+        // 默认优先读当日快照；只有当天还没有快照（或手动刷新）才请求外部接口
+        String expected = dataDay();
+        String latest = dailyMapper.maxDay();
+        if (!refresh && latest != null && latest.equals(expected)) {
+            return historicalOverview(latest);
+        }
+
         Cache c = cache.get("overview");
         Map<String, Object> live;
-        if (c != null && !c.expired()) {
+        if (!refresh && c != null && !c.expired()) {
             live = (Map<String, Object>) c.data;
         } else {
             live = fetchLiveOverview();
             cache.put("overview", new Cache(live));
         }
-        // 落当日快照（同一交易日反复 upsert，收盘后即为最终版）
-        String day = dataDay();
-        live.put("date", day);
+        live.put("date", expected);
         try {
-            saveSnapshot(day, (List<Map<String, Object>>) live.get("concepts"));
+            saveSnapshot(expected, (List<Map<String, Object>>) live.get("concepts"));
         } catch (Exception e) {
             log.warn("[概念分析] 快照落库失败 {}", e.getMessage());
         }
         live.put("availableDates", dailyMapper.recentDays(60));
         return live;
+    }
+
+    public List<String> availableDates(int limit) {
+        return dailyMapper.recentDays(Math.min(Math.max(limit, 1), 250));
     }
 
     private Map<String, Object> historicalOverview(String date) {
@@ -325,67 +342,193 @@ public class ConceptAnalysisService {
     // 成分股
     // ================================================================
 
-    @SuppressWarnings("unchecked")
     public Map<String, Object> stocks(String code, String sort, int page, int pageSize) {
-        String fid;
-        if ("amount".equals(sort)) {
-            fid = "f6";
-        } else if ("turnover".equals(sort)) {
-            fid = "f8";
-        } else {
-            fid = "f3";
-        }
         int pz = Math.min(Math.max(pageSize, 1), 100);
         int pn = Math.max(page, 1);
-        String key = code + "|" + sort + "|" + pn + "|" + pz;
-        StocksCache cached = stocksCache.get(key);
-        if (cached != null && cached.fresh()) {
-            return cached.data;
-        }
-
-        JSONObject data = clist("b:" + code, pn, pz, fid, "f2,f3,f5,f6,f8,f9,f10,f12,f14,f20,f21");
-        List<Map<String, Object>> list = new ArrayList<>();
-        int total = 0;
-        if (data != null) {
-            total = (int) dbl(data, "total");
-            JSONArray diff = data.getJSONArray("diff");
-            if (diff != null) {
-                for (int i = 0; i < diff.size(); i++) {
-                    JSONObject o = diff.getJSONObject(i);
-                    if (o == null) {
-                        continue;
-                    }
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("code", o.getString("f12"));
-                    m.put("name", o.getString("f14"));
-                    m.put("price", dbl(o, "f2"));
-                    m.put("pct", dbl(o, "f3"));
-                    m.put("volume", dbl(o, "f5"));
-                    m.put("amount", dbl(o, "f6"));
-                    m.put("turnoverRate", dbl(o, "f8"));
-                    m.put("pe", dbl(o, "f9"));
-                    m.put("volRatio", dbl(o, "f10"));
-                    m.put("marketCap", dbl(o, "f20"));
-                    m.put("floatCap", dbl(o, "f21"));
-                    list.add(m);
-                }
-            }
-        }
+        List<ConceptMember> members = ensureMembers(code);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("code", code);
         out.put("sort", sort);
         out.put("page", pn);
         out.put("pageSize", pz);
-        out.put("total", total);
-        out.put("stocks", list);
-        if (total > 0 && !list.isEmpty()) {
-            stocksCache.put(key, new StocksCache(out));
+        out.put("total", members.size());
+        if (members.isEmpty()) {
+            out.put("stocks", new ArrayList<>());
             return out;
         }
-        // 接口抖动/限流：回退到该概念上一次成功的数据
-        if (cached != null) {
-            log.warn("[概念分析] 成分股接口为空，使用缓存数据 code={} page={}", code, pn);
-            return cached.data;
+
+        List<String> codes = new ArrayList<>(members.size());
+        Map<String, ConceptMember> memberMap = new LinkedHashMap<>();
+        for (ConceptMember m : members) {
+            codes.add(m.getStockCode());
+            memberMap.put(m.getStockCode(), m);
+        }
+        Map<String, Map<String, Object>> quotes = quoteBatchService.fetch(codes);
+
+        List<Map<String, Object>> rows = new ArrayList<>(members.size());
+        for (ConceptMember m : members) {
+            Map<String, Object> q = quotes.get(m.getStockCode());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("code", m.getStockCode());
+            row.put("name", m.getStockName());
+            if (q != null) {
+                if (row.get("name") == null || String.valueOf(row.get("name")).trim().isEmpty()) {
+                    row.put("name", q.get("quoteName"));
+                }
+                row.put("price", q.get("price"));
+                row.put("pct", q.get("pct"));
+                row.put("volume", q.get("volume"));
+                row.put("amount", q.get("amount"));
+                row.put("turnoverRate", q.get("turnoverRate"));
+                row.put("volRatio", q.get("volRatio"));
+                row.put("marketCap", q.get("marketCap"));
+                row.put("floatCap", q.get("floatCap"));
+            } else {
+                row.put("price", null);
+                row.put("pct", null);
+                row.put("amount", null);
+                row.put("turnoverRate", null);
+                row.put("volRatio", null);
+            }
+            row.put("pe", null);
+            rows.add(row);
+        }
+
+        String key = "amount".equals(sort) ? "amount" : ("turnover".equals(sort) ? "turnoverRate" : "pct");
+        rows.sort((a, b) -> {
+            Double va = a.get(key) instanceof Number ? ((Number) a.get(key)).doubleValue() : null;
+            Double vb = b.get(key) instanceof Number ? ((Number) b.get(key)).doubleValue() : null;
+            if (va == null && vb == null) {
+                return String.valueOf(a.get("code")).compareTo(String.valueOf(b.get("code")));
+            }
+            if (va == null) {
+                return 1;
+            }
+            if (vb == null) {
+                return -1;
+            }
+            int cmp = Double.compare(vb, va);
+            return cmp != 0 ? cmp : String.valueOf(a.get("code")).compareTo(String.valueOf(b.get("code")));
+        });
+
+        int from = Math.min((pn - 1) * pz, rows.size());
+        int to = Math.min(from + pz, rows.size());
+        out.put("stocks", new ArrayList<>(rows.subList(from, to)));
+        return out;
+    }
+
+    /**
+     * 成分股优先读库；库里没有或超过 24 小时才回源一次并覆盖保存。
+     * 外部接口不可用时沿用已有缓存。
+     */
+    private List<ConceptMember> ensureMembers(String code) {
+        List<ConceptMember> rows = memberMapper.listByConcept(code);
+        java.util.Date last = memberMapper.lastUpdate(code);
+        boolean stale = last == null || System.currentTimeMillis() - last.getTime() > 24 * 3600_000L;
+        if (!rows.isEmpty() && !stale) {
+            return rows;
+        }
+        List<ConceptMember> fetched = fetchAllMembers(code);
+        if (!fetched.isEmpty()) {
+            try {
+                memberMapper.deleteByConcept(code);
+                for (int i = 0; i < fetched.size(); i += 300) {
+                    memberMapper.upsertBatch(fetched.subList(i, Math.min(i + 300, fetched.size())));
+                }
+            } catch (Exception e) {
+                log.warn("[概念分析] 成分股落库失败 code={} {}", code, e.getMessage());
+            }
+            return fetched;
+        }
+        return rows;
+    }
+
+    /** 强制刷新某概念成分股（外部接口可用时） */
+    public int refreshMembers(String code) {
+        List<ConceptMember> fetched = fetchAllMembers(code);
+        if (fetched.isEmpty()) {
+            return memberMapper.listByConcept(code).size();
+        }
+        memberMapper.deleteByConcept(code);
+        for (int i = 0; i < fetched.size(); i += 300) {
+            memberMapper.upsertBatch(fetched.subList(i, Math.min(i + 300, fetched.size())));
+        }
+        return fetched.size();
+    }
+
+    /** 批量回填所有概念成分股（一次性；外部接口可用时执行） */
+    public Map<String, Object> backfillMembers() {
+        String latest = dailyMapper.maxDay();
+        if (latest == null) {
+            throw new IllegalArgumentException("暂无概念快照，无法回填成分股");
+        }
+        List<String> codes = new ArrayList<>();
+        for (ConceptDaily d : dailyMapper.listByDay(latest)) {
+            if (d.getCode() != null) {
+                codes.add(d.getCode());
+            }
+        }
+        int saved = 0;
+        int failed = 0;
+        int rows = 0;
+        for (String code : codes) {
+            List<ConceptMember> fetched = fetchAllMembers(code);
+            if (fetched.isEmpty()) {
+                failed++;
+            } else {
+                try {
+                    memberMapper.deleteByConcept(code);
+                    for (int i = 0; i < fetched.size(); i += 300) {
+                        memberMapper.upsertBatch(fetched.subList(i, Math.min(i + 300, fetched.size())));
+                    }
+                    saved++;
+                    rows += fetched.size();
+                } catch (Exception e) {
+                    failed++;
+                }
+            }
+            sleep(60);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("concepts", codes.size());
+        out.put("saved", saved);
+        out.put("failed", failed);
+        out.put("rows", rows);
+        log.info("[概念分析] 成分股回填完成 概念={} 成功={} 失败={} 行数={}", codes.size(), saved, failed, rows);
+        return out;
+    }
+
+    private List<ConceptMember> fetchAllMembers(String code) {
+        List<ConceptMember> out = new ArrayList<>();
+        int pn = 1;
+        while (pn <= 10) {
+            JSONObject data = clist("b:" + code, pn, 100, "f3", "f12,f14");
+            if (data == null) {
+                break;
+            }
+            JSONArray diff = data.getJSONArray("diff");
+            if (diff == null || diff.isEmpty()) {
+                break;
+            }
+            for (int i = 0; i < diff.size(); i++) {
+                JSONObject o = diff.getJSONObject(i);
+                String stock = o.getString("f12");
+                if (stock == null) {
+                    continue;
+                }
+                ConceptMember m = new ConceptMember();
+                m.setConceptCode(code);
+                m.setStockCode(stock);
+                String name = o.getString("f14");
+                m.setStockName(name == null ? null : name.replaceAll("\\s+", ""));
+                out.add(m);
+            }
+            int total = (int) dbl(data, "total");
+            if (out.size() >= total) {
+                break;
+            }
+            pn++;
+            sleep(120);
         }
         return out;
     }

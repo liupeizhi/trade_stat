@@ -993,8 +993,14 @@ export const api = {
     request<boolean>(`watchlist/${encodeURIComponent(code)}`, { method: 'DELETE' }),
 
   // 概念分析
-  conceptOverview: (date?: string | null) =>
-    request<ConceptOverview>(`concept_analysis/overview${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+  conceptOverview: (date?: string | null, refresh = false) => {
+    const q = new URLSearchParams()
+    if (date) q.set('date', date)
+    if (refresh) q.set('refresh', '1')
+    const qs = q.toString()
+    return request<ConceptOverview>(`concept_analysis/overview${qs ? `?${qs}` : ''}`)
+  },
+  conceptDates: (limit = 120) => request<string[]>(`concept_analysis/dates?limit=${limit}`),
   conceptRps: (days = 12) => request<ConceptRpsResult>(`concept_analysis/rps?days=${days}`),
   conceptStocks: (code: string, sort: 'pct' | 'amount' | 'turnover' = 'pct', page = 1, pageSize = 30) => {
     const q = new URLSearchParams({ code, sort, page: String(page), pageSize: String(pageSize) })

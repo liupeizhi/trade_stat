@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Layers, Loader2, RefreshCw, Repeat, Search, TrendingDown, TrendingUp } from 'lucide-react'
 import { api, type ConceptOverviewItem } from '@/lib/api'
 import { cn } from '@/lib/cn'
@@ -40,10 +40,10 @@ function fmtCap(v?: number | null): string {
  * 概念热度排行 + 市场宽度 + 领涨/领跌概念 + 选中概念的成分股，点击个股看 K 线。
  */
 export default function ConceptAnalysis() {
+  const qc = useQueryClient()
   const [date, setDate] = useState('')
+  const [dateReady, setDateReady] = useState(false)
   const [showRps, setShowRps] = useState(false)
-  /** 首次加载后默认落在最新交易日（用快照视图） */
-  const defaultDateApplied = useRef(false)
   const [search, setSearch] = useState('')
   const [sortMode, setSortMode] = useState<SortMode>('heat')
   const [selected, setSelected] = useState<string | null>(null)
@@ -51,13 +51,42 @@ export default function ConceptAnalysis() {
   const [page, setPage] = useState(1)
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
 
+  // 先取「已有快照的日期」，默认落在最新交易日，避免一上来就请求外部接口
+  const datesQuery = useQuery({
+    queryKey: ['concept-dates'],
+    queryFn: () => api.conceptDates(120),
+    staleTime: 5 * 60_000,
+  })
+  useEffect(() => {
+    if (dateReady) return
+    if (datesQuery.isSuccess || datesQuery.isError) {
+      setDate(datesQuery.data?.[0] ?? '')
+      setDateReady(true)
+    }
+  }, [dateReady, datesQuery.isSuccess, datesQuery.isError, datesQuery.data])
+
   const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['concept-overview', date],
     queryFn: () => api.conceptOverview(date || null),
     staleTime: 30_000,
-    // 只有「最新」视图需要自动刷新；历史快照是静态的
+    enabled: dateReady,
     refetchInterval: date ? false : 60_000,
   })
+
+  // 刷新：历史视图重读快照；「最新」视图强制回源一次并落库
+  const refreshData = async () => {
+    if (date) {
+      refetch()
+      return
+    }
+    try {
+      const fresh = await api.conceptOverview(null, true)
+      qc.setQueryData(['concept-overview', date], fresh)
+      qc.invalidateQueries({ queryKey: ['concept-dates'] })
+    } catch {
+      refetch()
+    }
+  }
 
   const concepts = data?.concepts ?? []
 
@@ -91,20 +120,6 @@ export default function ConceptAnalysis() {
       setPage(1)
     }
   }, [selectedConcept, selected])
-
-  // 默认选中「最新一个交易日」：首次拿到可用日期后切到快照视图，日期控件同步显示该日期
-  useEffect(() => {
-    if (defaultDateApplied.current) return
-    if (date) {
-      defaultDateApplied.current = true
-      return
-    }
-    const latest = data?.availableDates?.[0] ?? data?.date
-    if (latest) {
-      defaultDateApplied.current = true
-      setDate(latest)
-    }
-  }, [date, data])
 
   const stocksQuery = useQuery({
     queryKey: ['concept-stocks', selectedConcept?.code, stockSort, page],
@@ -152,8 +167,8 @@ export default function ConceptAnalysis() {
         <input
           type="date"
           value={date}
-          min={(data?.availableDates ?? []).slice(-1)[0] ?? undefined}
-          max={(data?.availableDates ?? [])[0] ?? undefined}
+          min={datesQuery.data?.slice(-1)[0] ?? undefined}
+          max={datesQuery.data?.[0] ?? undefined}
           onChange={(e) => setDate(e.target.value)}
           className="num h-8 rounded-input border border-border bg-surface px-2 text-[12px] text-secondary outline-none focus:border-accent"
           title="选择交易日（无快照的日期会自动回退到最近交易日）"
@@ -167,7 +182,7 @@ export default function ConceptAnalysis() {
           </button>
         )}
         <button
-          onClick={() => refetch()}
+          onClick={refreshData}
           disabled={isFetching}
           className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-border px-3 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
         >
@@ -181,7 +196,7 @@ export default function ConceptAnalysis() {
         </div>
       )}
 
-      {isLoading ? (
+      {!dateReady || isLoading ? (
         <div className="flex h-64 items-center justify-center text-sm text-muted">
           <Loader2 size={16} className="mr-2 animate-spin" /> 正在计算概念强度…
         </div>
