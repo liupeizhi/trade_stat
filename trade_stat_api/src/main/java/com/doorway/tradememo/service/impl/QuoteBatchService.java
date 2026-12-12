@@ -50,6 +50,9 @@ public class QuoteBatchService {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private HithinkClient hithinkClient;
+
     private final Map<String, Entry> cache = new ConcurrentHashMap<>();
 
     /** 返回 code → 行情（price/pct/amount/turnoverRate/volRatio/high/low/open/preClose/marketCap/floatCap/quoteName） */
@@ -89,6 +92,15 @@ public class QuoteBatchService {
         if (!stillMissing.isEmpty()) {
             Map<String, Map<String, Object>> tx = fetchTencent(stillMissing);
             for (Map.Entry<String, Map<String, Object>> e : tx.entrySet()) {
+                cache.put(e.getKey(), new Entry(e.getValue()));
+                out.put(e.getKey(), e.getValue());
+                stillMissing.remove(e.getKey());
+            }
+        }
+        // 最后再用同花顺快照补（可能缺少换手/市值字段，但至少保证价格/涨跌幅）
+        if (!stillMissing.isEmpty() && hithinkClient.enabled()) {
+            Map<String, Map<String, Object>> ths = hithinkClient.snapshot(stillMissing);
+            for (Map.Entry<String, Map<String, Object>> e : ths.entrySet()) {
                 cache.put(e.getKey(), new Entry(e.getValue()));
                 out.put(e.getKey(), e.getValue());
             }

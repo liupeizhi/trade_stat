@@ -579,6 +579,35 @@ const sortedRows = useMemo(() => {
   - `GET /system/ai_tasks?type=&status=&page=&pageSize=` → AI 任务记录（分页）
   - `GET /system/ai_tasks/{type}/{reportId}` → 报告正文
 
+## 同花顺官方金融数据（可选接入）
+
+同花顺官方 A 股数据服务（[Financial-API](https://github.com/Hithink-Tech-Org/Financial-API)，Base `https://fuyao.aicubes.cn`，Header `X-api-key`）。
+
+**配置**（`application.yml` 的 `hithink.*`，Key 建议只用环境变量）：
+
+```yaml
+hithink:
+  base-url: ${HITHINK_FINANCE_BASE_URL:https://fuyao.aicubes.cn}
+  api-key: ${HITHINK_FINANCE_API_KEY:}
+```
+
+未配置 Key 时客户端自动禁用，全部走原有东财/腾讯链路。
+
+**当前用途（都是「兜底/补充」，不改变主链路口径）**
+
+| 场景 | 用法 |
+|---|---|
+| 概念成分股 | `catalog/ths-index-list`（概念+行业目录）+ `constituents/ths-stock-list`：按概念名匹配同花顺指数后拉成员，匹配不到再走东财 |
+| 连板梯队 | 东财涨停/炸板/跌停池失败时，改用同花顺 `limit-up-pool` / `limit-break-pool` / `limit-down-pool`（按上海时区 `date_ms`），并落库 |
+| 批量行情 | 东财与腾讯都失败时，用 `prices/snapshot`（批量、按 thscode）补价格/涨跌幅/成交额 |
+
+**限制**
+
+- 概念名精确/归一化匹配目前约 45%（东财 576 个概念 vs 同花顺 390 概念 + 320 行业），未匹配的仍走东财；彻底改造需要把概念页整体切到同花顺目录（代码/历史/快照都要迁移）
+- 同花顺池的涨停口径与东财略有差异（实测同一天 50 vs 57），所以只在东财失败时兜底
+- 分钟 K / tick / Level-2 不在公开接入范围
+- 使用受账号授权与频率限制（限流码 4001，客户端已做 2 次退避）
+
 ## 时区约定（全项目）
 
 - 后端 JDBC 连接固定 `sessionVariables=time_zone='+08:00'`，MySQL 里所有 `NOW()`/默认时间都写入**北京时间**

@@ -82,6 +82,10 @@ management:
       enabled: true
 
 # AI 个股分析（OpenAI 兼容接口，默认 DeepSeek；可用环境变量覆盖）
+hithink:
+  base-url: ${HITHINK_FINANCE_BASE_URL:https://fuyao.aicubes.cn}
+  api-key: ${HITHINK_FINANCE_API_KEY:}
+
 ai:
   base-url: ${AI_BASE_URL:https://api.deepseek.com/v1}
   api-key: ${AI_API_KEY:}

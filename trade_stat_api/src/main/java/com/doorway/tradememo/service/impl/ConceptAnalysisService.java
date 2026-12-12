@@ -95,6 +95,9 @@ public class ConceptAnalysisService {
     private QuoteBatchService quoteBatchService;
 
     @Autowired
+    private HithinkClient hithinkClient;
+
+    @Autowired
     private AiSettingService aiSettingService;
 
     @Autowired
@@ -428,7 +431,7 @@ public class ConceptAnalysisService {
         if (!rows.isEmpty() && !stale) {
             return rows;
         }
-        List<ConceptMember> fetched = fetchAllMembers(code);
+        List<ConceptMember> fetched = fetchAllMembers(code, memberMapperName(code));
         if (!fetched.isEmpty()) {
             try {
                 memberMapper.deleteByConcept(code);
@@ -445,7 +448,7 @@ public class ConceptAnalysisService {
 
     /** 强制刷新某概念成分股（外部接口可用时） */
     public int refreshMembers(String code) {
-        List<ConceptMember> fetched = fetchAllMembers(code);
+        List<ConceptMember> fetched = fetchAllMembers(code, memberMapperName(code));
         if (fetched.isEmpty()) {
             return memberMapper.listByConcept(code).size();
         }
@@ -467,10 +470,12 @@ public class ConceptAnalysisService {
         }
         java.util.Set<String> existing = new java.util.HashSet<>(memberMapper.listConceptCodes());
         List<String> codes = new ArrayList<>();
+        Map<String, String> nameByCode = new LinkedHashMap<>();
         for (ConceptDaily d : dailyMapper.listByDay(latest)) {
             if (d.getCode() == null) {
                 continue;
             }
+            nameByCode.put(d.getCode(), d.getName());
             if (!force && existing.contains(d.getCode())) {
                 continue;
             }
@@ -487,7 +492,7 @@ public class ConceptAnalysisService {
                 break;
             }
             processed++;
-            List<ConceptMember> fetched = fetchAllMembers(code);
+            List<ConceptMember> fetched = fetchAllMembers(code, nameByCode.get(code));
             if (fetched.isEmpty()) {
                 failed++;
                 consecutiveFail++;
@@ -524,8 +529,33 @@ public class ConceptAnalysisService {
         return out;
     }
 
-    private List<ConceptMember> fetchAllMembers(String code) {
+    private String memberMapperName(String code) {
+        try {
+            return dailyMapper.nameOfConcept(code);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private List<ConceptMember> fetchAllMembers(String code, String name) {
         List<ConceptMember> out = new ArrayList<>();
+        // 同花顺概念目录按名称匹配（官方口径），未匹配到再走东财
+        if (hithinkClient.enabled() && name != null) {
+            String thsCode = hithinkClient.conceptCode(name);
+            if (thsCode != null) {
+                List<Map<String, String>> items = hithinkClient.constituents(thsCode);
+                if (!items.isEmpty()) {
+                    for (Map<String, String> it : items) {
+                        ConceptMember m = new ConceptMember();
+                        m.setConceptCode(code);
+                        m.setStockCode(it.get("code"));
+                        m.setStockName(it.get("name"));
+                        out.add(m);
+                    }
+                    return out;
+                }
+            }
+        }
         int pn = 1;
         while (pn <= 10) {
             JSONObject data = clist("b:" + code, pn, 100, "f3", "f12,f14");
@@ -545,8 +575,8 @@ public class ConceptAnalysisService {
                 ConceptMember m = new ConceptMember();
                 m.setConceptCode(code);
                 m.setStockCode(stock);
-                String name = o.getString("f14");
-                m.setStockName(name == null ? null : name.replaceAll("\\s+", ""));
+                String stockName = o.getString("f14");
+                m.setStockName(stockName == null ? null : stockName.replaceAll("\\s+", ""));
                 out.add(m);
             }
             int total = (int) dbl(data, "total");

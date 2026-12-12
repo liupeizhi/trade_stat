@@ -58,6 +58,9 @@ public class LimitLadderService {
     @Autowired
     private LimitPoolDailyMapper poolMapper;
 
+    @Autowired
+    private HithinkClient hithinkClient;
+
     private static class Cache {
         final long at = System.currentTimeMillis();
         final boolean live;
@@ -416,14 +419,41 @@ public class LimitLadderService {
         Pool p = fetchPoolRemote(apiOf(type), day, sortOf(type));
         if (p != null && !p.items.isEmpty()) {
             savePool(day, type, p);
+            return p;
         }
-        if (p == null || p.items.isEmpty()) {
-            List<LimitPoolDaily> rows = poolMapper.listByDayType(day, type);
-            if (!rows.isEmpty()) {
-                return poolFromRows(day, rows);
-            }
+        // 东财不可用（限流/断连）→ 同花顺官方池
+        List<com.alibaba.fastjson.JSONObject> ths = hithinkPool(type, day);
+        if (!ths.isEmpty()) {
+            Pool tp = new Pool();
+            tp.qdate = day;
+            tp.items = ths;
+            savePool(day, type, tp);
+            return tp;
+        }
+        List<LimitPoolDaily> rows = poolMapper.listByDayType(day, type);
+        if (!rows.isEmpty()) {
+            return poolFromRows(day, rows);
         }
         return p;
+    }
+
+    private List<com.alibaba.fastjson.JSONObject> hithinkPool(String type, String day) {
+        if (!hithinkClient.enabled()) {
+            return new ArrayList<>();
+        }
+        try {
+            switch (type) {
+                case "ZB":
+                    return hithinkClient.zbPool(day);
+                case "DT":
+                    return hithinkClient.dtPool(day);
+                default:
+                    return hithinkClient.ztPool(day);
+            }
+        } catch (Exception e) {
+            log.warn("[连板梯队] 同花顺池获取失败 type={} day={} {}", type, day, e.getMessage());
+            return new ArrayList<>();
+        }
     }
 
     /** 上一交易日的池子（库里没有则回源一次并落库） */
