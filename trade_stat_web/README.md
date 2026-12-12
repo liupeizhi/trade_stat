@@ -548,6 +548,9 @@ const sortedRows = useMemo(() => {
 - 进行中：`AiTaskTracker` 内存态（个股分析 / 清仓复盘），显示股票与已运行秒数
 - 历史：按 `ai_task_log` 分页查询，可按类型（个股/复盘）和状态（成功/失败/运行中）过滤，
   展示类型/股票/状态/开始时间/**耗时**/字数/**Tokens**；成功且有报告 id 的记录可「查看」正文（Markdown 弹窗）
+- **超时设置**：AI 流式生成可能超过 1 分钟，Spring MVC 默认异步超时 30s 会强行关闭响应
+  （表现为 `AsyncRequestTimeoutException` → 写流失败），已把 `spring.mvc.async.request-timeout` 调到 **300000ms（5 分钟）**。
+  若客户端主动关闭页面/网络中断，任务记录为「客户端已断开（请求超时或关闭页面），任务中止」，不再伪装成模型错误
 - **Token 统计**：请求体带 `stream_options: {include_usage: true}`，从流末尾的 `usage` 读取
   `prompt_tokens / completion_tokens / total_tokens` 落库；表格显示总 token，悬停可看输入/输出拆分。
   不支持该参数的厂商或历史旧记录会显示「—」

@@ -489,8 +489,13 @@ public class StockAnalysisService {
             emit(out, JSON.toJSONString(done));
         } catch (Exception e) {
             Thread.interrupted();
-            failMsg = "AI 分析失败：" + e.getMessage();
-            log.error("[AI分析] 失败 code={}", code, e);
+            if (isClientAbort(e)) {
+                failMsg = "客户端已断开（请求超时或关闭页面），任务中止";
+                log.warn("[AI分析] 客户端断开 code={}", code);
+            } else {
+                failMsg = "AI 分析失败：" + e.getMessage();
+                log.error("[AI分析] 失败 code={}", code, e);
+            }
             emitQuietly(out, event("error", "message", failMsg));
         } finally {
             aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length(),
@@ -507,6 +512,21 @@ public class StockAnalysisService {
         } catch (Exception ignore) {
         }
         return null;
+    }
+
+
+    /** 客户端断开/网关超时导致的写流失败：不是模型或业务错误，记录时区分开 */
+    private static boolean isClientAbort(Throwable e) {
+        Throwable t = e;
+        while (t != null) {
+            String name = t.getClass().getName();
+            if (name.contains("CloseNowException") || name.contains("ClientAbort")
+                    || name.contains("AsyncRequestTimeout") || name.contains("BrokenPipe")) {
+                return true;
+            }
+            t = t.getCause();
+        }
+        return false;
     }
 
     /** 错误提示写流失败时不抛 500 */

@@ -230,7 +230,7 @@ public class PositionReviewService {
                     }
                 } catch (Exception e) {
                     lastError = e;
-                    if (content.length() > 0) {
+                    if (content.length() > 0 || isClientAbort(e)) {
                         throw e;
                     }
                     // 断流时线程可能带中断标记，不清掉会导致下一次请求立刻失败
@@ -257,8 +257,13 @@ public class PositionReviewService {
             emit(out, JSON.toJSONString(done));
         } catch (Exception e) {
             Thread.interrupted();
-            failMsg = "AI 复盘失败：" + e.getMessage();
-            log.error("[清仓复盘] 失败 code={} term={}", code, term, e);
+            if (isClientAbort(e)) {
+                failMsg = "客户端已断开（请求超时或关闭页面），任务中止";
+                log.warn("[清仓复盘] 客户端断开 code={} term={}", code, term);
+            } else {
+                failMsg = "AI 复盘失败：" + e.getMessage();
+                log.error("[清仓复盘] 失败 code={} term={}", code, term, e);
+            }
             emitQuietly(out, event("error", "message", failMsg));
         } finally {
             aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length(),
@@ -612,6 +617,21 @@ public class PositionReviewService {
             m.put(key, value);
         }
         return JSON.toJSONString(m);
+    }
+
+
+    /** 客户端断开/网关超时导致的写流失败：不是模型或业务错误，记录时区分开 */
+    private static boolean isClientAbort(Throwable e) {
+        Throwable t = e;
+        while (t != null) {
+            String name = t.getClass().getName();
+            if (name.contains("CloseNowException") || name.contains("ClientAbort")
+                    || name.contains("AsyncRequestTimeout") || name.contains("BrokenPipe")) {
+                return true;
+            }
+            t = t.getCause();
+        }
+        return false;
     }
 
     /** 错误提示用：客户端已断开时不再抛异常，避免把 500 信封写进响应 */
