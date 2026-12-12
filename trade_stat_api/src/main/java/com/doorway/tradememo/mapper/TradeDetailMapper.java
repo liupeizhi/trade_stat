@@ -27,6 +27,10 @@ public interface TradeDetailMapper extends BaseMapper<TradeDetail, String> {
     @Select("select code from trade_detail group by code")
     List<String> getAllCodes();
 
+    /** 指定日期之后有过成交的股票（分时归档的股票池） */
+    @Select("select distinct code from trade_detail where day >= #{start}")
+    List<String> getRecentCodes(@Param("start") String start);
+
     @Select("select sum(price*vol+tax+commission+trans_fee) flow,sum(commission) commission,sum(trans_fee) trans_fee,sum(tax) tax from trade_detail")
     Map<String,Object> getAllFlow();
 

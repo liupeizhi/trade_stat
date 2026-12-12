@@ -12,8 +12,10 @@ import { Button, Badge } from '@/components/ui'
 import { PageLoading } from '@/components/PageLoading'
 import { KLineModal } from '@/components/KLineModal'
 import { ScoreModal } from '@/components/ScoreModal'
+import { PositionReviewModal } from '@/components/PositionReviewModal'
 import type { HistoryScore } from '@/lib/api'
 import { toast } from '@/components/Toast'
+import { Sparkles } from 'lucide-react'
 
 const PAGE_SIZE = 10
 
@@ -102,6 +104,7 @@ export default function History() {
   const [sortOrder, setSortOrder] = useState<'ascend' | 'descend' | null>('descend')
 
   const [klineTarget, setKlineTarget] = useState<HistoryPosition | null>(null)
+  const [reviewTarget, setReviewTarget] = useState<HistoryPosition | null>(null)
   const [scoreTarget, setScoreTarget] = useState<{ data: HistoryScore; name: string } | null>(null)
   /** 正在评分的行（code+term），用于按钮 loading 态 */
   const [scoringKey, setScoringKey] = useState<string | null>(null)
@@ -279,7 +282,7 @@ export default function History() {
       {
         key: 'action',
         title: '操作',
-        width: 190,
+        width: 250,
         fixed: 'right',
         render: (r) => (
           <div className="flex items-center gap-3 whitespace-nowrap">
@@ -295,6 +298,15 @@ export default function History() {
               className="text-[12px] text-accent transition-colors hover:underline disabled:opacity-50"
             >
               {scoringKey === `${r.code}${r.term ?? ''}` ? '评分中…' : '查看评分'}
+            </button>
+            <button
+              onClick={() => setReviewTarget(r)}
+              disabled={!r.term}
+              title={r.term ? '让 AI 复盘这笔交易的入场/出场/风险控制' : '缺少持仓周期，无法复盘'}
+              className="inline-flex items-center gap-0.5 text-[12px] text-accent transition-colors hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Sparkles size={11} />
+              AI 评价
             </button>
           </div>
         ),
@@ -382,6 +394,15 @@ export default function History() {
             term: dayjs(klineTarget.openTime).format('YYYY-MM-DD'),
           }}
           onClose={() => setKlineTarget(null)}
+        />
+      )}
+
+      {/* 单笔清仓 AI 复盘 */}
+      {reviewTarget && (
+        <PositionReviewModal
+          row={reviewTarget}
+          name={lookupName(codeMap, reviewTarget.code)}
+          onClose={() => setReviewTarget(null)}
         />
       )}
 

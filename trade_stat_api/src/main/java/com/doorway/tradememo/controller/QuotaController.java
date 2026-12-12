@@ -10,12 +10,14 @@ import com.doorway.tradememo.quotation.IntradayQuotationService;
 import com.doorway.tradememo.quotation.IntradaySeries;
 import com.doorway.tradememo.quotation.RealtimeQuoteService;
 import com.doorway.tradememo.service.IStockQuotationService;
+import com.doorway.tradememo.service.impl.IntradayArchiveService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * K线数据
@@ -40,6 +42,9 @@ public class QuotaController {
     @Autowired
     private StockConditionMapper stockConditionMapper;
 
+    @Autowired
+    private IntradayArchiveService intradayArchiveService;
+
     /**
      * 单只股票的当日分时（分钟线）：时间 / 价格 / 成交量（手）。
      * 未开盘时返回上一个交易日；数据源 东财 → 新浪。
@@ -60,6 +65,31 @@ public class QuotaController {
             @PathVariable("code") String code,
             @RequestParam(value = "days", required = false, defaultValue = "5") Integer days) {
         return new CommonResponse<>(intradayQuotationService.fetchDays(code, days == null ? 5 : days));
+    }
+
+    /**
+     * 归档某个交易日的分钟分时。
+     * 定时任务每天 15:05 自动调用；也支持手动补归档（数据源只留最近 5 个交易日）。
+     */
+    @ApiOperation(value="归档分钟分时（day 默认今天，code 可选）")
+    @PostMapping("/intraday/archive")
+    public CommonResponse<Map<String, Object>> archiveIntraday(
+            @RequestParam(value = "day", required = false) String day,
+            @RequestParam(value = "code", required = false) String code) {
+        return new CommonResponse<>(intradayArchiveService.archive(day, code));
+    }
+
+    @ApiOperation(value="已归档分时的交易日（倒序）")
+    @GetMapping("/intraday/archive/days/{code}")
+    public CommonResponse<List<String>> archiveDays(@PathVariable("code") String code) {
+        return new CommonResponse<>(intradayArchiveService.listDays(code));
+    }
+
+    @ApiOperation(value="读取某个归档日的分时")
+    @GetMapping("/intraday/archive/{code}")
+    public CommonResponse<IntradaySeries> archiveDay(@PathVariable("code") String code,
+                                                     @RequestParam("day") String day) {
+        return new CommonResponse<>(intradayArchiveService.load(code, day));
     }
 
     /**

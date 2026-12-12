@@ -1,0 +1,21 @@
+package com.doorway.tradememo.mapper;
+
+import com.doorway.tradememo.domain.PositionReviewReport;
+import org.apache.ibatis.annotations.*;
+import org.springframework.stereotype.Component;
+
+@Mapper
+@Component
+public interface PositionReviewReportMapper {
+
+    @Select("select id, code, term, open_time, close_time, content, created_time, updated_time"
+            + " from position_review_report where code=#{code} and open_time=#{openTime} limit 1")
+    PositionReviewReport get(@Param("code") String code, @Param("openTime") String openTime);
+
+    /** 同一笔清仓（code + open_time）只保留一份报告 */
+    @Insert("insert into position_review_report (id, code, term, open_time, close_time, content)"
+            + " values (#{id}, #{code}, #{term}, #{openTime}, #{closeTime}, #{content})"
+            + " on duplicate key update term=values(term), close_time=values(close_time),"
+            + " content=values(content), updated_time=now()")
+    int upsert(PositionReviewReport report);
+}

@@ -338,6 +338,17 @@ export interface StockProfile {
   roe?: number
 }
 
+export interface PositionReviewReport {
+  id: string
+  code: string
+  term?: string | null
+  openTime?: string | null
+  closeTime?: string | null
+  content: string
+  createdTime?: string | null
+  updatedTime?: string | null
+}
+
 export interface StockFundamentals {
   profile: StockProfile
   financials: FundamentalFinancial[]
@@ -736,6 +747,12 @@ export const api = {
   // 回测
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
 
+  // 清仓交易 AI 复盘
+  positionReview: (code: string, openTime: string) =>
+    request<PositionReviewReport | null>(
+      `position/review?code=${encodeURIComponent(code)}&openTime=${encodeURIComponent(openTime)}`,
+    ),
+
   // AI 分析外部数据（基本面 / 财务 / 公告 / 新闻 / 股东人数）
   stockFundamentals: (code: string, refresh = false) =>
     request<StockFundamentals>(
@@ -770,6 +787,22 @@ export const api = {
     request<string[]>(`quota/trade_days?start=${start}&end=${end}`),
   /** 当日分时（分钟线） */
   intradayQuote: (code: string) => request<IntradayQuote>(`quota/intraday/${code}`),
+  /** 已归档分时的交易日（倒序） */
+  intradayArchiveDays: (code: string) => request<string[]>(`quota/intraday/archive/days/${code}`),
+  /** 某个归档日的分时 */
+  intradayArchive: (code: string, day: string) =>
+    request<IntradayQuote>(`quota/intraday/archive/${code}?day=${encodeURIComponent(day)}`),
+  /** 手动归档某天分时（day 默认今天，code 可选） */
+  archiveIntraday: (day?: string, code?: string) => {
+    const q = new URLSearchParams()
+    if (day) q.set('day', day)
+    if (code) q.set('code', code)
+    const qs = q.toString()
+    return request<{ day: string; codes: number; archivedCodes: number; rows: number; skipped: number }>(
+      `quota/intraday/archive${qs ? `?${qs}` : ''}`,
+      { method: 'POST' },
+    )
+  },
   /** 最近 N 个交易日的分时（升序），用于 5 日连续走势 */
   intradayDays: (code: string, days = 5) =>
     request<IntradayQuote[]>(`quota/intraday/days/${code}?days=${days}`),

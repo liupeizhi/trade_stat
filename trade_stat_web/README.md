@@ -520,6 +520,22 @@ const sortedRows = useMemo(() => {
 - 切换每页条数时自动回到第 1 页
 - 数据量 > 100 时自动启用虚拟滚动
 
+## 分钟分时归档（历史分时可回看）
+
+免费行情源对分钟数据只保留很短窗口：1 分钟 = 当天、趋势接口 = 最近 5 个交易日、5 分钟 K ≈ 最近 31 个交易日。
+所以要「回看任意历史某天的分时」，只能自己存。
+
+| 项 | 说明 |
+|---|---|
+| 表 | `stock_intraday_minute`（`code + day + minute` 唯一，含 price / pre_close / volume） |
+| 定时任务 | `IntradayArchiveTask` 每个交易日 **15:05** 归档当天 1 分钟分时 |
+| 股票池 | 当前持仓 + 近 90 天有成交的股票（避免每天拉全市场 5000 只） |
+| 手动补归档 | `POST /quota/intraday/archive?day=YYYY-MM-DD&code=`（只补得上数据源还留存的最近 5 个交易日） |
+| 读取 | `GET /quota/intraday/archive/days/{code}`、`GET /quota/intraday/archive/{code}?day=` |
+| 前端 | 行情弹窗「分时」页：有归档数据时出现日期下拉（最新 / 各归档交易日），选中即回看当天分时 + 买卖点 |
+
+从部署当天开始逐日累积；此前的历史分时补不回来，需要更长历史只能换付费数据源。
+
 ## 历史清仓页（已 1:1 复刻旧版）
 ### 页面结构
 
@@ -531,12 +547,25 @@ const sortedRows = useMemo(() => {
 └──────────────────────────────────────────────────────────────┘
 ```
 
+### 单笔清仓 AI 复盘（操作列「AI 评价」）
+
+每笔清仓记录都带一个 **AI 评价** 按钮：点击后流式生成一份 6 段式复盘，生成完自动落库。
+
+- 报告结构：交易概览 / 入场时机 / 出场时机 / 持仓过程与风险控制 / 费用与执行质量 / 复盘结论与 3 条改进点
+- 输入数据（全部来自本地库）：该期成交明细、持仓期日K（区间最高最低、相对买入均价的最大浮盈/浮亏）、
+  开仓日与清仓日的 MA5/10/20/60、六维评分与沪深300 基准、佣金/印花税/过户费
+- 硬性约束：引用具体数字、不输出买卖建议/目标价、不预测股价
+- 持久化：`position_review_report`（`code + open_time` 唯一），再次打开直接看历史，「重新生成」可覆盖
+- 网络偶发断流时后端会自动重试一次（仅在还没吐出正文时）
+
 ### 接口
 
 | 接口 | 用途 |
 |---|---|
 | `POST /position/stock_history_positions?pageSize=&pageNo=&order=&field=` | 列表（body 传 `{code}`） |
 | `GET /quota/kline/day` + `GET /trade_details/trade_points?code=&start=&end=&term=` | K线（含该周期买卖点） |
+| `POST /position/review/analyze` | 单笔清仓 AI 复盘（NDJSON 流式：meta/delta/error/done） |
+| `GET /position/review?code=&openTime=` | 读取已保存的复盘（没有返回 null） |
 
 ### 排序字段映射（踩过的坑）
 

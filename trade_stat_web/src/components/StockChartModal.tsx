@@ -49,6 +49,8 @@ export interface StockChartModalProps {
  */
 export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const [mode, setMode] = useState<ViewMode>('intraday')
+  /** 分时：null = 最新（实时），否则查看某个归档交易日 */
+  const [archiveDay, setArchiveDay] = useState<string | null>(null)
   const [ma, setMa] = useState<Record<number, boolean>>({ 5: true, 10: true, 20: true })
   const palette = useChartTheme()
 
@@ -69,10 +71,27 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const intradayQuery = useQuery({
     queryKey: QK.intradayQuote(code),
     queryFn: () => api.intradayQuote(code),
-    enabled: isIntraday,
-    refetchInterval: isIntraday ? 20_000 : false,
+    enabled: isIntraday && !archiveDay,
+    refetchInterval: isIntraday && !archiveDay ? 20_000 : false,
     staleTime: 10_000,
   })
+
+  // 已归档的分时交易日（从部署日起逐日累积）
+  const archiveDaysQuery = useQuery({
+    queryKey: ['intraday-archive-days', code],
+    queryFn: () => api.intradayArchiveDays(code),
+    enabled: isIntraday,
+    staleTime: 60_000,
+  })
+
+  const archiveQuery = useQuery({
+    queryKey: ['intraday-archive', code, archiveDay],
+    queryFn: () => api.intradayArchive(code, archiveDay!),
+    enabled: isIntraday && !!archiveDay,
+    staleTime: Infinity,
+  })
+
+  const intradayData: IntradayQuote | undefined = archiveDay ? archiveQuery.data : intradayQuery.data
 
   // 5 日连续走势：最近 5 个交易日的分钟线
   const days5Query = useQuery({
@@ -86,7 +105,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   // 买卖点：只标在分时 / 5日 图上，取当前窗口内的成交
   const tradeWindow = useMemo(() => {
     if (isIntraday) {
-      const d = intradayQuery.data?.day
+      const d = intradayData?.day
       return d ? { start: d, end: d } : null
     }
     if (isDays5) {
@@ -95,7 +114,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
       return { start: days[0].day, end: days[days.length - 1].day }
     }
     return null
-  }, [isIntraday, isDays5, intradayQuery.data, days5Query.data])
+  }, [isIntraday, isDays5, intradayData, days5Query.data])
 
   const tradeParams = useMemo(
     () =>
@@ -148,11 +167,8 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const maPeriods = useMemo(() => MA_LIST.filter((n) => ma[n]), [ma])
 
   const intradayOption = useMemo(
-    () =>
-      intradayQuery.data
-        ? buildIntradayOption(intradayQuery.data, palette, 520, trades, levels)
-        : null,
-    [intradayQuery.data, palette, trades, levels],
+    () => (intradayData ? buildIntradayOption(intradayData, palette, 520, trades, levels) : null),
+    [intradayData, palette, trades, levels],
   )
 
   const days5Option = useMemo(
@@ -166,7 +182,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   // 标题右侧的「现价 / 涨跌幅」
   const quote = useMemo(() => {
     if (isIntraday) {
-      const d = intradayQuery.data
+      const d = intradayData
       if (!d || !d.prices.length) return null
       const price = d.prices[d.prices.length - 1]
       return { price, preClose: d.preClose, day: d.day }
@@ -188,18 +204,20 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
         ? last.lastClose
         : (prev?.close ?? last.open)
     return { price: last.close, preClose, day: last.day }
-  }, [isIntraday, isDays5, intradayQuery.data, days5Query.data, klineQuery.data])
+  }, [isIntraday, isDays5, intradayData, days5Query.data, klineQuery.data])
 
   const changePct =
     quote && quote.preClose > 0 ? ((quote.price - quote.preClose) / quote.preClose) * 100 : null
 
   const loading = isIntraday
-    ? intradayQuery.isLoading
+    ? archiveDay
+      ? archiveQuery.isLoading
+      : intradayQuery.isLoading
     : isDays5
       ? days5Query.isLoading
       : klineQuery.isLoading
   const empty = isIntraday
-    ? !intradayQuery.data?.times?.length
+    ? !intradayData?.times?.length
     : isDays5
       ? !days5Query.data?.length
       : !bars.length
@@ -242,6 +260,23 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* 分时：选择归档交易日（仅显示已归档的日期） */}
+          {isIntraday && (archiveDaysQuery.data?.length ?? 0) > 0 && (
+            <select
+              value={archiveDay ?? ''}
+              onChange={(e) => setArchiveDay(e.target.value || null)}
+              title="查看已归档的历史分时"
+              className="h-7 rounded-btn border border-border bg-surface px-1.5 text-[11.5px] text-secondary outline-none transition-colors hover:text-foreground"
+            >
+              <option value="">最新</option>
+              {(archiveDaysQuery.data ?? []).map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* 周期切换 */}
           <div className="flex items-center rounded-btn border border-border p-0.5">
             {TABS.map((t) => (
