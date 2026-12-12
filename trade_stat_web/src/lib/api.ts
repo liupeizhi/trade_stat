@@ -429,6 +429,8 @@ export interface ConceptOverview {
   breadth: { up: number; down: number; flat: number }
   concepts: ConceptOverviewItem[]
   availableDates?: string[]
+  /** 请求日期无快照时，实际展示的最近交易日 */
+  fallbackFrom?: string | null
 }
 
 export interface ConceptStock {

@@ -48,7 +48,11 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class ConceptAnalysisService {
 
-    private static final String CLIST = "https://push2.eastmoney.com/api/qt/clist/get";
+    private static final String[] CLIST_HOSTS = {
+            "https://push2.eastmoney.com/api/qt/clist/get",
+            "https://push2delay.eastmoney.com/api/qt/clist/get",
+            "https://push2his.eastmoney.com/api/qt/clist/get"
+    };
     private static final String KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
     private static final String UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
@@ -120,6 +124,17 @@ public class ConceptAnalysisService {
 
     private Map<String, Object> historicalOverview(String date) {
         List<ConceptDaily> rows = dailyMapper.listByDay(date);
+        String actualDate = date;
+        String fallbackFrom = null;
+        if (rows.isEmpty()) {
+            // 选的日期没有快照（周末/节假日/未落库），退回最近一个有数据的交易日
+            String near = dailyMapper.nearestDay(date);
+            if (near != null && !near.equals(date)) {
+                rows = dailyMapper.listByDay(near);
+                actualDate = near;
+                fallbackFrom = date;
+            }
+        }
         List<Map<String, Object>> concepts = new ArrayList<>();
         int upConcepts = 0;
         int downConcepts = 0;
@@ -137,8 +152,9 @@ public class ConceptAnalysisService {
             concepts.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("date", date);
-        out.put("time", date + " 收盘");
+        out.put("date", actualDate);
+        out.put("time", actualDate + " 收盘");
+        out.put("fallbackFrom", fallbackFrom);
         out.put("total", concepts.size());
         out.put("breadth", breadth(upConcepts, downConcepts, flatConcepts));
         out.put("concepts", concepts);
@@ -345,7 +361,10 @@ public class ConceptAnalysisService {
         out.put("pageSize", pz);
         out.put("total", total);
         out.put("stocks", list);
-        cache.put(key, new Cache(out));
+        // 空结果不缓存：接口抖动时下一次选中还能重新拉
+        if (total > 0 && !list.isEmpty()) {
+            cache.put(key, new Cache(out));
+        }
         return out;
     }
 
@@ -704,27 +723,30 @@ public class ConceptAnalysisService {
     // ================================================================
 
     private JSONObject clist(String fs, int pn, int pz, String fid, String fields) {
-        // 东财 clist 对参数编码敏感（+ 必须保持字面量），这里手工拼 URL
-        String url = CLIST + "?pn=" + pn + "&pz=" + pz + "&po=1&np=1&fltt=2&invt=2"
-                + "&fid=" + fid + "&fs=" + fs + "&fields=" + fields
-                + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
+        // 东财 clist 对参数编码敏感（+ 必须保持字面量），手工拼 URL；
+        // 主站偶发 EOF/空包，换备用镜像并重试，避免把 0 条结果当成真实空数据。
         JSONObject last = null;
-        for (int attempt = 1; attempt <= 2; attempt++) {
-            JSONObject root = getJson(url);
-            if (root != null) {
-                JSONObject data = root.getJSONObject("data");
-                if (data != null) {
-                    JSONArray diff = data.getJSONArray("diff");
-                    if (diff != null && !diff.isEmpty()) {
-                        return data;
+        for (String host : CLIST_HOSTS) {
+            String url = host + "?pn=" + pn + "&pz=" + pz + "&po=1&np=1&fltt=2&invt=2"
+                    + "&fid=" + fid + "&fs=" + fs + "&fields=" + fields
+                    + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                JSONObject root = getJson(url);
+                if (root != null) {
+                    JSONObject data = root.getJSONObject("data");
+                    if (data != null) {
+                        JSONArray diff = data.getJSONArray("diff");
+                        if (diff != null && !diff.isEmpty()) {
+                            return data;
+                        }
+                        last = data;
+                        log.warn("[概念分析] 空列表 fs={} pn={} host={}", fs, pn, host);
+                    } else {
+                        log.warn("[概念分析] 返回空数据 fs={} pn={} host={}", fs, pn, host);
                     }
-                    last = data;
-                    log.warn("[概念分析] 空列表 fs={} pn={} total={}", fs, pn, data.get("total"));
-                } else {
-                    log.warn("[概念分析] 返回空数据 fs={} pn={}", fs, pn);
                 }
+                sleep(150);
             }
-            sleep(150);
         }
         return last;
     }
@@ -738,11 +760,12 @@ public class ConceptAnalysisService {
                 .build();
         try (Response resp = client.newCall(request).execute()) {
             if (!resp.isSuccessful() || resp.body() == null) {
+                log.debug("[概念分析] HTTP {} url={}", resp.code(), url);
                 return null;
             }
             return JSON.parseObject(resp.body().string());
         } catch (Exception e) {
-            log.debug("[概念分析] 请求失败 {} {}", url, e.getMessage());
+            log.debug("[概念分析] 请求异常 {} {}", e.toString(), url);
             return null;
         }
     }

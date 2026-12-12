@@ -47,6 +47,10 @@ public interface ConceptDailyMapper {
     @Select("select max(day) from concept_daily")
     String maxDay();
 
+    /** 不晚于指定日期的最近一个有快照的交易日 */
+    @Select("select max(day) from concept_daily where day <= #{day}")
+    String nearestDay(@Param("day") String day);
+
     @Select({"<script>",
             "select day, code, name, pct, amount, main_inflow, up_count, down_count, flat_count,",
             " member_count, leader_name, leader_code, leader_pct, heat_score, risk_score",

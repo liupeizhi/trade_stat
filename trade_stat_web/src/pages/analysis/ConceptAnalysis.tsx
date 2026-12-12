@@ -133,14 +133,19 @@ export default function ConceptAnalysis() {
         >
           <Repeat size={13} /> 涨幅RPS轮动
         </button>
-        <input
-          type="date"
+        <select
           value={date}
-          max={new Date().toISOString().slice(0, 10)}
           onChange={(e) => setDate(e.target.value)}
           className="num h-8 rounded-input border border-border bg-surface px-2 text-[12px] text-secondary outline-none focus:border-accent"
-          title="选择历史日期（读取每日快照）"
-        />
+          title="选择交易日（只列出已有每日快照的日期）"
+        >
+          <option value="">最新交易日</option>
+          {(data?.availableDates ?? []).map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
         {date && (
           <button
             onClick={() => setDate('')}
@@ -157,6 +162,12 @@ export default function ConceptAnalysis() {
           <RefreshCw size={13} className={isFetching ? 'animate-spin' : ''} /> 刷新
         </button>
       </div>
+
+      {data?.fallbackFrom && (
+        <div className="rounded-input border border-warning/30 bg-warning/10 px-3 py-1.5 text-[11.5px] text-warning">
+          所选日期 {data.fallbackFrom} 没有快照（可能是周末/节假日），已显示最近交易日 {data.date}
+        </div>
+      )}
 
       {isLoading ? (
         <div className="flex h-64 items-center justify-center text-sm text-muted">
@@ -246,7 +257,9 @@ export default function ConceptAnalysis() {
               </div>
               <div className="flex-1 overflow-y-auto">
                 {filtered.length === 0 ? (
-                  <div className="px-3 py-10 text-center text-[12px] text-muted">没有匹配的概念</div>
+                  <div className="px-3 py-10 text-center text-[12px] text-muted">
+                    {concepts.length === 0 ? '该日期暂无概念快照数据' : '没有匹配的概念'}
+                  </div>
                 ) : (
                   filtered.map((c) => {
                     const active = selectedConcept?.code === c.code
@@ -342,7 +355,15 @@ export default function ConceptAnalysis() {
                   {stocksQuery.isLoading ? (
                     <div className="flex h-64 items-center justify-center text-[12px] text-muted">加载成分股…</div>
                   ) : stocks.length === 0 ? (
-                    <div className="flex h-64 items-center justify-center text-[12px] text-muted">暂无成分股数据</div>
+                    <div className="flex h-64 flex-col items-center justify-center gap-2 text-[12px] text-muted">
+                      <div>暂无成分股数据（行情接口可能限流）</div>
+                      <button
+                        onClick={() => stocksQuery.refetch()}
+                        className="text-[11.5px] text-accent hover:underline"
+                      >
+                        重新加载
+                      </button>
+                    </div>
                   ) : (
                     <div className="overflow-auto">
                       <table className="w-full text-[11.5px]">
