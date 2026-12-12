@@ -374,6 +374,42 @@ export interface SystemTasksPayload {
   activeAi: ActiveAiTask[]
 }
 
+export interface LimitLadderStock {
+  code: string
+  name?: string | null
+  price?: number | null
+  changePct?: number | null
+  boards?: number | null
+  status?: 'limit_up' | 'broken' | 'failed' | 'limit_down' | 'recovery' | null
+  industry?: string | null
+  boardType?: string | null
+  sealFund?: number | null
+  firstSealTime?: string | null
+  lastSealTime?: string | null
+  brokenTimes?: number | null
+  ztDays?: number | null
+  ztCount?: number | null
+  limitStatDays?: number | null
+}
+
+export interface LimitLadderTier {
+  boards: number
+  label: string
+  count: number
+  stocks: LimitLadderStock[]
+}
+
+export interface LimitLadderResult {
+  date: string
+  latestDate: string
+  direction: 'up' | 'down'
+  counts: { up: number; down: number }
+  tiers: LimitLadderTier[]
+  brokenCount: number
+  failedCount: number
+  total: number
+}
+
 export interface CorporateAction {
   code: string
   /** 除权除息日 yyyy-MM-dd */
@@ -854,6 +890,14 @@ export const api = {
     request<{ type: string; id: string; content: string }>(
       `system/ai_tasks/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
     ),
+
+  // 连板梯队
+  limitLadder: (date?: string | null, direction: 'up' | 'down' = 'up') => {
+    const q = new URLSearchParams()
+    if (date) q.set('date', date)
+    q.set('direction', direction)
+    return request<LimitLadderResult>(`limit_ladder?${q.toString()}`)
+  },
 
   // 分红送转 / 除权事件
   corporateActions: (code: string, days = 180) =>
