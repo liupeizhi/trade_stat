@@ -124,19 +124,32 @@ public class PositionReviewService {
             }
             String name = resolveName(code, score);
 
+            // 收益率口径：最终收益 ÷ 最大持仓市值（评分同口径）。
+            // 不用 stock_history_position.profit_rate，它是 (收入−支出)/支出，持仓中途规模变化时会偏。
+            Double peakMv = score != null && score.getPeakMarketValue() > 0 ? score.getPeakMarketValue() : null;
+            Double profitRate = null;
+            if (h.getProfit() != null) {
+                if (peakMv != null) {
+                    profitRate = h.getProfit().doubleValue() / peakMv;
+                } else if (h.getExpend() != null && h.getExpend().doubleValue() > 0) {
+                    profitRate = h.getProfit().doubleValue() / h.getExpend().doubleValue();
+                }
+            }
+
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("type", "meta");
             meta.put("code", code);
             meta.put("name", name);
             meta.put("term", term);
             meta.put("profit", h.getProfit());
-            meta.put("profitRate", h.getProfitRate());
+            meta.put("profitRate", profitRate);
+            meta.put("peakMarketValue", peakMv);
             meta.put("holdDays", h.getHoldTime());
             meta.put("tradeCount", trades.size());
             meta.put("totalScore", score == null ? null : score.getTotalScore());
             emit(out, JSON.toJSONString(meta));
 
-            String userPrompt = buildUserPrompt(code, name, h, trades, score);
+            String userPrompt = buildUserPrompt(code, name, h, trades, score, profitRate, peakMv);
             String body = buildRequestBody(userPrompt, cfg.getModel());
 
             Request request = new Request.Builder()
@@ -200,6 +213,8 @@ public class PositionReviewService {
                     if (content.length() > 0) {
                         throw e;
                     }
+                    // 断流时线程可能带中断标记，不清掉会导致下一次请求立刻失败
+                    Thread.interrupted();
                     log.warn("[清仓复盘] 第 {} 次生成中断，重试 code={} term={} {}", attempt, code, term, e.getMessage());
                 }
                 if (content.length() > 0) {
@@ -209,15 +224,16 @@ public class PositionReviewService {
 
             if (content.length() == 0) {
                 String hint = lastError == null ? "AI 未返回正文，请重试" : "AI 接口中断，请重试：" + lastError.getMessage();
-                emit(out, event("error", "message", hint));
+                emitQuietly(out, event("error", "message", hint));
                 return;
             }
 
-            saveReport(code, term, h, content.toString());
+            saveReport(code, term, h, content.toString(), profitRate, peakMv);
             emit(out, event("done", null, null));
         } catch (Exception e) {
+            Thread.interrupted();
             log.error("[清仓复盘] 失败 code={} term={}", code, term, e);
-            emit(out, event("error", "message", "AI 复盘失败：" + e.getMessage()));
+            emitQuietly(out, event("error", "message", "AI 复盘失败：" + e.getMessage()));
         }
     }
 
@@ -226,7 +242,8 @@ public class PositionReviewService {
     // ================================================================
 
     private String buildUserPrompt(String code, String name, StockHistoryPosition h,
-                                   List<TradeDetail> trades, HistoryScoreVO score) {
+                                   List<TradeDetail> trades, HistoryScoreVO score,
+                                   Double profitRate, Double peakMv) {
         SimpleDateFormat dt = new SimpleDateFormat("yyyy-MM-dd HH:mm");
         SimpleDateFormat d = new SimpleDateFormat("yyyy-MM-dd");
         StringBuilder sb = new StringBuilder();
@@ -265,9 +282,12 @@ public class PositionReviewService {
         sb.append(String.format("买入 %d 股，金额 %.2f 元，均价 %.3f；卖出 %d 股，金额 %.2f 元，均价 %.3f。\n",
                 buyVol, buyAmount, buyVol > 0 ? buyAmount / buyVol : 0,
                 sellVol, sellAmount, sellVol > 0 ? sellAmount / sellVol : 0));
-        sb.append(String.format("该笔盈亏 %s 元，收益率 %s%%，总支出 %s，总收入 %s。\n",
-                fmt(h.getProfit()), fmt(h.getProfitRate() == null ? null : h.getProfitRate().doubleValue() * 100),
-                fmt(h.getExpend()), fmt(h.getIncome())));
+        String basis = peakMv != null
+                ? String.format("最终收益 ÷ 最大持仓市值 %.0f 元", peakMv)
+                : "最终收益 ÷ 总支出（无持仓市值数据）";
+        sb.append(String.format("该笔盈亏 %s 元，收益率 %s%%（%s），总支出 %s，总收入 %s。\n",
+                fmt(h.getProfit()), fmt(profitRate == null ? null : profitRate * 100),
+                basis, fmt(h.getExpend()), fmt(h.getIncome())));
         sb.append(String.format("费用：佣金 %.2f 元，印花税 %.2f 元，过户费 %.2f 元，合计 %.2f 元。\n",
                 commission, tax, transFee, commission + tax + transFee));
         if (score != null) {
@@ -381,7 +401,8 @@ public class PositionReviewService {
     // 保存 / 工具
     // ================================================================
 
-    private void saveReport(String code, String term, StockHistoryPosition h, String content) {
+    private void saveReport(String code, String term, StockHistoryPosition h, String content,
+                            Double profitRate, Double peakMv) {
         try {
             PositionReviewReport r = new PositionReviewReport();
             r.setId(UUID.randomUUID().toString().replace("-", ""));
@@ -390,6 +411,12 @@ public class PositionReviewService {
             r.setOpenTime(h.getOpenTime());
             r.setCloseTime(h.getCloseTime());
             r.setContent(content);
+            if (profitRate != null) {
+                r.setProfitRate(java.math.BigDecimal.valueOf(profitRate).setScale(6, java.math.RoundingMode.HALF_UP));
+            }
+            if (peakMv != null) {
+                r.setPeakMarketValue(java.math.BigDecimal.valueOf(peakMv).setScale(2, java.math.RoundingMode.HALF_UP));
+            }
             reviewMapper.upsert(r);
         } catch (Exception e) {
             log.warn("[清仓复盘] 保存失败 code={} term={} {}", code, term, e.getMessage());
@@ -544,6 +571,15 @@ public class PositionReviewService {
             m.put(key, value);
         }
         return JSON.toJSONString(m);
+    }
+
+    /** 错误提示用：客户端已断开时不再抛异常，避免把 500 信封写进响应 */
+    private static void emitQuietly(OutputStream out, String json) {
+        try {
+            emit(out, json);
+        } catch (Exception ignore) {
+            // 客户端已关闭，忽略
+        }
     }
 
     private static void emit(OutputStream out, String json) {

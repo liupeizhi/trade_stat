@@ -10,6 +10,8 @@ export interface ReviewMeta {
   term: string
   profit: number | null
   profitRate: number | null
+  /** 最大持仓市值（收益率分母） */
+  peakMarketValue?: number | null
   holdDays: number | null
   tradeCount: number | null
   totalScore: number | null

@@ -345,6 +345,10 @@ export interface PositionReviewReport {
   openTime?: string | null
   closeTime?: string | null
   content: string
+  /** 最大持仓市值（收益率分母） */
+  peakMarketValue?: number | null
+  /** 收益率 = 最终收益 ÷ 最大持仓市值 */
+  profitRate?: number | null
   createdTime?: string | null
   updatedTime?: string | null
 }

@@ -21,6 +21,12 @@ public class PositionReviewReport {
 
     private Date closeTime;
 
+    /** 最大持仓市值（收益率分母） */
+    private java.math.BigDecimal peakMarketValue;
+
+    /** 收益率 = 最终收益 / 最大持仓市值 */
+    private java.math.BigDecimal profitRate;
+
     /** AI 复盘正文（markdown） */
     private String content;
 

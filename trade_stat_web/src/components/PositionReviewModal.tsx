@@ -92,6 +92,9 @@ export function PositionReviewModal({ row, name, onClose }: PositionReviewModalP
   const content = task ? task.content : (saved?.content ?? '')
   const busy = task?.status === 'loading' || task?.status === 'streaming'
   const meta = task?.meta
+  // 收益率口径：最终收益 ÷ 最大持仓市值（与评分一致），不是 (收入−支出)/支出
+  const shownRate = meta?.profitRate ?? saved?.profitRate ?? row.profitRate
+  const peakMv = meta?.peakMarketValue ?? saved?.peakMarketValue ?? null
 
   return (
     <Modal
@@ -138,12 +141,17 @@ export function PositionReviewModal({ row, name, onClose }: PositionReviewModalP
             {row.profit.toFixed(2)}
           </span>
         </span>
-        <span className="text-muted">
+        <span className="text-muted" title="收益率 = 最终收益 ÷ 最大持仓市值">
           收益率{' '}
-          <span className={cn('num ml-1', row.profitRate >= 0 ? 'text-bull' : 'text-bear')}>
-            {(row.profitRate * 100).toFixed(2)}%
+          <span className={cn('num ml-1', shownRate >= 0 ? 'text-bull' : 'text-bear')}>
+            {(shownRate * 100).toFixed(2)}%
           </span>
         </span>
+        {peakMv != null && peakMv > 0 && (
+          <span className="text-muted" title="持仓期内市值最一天的持仓规模">
+            最大持仓市值 <span className="num ml-1 text-foreground">{(peakMv / 10000).toFixed(1)} 万</span>
+          </span>
+        )}
         <span className="text-muted">
           持仓 <span className="num ml-1 text-foreground">{row.holdDays}</span> 天
         </span>

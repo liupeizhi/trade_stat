@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS position_review_report (
     open_time DATETIME NOT NULL COMMENT '开仓时间',
     close_time DATETIME DEFAULT NULL COMMENT '清仓时间',
     content MEDIUMTEXT COMMENT 'AI 复盘正文（markdown）',
+    peak_market_value DECIMAL(20,2) DEFAULT NULL COMMENT '最大持仓市值（收益率分母）',
+    profit_rate DECIMAL(12,6) DEFAULT NULL COMMENT '收益率 = 最终收益 / 最大持仓市值',
     created_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
