@@ -121,11 +121,86 @@ public class WatchlistService {
                 }
             }
             if (!ok) {
-                log.warn("[自选股] 行情获取失败 {}~{}", from, to);
+                log.warn("[自选股] 东财行情获取失败，尝试腾讯 {}~{}", from, to);
+            }
+            from = to;
+        }
+        // 东财整体不可用时（限流/网络），用腾讯快照兜底
+        if (out.size() < items.size()) {
+            Map<String, Map<String, Object>> tx = fetchTencent(items);
+            for (Map.Entry<String, Map<String, Object>> e : tx.entrySet()) {
+                out.putIfAbsent(e.getKey(), e.getValue());
+            }
+        }
+        return out;
+    }
+
+    /** 腾讯行情兜底：一次最多 50 只，字段与东财口径对齐 */
+    private Map<String, Map<String, Object>> fetchTencent(List<StockWatchlist> items) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        int from = 0;
+        while (from < items.size()) {
+            int to = Math.min(from + 50, items.size());
+            StringBuilder q = new StringBuilder();
+            for (int i = from; i < to; i++) {
+                if (q.length() > 0) {
+                    q.append(',');
+                }
+                q.append(items.get(i).getCode().startsWith("6") ? "sh" : "sz").append(items.get(i).getCode());
+            }
+            Request request = new Request.Builder()
+                    .url("https://qt.gtimg.cn/q=" + q)
+                    .header("User-Agent", UA)
+                    .get()
+                    .build();
+            try (Response resp = client.newCall(request).execute()) {
+                if (resp.isSuccessful() && resp.body() != null) {
+                    String text = new String(resp.body().bytes(), java.nio.charset.Charset.forName("GBK"));
+                    for (String line : text.split(";")) {
+                        int eq = line.indexOf('=');
+                        if (eq < 0) {
+                            continue;
+                        }
+                        String payload = line.substring(eq + 1).replace("\"", "").trim();
+                        String[] f = payload.split("~");
+                        if (f.length < 50) {
+                            continue;
+                        }
+                        String code = f[2];
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("quoteName", f[1]);
+                        m.put("price", num(f[3]));
+                        m.put("pct", num(f[32]));
+                        m.put("volume", num(f[6]) * 100);        // 手 → 股
+                        m.put("amount", num(f[37]) * 10000);     // 万 → 元
+                        m.put("turnoverRate", num(f[38]));
+                        m.put("volRatio", f.length > 49 && !f[49].isEmpty() ? num(f[49]) : null);
+                        m.put("high", num(f[33]));
+                        m.put("low", num(f[34]));
+                        m.put("open", num(f[5]));
+                        m.put("preClose", num(f[4]));
+                        m.put("floatCap", num(f[44]) * 1e8);
+                        m.put("marketCap", num(f[45]) * 1e8);
+                        out.put(code, m);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[自选股] 腾讯行情失败 {}", e.getMessage());
             }
             from = to;
         }
         return out;
+    }
+
+    private static Double num(String s) {
+        if (s == null || s.trim().isEmpty() || "-".equals(s.trim())) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(s.trim());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private Map<String, Map<String, Object>> fetchBatch(String host, String secids) {
