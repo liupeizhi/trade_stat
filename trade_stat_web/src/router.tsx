@@ -9,6 +9,7 @@ const Score = lazy(() => import('@/pages/analysis/Score'))
 const Backtest = lazy(() => import('@/pages/analysis/Backtest'))
 const ProfitAnalysis = lazy(() => import('@/pages/analysis/ProfitAnalysis'))
 const StockAnalysis = lazy(() => import('@/pages/analysis/StockAnalysis'))
+const AiAnalysis = lazy(() => import('@/pages/analysis/AiAnalysis'))
 const Current = lazy(() => import('@/pages/position/Current'))
 const History = lazy(() => import('@/pages/position/History'))
 const ProfitCalendar = lazy(() => import('@/pages/position/ProfitCalendar'))
@@ -38,6 +39,7 @@ export const router = createBrowserRouter([
       { path: 'analysis/backtest', element: withSuspense(<Backtest />) },
       { path: 'analysis/profit', element: withSuspense(<ProfitAnalysis />) },
       { path: 'analysis/stock', element: withSuspense(<StockAnalysis />) },
+      { path: 'analysis/ai', element: withSuspense(<AiAnalysis />) },
       { path: 'position/current', element: withSuspense(<Current />) },
       { path: 'position/history', element: withSuspense(<History />) },
       { path: 'position/calendar', element: withSuspense(<ProfitCalendar />) },

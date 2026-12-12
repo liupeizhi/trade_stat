@@ -1604,6 +1604,41 @@ last exit code / 计划时间：launchctl print gui/$(id -u)/com.tradestat.dbbac
 - `tradeCount` / `turnover` 来自 `trade_detail` 分组统计
 - `holdDays` 复用 `HoldDaysService.getAllStockHoldDays()`
 
+## AI 分析（分析 → AI 分析）
+
+`/analysis/ai`，参考 tick-stock-panel 的 `/stock-analysis` 复刻，按 TradeStat 的数据与栈重写：
+
+| 模块 | 内容 |
+|---|---|
+| 搜索 | 代码 / 中文 / 拼音首字母（复用 StockSearch） |
+| 关键价位日K | 蜡烛 + MA5/10/20/60 + 成交量；水平价位线按分组开关：支撑压力 / 枢轴点 / 斐波那契 / 整数关口 |
+| AI 四维分析 | 流式生成：技术面 / 基本面 / 财务面 / 消息面 / 风险提示；底部实时渲染 Markdown（涨跌语义着色） |
+| 历史报告 | 右侧常驻列表，点击查看、可删除；同一天重复分析会二次确认「查看历史 / 重新分析」 |
+
+**后端接口**
+
+| 接口 | 说明 |
+|---|---|
+| `GET /stock_analysis/levels?code=&days=` | 关键价位 + MA/布林/ATR 序列（从 stock_condition 日K 计算） |
+| `POST /stock_analysis/analyze` | NDJSON 流式：`meta` / `delta` / `error` / `done`，内部调用 OpenAI 兼容接口 |
+| `GET/POST/DELETE /stock_analysis/reports` | 报告持久化（新表 `stock_analysis_report`） |
+
+**AI 配置**（`application.yml` 的 `ai.*`，均可用环境变量覆盖）：
+
+```yaml
+ai:
+  base-url: ${AI_BASE_URL:https://api.deepseek.com/v1}
+  api-key: ${AI_API_KEY:}
+  model: ${AI_MODEL:deepseek-chat}
+  timeout-ms: ${AI_TIMEOUT_MS:180000}
+```
+
+- 默认 DeepSeek（`deepseek-chat`）；未配置 `AI_API_KEY` 时页面会提示「AI 未配置」而不是静默失败
+- 提示词注入最近 90 根日K（OHLCV + MA/RSI/MACD/BOLL）、关键价位摘要、当前持仓成本与浮盈；
+  系统提示词要求只做客观技术分析，**不输出买卖建议/目标价**
+- 无新增前端依赖：Markdown 渲染器从参考项目零依赖移植（`lib/markdown/MarkdownRenderer.tsx`）
+- 后端复用已有的 OkHttp + fastjson，无新增 Maven 依赖
+
 ## 个股分析（分析 → 个股分析）
 
 `/analysis/stock`：上方是**可输入的搜索框**（支持代码、中文、**拼音首字母**，

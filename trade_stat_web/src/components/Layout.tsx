@@ -4,6 +4,7 @@ import {
   BarChart3,
   TrendingUp,
   Search,
+  Sparkles,
   LineChart,
   Upload,
   Wallet,
@@ -34,6 +35,7 @@ const NAV = [
       { to: '/analysis/score', label: '交易评分', icon: BarChart3 },
       { to: '/analysis/profit', label: '盈亏分析', icon: TrendingUp },
       { to: '/analysis/stock', label: '个股分析', icon: Search },
+      { to: '/analysis/ai', label: 'AI 分析', icon: Sparkles },
     ],
   },
   {

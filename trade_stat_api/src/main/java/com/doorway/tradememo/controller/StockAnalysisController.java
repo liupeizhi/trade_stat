@@ -1,0 +1,87 @@
+package com.doorway.tradememo.controller;
+
+import com.doorway.tradememo.domain.StockAnalysisReport;
+import com.doorway.tradememo.resp.CommonResponse;
+import com.doorway.tradememo.service.impl.StockAnalysisService;
+import io.swagger.annotations.Api;
+import io.swagger.annotations.ApiOperation;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * AI 个股分析：关键价位 + 流式四维分析 + 报告持久化。
+ *
+ * 参考 tick-stock-panel 的 /stock-analysis，按 TradeStat 的数据与前端栈重新实现。
+ */
+@Api(value = "AI个股分析", tags = {"AI个股分析"})
+@Slf4j
+@RestController
+@RequestMapping("/stock_analysis")
+public class StockAnalysisController {
+
+    @Autowired
+    private StockAnalysisService stockAnalysisService;
+
+    @ApiOperation(value = "关键价位（支撑/压力/枢轴/斐波那契/整数关口 + 布林带/ATR 序列）")
+    @GetMapping("/levels")
+    public CommonResponse<Map<String, Object>> levels(@RequestParam("code") String code,
+                                                      @RequestParam(value = "days", defaultValue = "120") Integer days) {
+        return new CommonResponse<>(stockAnalysisService.levels(code, days == null ? 120 : days));
+    }
+
+    /**
+     * AI 四维分析，NDJSON 流式返回：
+     * {"type":"meta",...} / {"type":"delta","content":"..."} / {"type":"error"} / {"type":"done"}
+     */
+    @ApiOperation(value = "AI个股分析（流式）")
+    @PostMapping(value = "/analyze", produces = "application/x-ndjson;charset=UTF-8")
+    public StreamingResponseBody analyze(@RequestBody AnalyzeRequest req) {
+        return out -> stockAnalysisService.streamAnalyze(req.getCode(), req.getFocus(), out);
+    }
+
+    @ApiOperation(value = "历史分析报告")
+    @GetMapping("/reports")
+    public CommonResponse<List<StockAnalysisReport>> reports(
+            @RequestParam(value = "limit", defaultValue = "100") Integer limit) {
+        return new CommonResponse<>(stockAnalysisService.listReports(limit == null ? 100 : limit));
+    }
+
+    @ApiOperation(value = "保存分析报告")
+    @PostMapping("/reports")
+    public CommonResponse<StockAnalysisReport> saveReport(@RequestBody StockAnalysisReport report) {
+        return new CommonResponse<>(stockAnalysisService.saveReport(report));
+    }
+
+    @ApiOperation(value = "删除分析报告")
+    @DeleteMapping("/reports/{id}")
+    public CommonResponse<Boolean> deleteReport(@PathVariable("id") String id) {
+        return new CommonResponse<>(stockAnalysisService.deleteReport(id));
+    }
+
+    /** AI 分析请求体 */
+    public static class AnalyzeRequest {
+        private String code;
+        private String focus;
+
+        public String getCode() {
+            return code;
+        }
+
+        public void setCode(String code) {
+            this.code = code;
+        }
+
+        public String getFocus() {
+            return focus;
+        }
+
+        public void setFocus(String focus) {
+            this.focus = focus;
+        }
+    }
+}

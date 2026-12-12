@@ -265,6 +265,34 @@ export interface StockStat {
   fees: number
 }
 
+/** AI 个股分析：单个价位 */
+export interface PriceLevel {
+  price: number
+  label: string
+  type: string
+}
+
+export interface StockLevels {
+  levels: Record<string, PriceLevel[]>
+  close: number | null
+  summary: string
+  dates: string[]
+  series: Record<string, Record<string, Array<number | null>>>
+  ma: Record<string, Array<number | null>>
+}
+
+export interface AnalysisReport {
+  id: string
+  code: string
+  name?: string | null
+  focus?: string | null
+  content: string
+  summary?: string | null
+  closePrice?: number | null
+  levelsJson?: string | null
+  createdTime?: string | null
+}
+
 export interface TradeScoreStats {
   /** 以下字段仅在查询单笔评分时有值；get_stats 返回聚合统计时为 null */
   tradeId: string | null
@@ -627,6 +655,18 @@ export const api = {
 
   // 回测
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
+
+  // AI 个股分析
+  stockLevels: (code: string, days = 120) =>
+    request<StockLevels>(`stock_analysis/levels?code=${encodeURIComponent(code)}&days=${days}`),
+  analysisReports: (limit = 100) => request<AnalysisReport[]>(`stock_analysis/reports?limit=${limit}`),
+  saveAnalysisReport: (payload: Partial<AnalysisReport>) =>
+    request<AnalysisReport>('stock_analysis/reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAnalysisReport: (id: string) =>
+    request<boolean>(`stock_analysis/reports/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // 行情
   /** 区间内的交易日（盈亏日历用来标记休市） */
