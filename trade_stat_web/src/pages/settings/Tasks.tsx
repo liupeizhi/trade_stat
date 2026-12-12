@@ -293,6 +293,25 @@ export default function Tasks() {
           <span className="num ml-auto text-[11px] text-muted">{aiLogs?.total ?? 0} 条</span>
         </div>
 
+        {aiLogs?.summary && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-base/20 px-3 py-1.5 text-[11px] text-muted">
+            <span>累计消耗</span>
+            <span className="num text-[12px] font-medium text-foreground">
+              {fmtTokens(aiLogs.summary.totalTokens)} Tokens
+            </span>
+            <span>
+              输入 <span className="num text-secondary">{fmtTokens(aiLogs.summary.promptTokens)}</span>
+            </span>
+            <span>
+              输出 <span className="num text-secondary">{fmtTokens(aiLogs.summary.completionTokens)}</span>
+            </span>
+            <span>
+              记录 <span className="num text-secondary">{aiLogs.summary.cnt ?? 0}</span> 次
+            </span>
+            <span className="ml-auto text-[10.5px]">按当前筛选条件统计</span>
+          </div>
+        )}
+
         {activeAi.length > 0 && (
           <div className="border-b border-border/60 bg-base/20 px-3 py-2">
             <div className="mb-1 text-[10.5px] text-muted">进行中</div>

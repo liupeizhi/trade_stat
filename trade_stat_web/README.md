@@ -550,6 +550,8 @@ const sortedRows = useMemo(() => {
 - **Token 统计**：请求体带 `stream_options: {include_usage: true}`，从流末尾的 `usage` 读取
   `prompt_tokens / completion_tokens / total_tokens` 落库；表格显示总 token，悬停可看输入/输出拆分。
   不支持该参数的厂商或历史旧记录会显示「—」
+- **累计消耗**：AI 任务区顶部显示当前筛选条件下的「累计 Tokens / 输入 / 输出 / 记录次数」
+  （`GET /system/ai_tasks` 返回的 `summary` 字段，SQL 聚合，会跟类型/状态筛选联动）
 - 个股分析的报告改由**后端在流结束时保存**（前端不再二次保存），这样任务记录能关联到 reportId；
   `done` 事件会带上 reportId
 - 接口：

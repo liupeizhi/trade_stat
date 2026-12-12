@@ -358,6 +358,17 @@ export interface Paged<T> {
   pageSize: number
 }
 
+export interface AiTokenSummary {
+  cnt?: number | string | null
+  promptTokens?: number | string | null
+  completionTokens?: number | string | null
+  totalTokens?: number | string | null
+}
+
+export interface AiTasksPayload extends Paged<AiTaskLogInfo> {
+  summary?: AiTokenSummary
+}
+
 export interface SystemTasksPayload {
   scheduled: ScheduledTaskInfo[]
   activeAi: ActiveAiTask[]
@@ -835,7 +846,7 @@ export const api = {
     const q = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) })
     if (params.type) q.set('type', params.type)
     if (params.status) q.set('status', params.status)
-    return request<Paged<AiTaskLogInfo>>(`system/ai_tasks?${q.toString()}`)
+    return request<AiTasksPayload>(`system/ai_tasks?${q.toString()}`)
   },
   runSystemTask: (key: string) =>
     request<boolean>(`system/tasks/${encodeURIComponent(key)}/run`, { method: 'POST' }),
