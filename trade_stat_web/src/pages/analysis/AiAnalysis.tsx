@@ -115,6 +115,9 @@ export default function AiAnalysis() {
   const [symbol, setSymbol] = useState('')
   const [focus, setFocus] = useState('')
   const [groups, setGroups] = useState<string[]>(['sr', 'pivot'])
+  const [maPeriods, setMaPeriods] = useState<number[]>([5, 10, 20, 60])
+  const [showMacd, setShowMacd] = useState(false)
+  const [showKdj, setShowKdj] = useState(false)
   const [task, setTask] = useState<Task | null>(null)
   const [confirm, setConfirm] = useState<AnalysisReport | null>(null)
   const [viewing, setViewing] = useState<AnalysisReport | null>(null)
@@ -319,13 +322,67 @@ export default function AiAnalysis() {
               })}
             </div>
 
+            {/* 均线 / MACD / KDJ 开关 */}
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 px-1">
+              <span className="mr-1 text-[11.5px] text-muted">均线</span>
+              {[5, 10, 20, 60].map((p) => {
+                const on = maPeriods.includes(p)
+                return (
+                  <button
+                    key={p}
+                    onClick={() =>
+                      setMaPeriods((s) => (s.includes(p) ? s.filter((x) => x !== p) : [...s, p].sort((a, b) => a - b)))
+                    }
+                    className={cn(
+                      'num rounded-btn border px-2 py-0.5 text-[11.5px] transition-colors',
+                      on
+                        ? 'border-accent/40 bg-accent/10 text-accent'
+                        : 'border-border text-muted hover:text-secondary',
+                    )}
+                  >
+                    MA{p}
+                  </button>
+                )
+              })}
+              <span className="mx-2 h-3 w-px bg-border" />
+              <button
+                onClick={() => setShowMacd((v) => !v)}
+                className={cn(
+                  'rounded-btn border px-2 py-0.5 text-[11.5px] transition-colors',
+                  showMacd
+                    ? 'border-accent/40 bg-accent/10 text-accent'
+                    : 'border-border text-muted hover:text-secondary',
+                )}
+              >
+                MACD
+              </button>
+              <button
+                onClick={() => setShowKdj((v) => !v)}
+                className={cn(
+                  'rounded-btn border px-2 py-0.5 text-[11.5px] transition-colors',
+                  showKdj
+                    ? 'border-accent/40 bg-accent/10 text-accent'
+                    : 'border-border text-muted hover:text-secondary',
+                )}
+              >
+                KDJ
+              </button>
+            </div>
+
             {levelsQuery.isLoading ? (
               <PageLoading />
             ) : !levelsQuery.data?.bars?.length ? (
               <div className="flex h-72 items-center justify-center text-sm text-muted">暂无日K数据</div>
             ) : (
               <>
-                <AnalysisKChart levels={levelsQuery.data} groups={groups} height={480} />
+                <AnalysisKChart
+                  levels={levelsQuery.data}
+                  groups={groups}
+                  maPeriods={maPeriods}
+                  showMacd={showMacd}
+                  showKdj={showKdj}
+                  height={480 + (showMacd ? 100 : 0) + (showKdj ? 100 : 0)}
+                />
                 {/* 下方信息随开关同步：按指标分组展示 */}
                 {(() => {
                   const grouped = groupedLevelItems(levelsQuery.data, groups)
