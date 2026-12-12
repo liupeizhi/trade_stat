@@ -591,7 +591,7 @@ const sortedRows = useMemo(() => {
 | 行情 | 东财 `ulist` 批量接口（一次 80 只），20 秒自动刷新 |
 | 存储 | 表 `stock_watchlist`（code 唯一），接口 GET/POST/DELETE `/watchlist`、`/watchlist/status` |
 
-**行情弹窗（所有页面共用）** 新增两个按钮：
+**行情弹窗**（当前持仓/盈亏日历/连板梯队/概念分析/自选股共用 `StockChartModal`；历史清仓的「查看K线图」弹窗也同步支持）新增两个按钮：
 
 - **加自选 / 已自选**：点击切换，写入 `stock_watchlist`
 - **AI 分析**：`window.open('/analysis/ai?code=xxx', '_blank')` **新标签页**打开，不影响当前页面

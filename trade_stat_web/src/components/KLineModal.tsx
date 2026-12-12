@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { X } from 'lucide-react'
+import { Sparkles, Star, X } from 'lucide-react'
 import { api, type TradePoint } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
@@ -9,6 +9,7 @@ import { markFirstBuyAsOpen, sliceSinceLastClear, POINT_LABEL, POINT_TONE } from
 import { Modal } from '@/components/Modal'
 import { KLineChart } from '@/components/KLineChart'
 import { PageLoading } from '@/components/PageLoading'
+import { toast } from '@/components/Toast'
 
 /** 买卖点数据来源 */
 export type PointsSource =
@@ -74,6 +75,32 @@ export function KLineModal({ code, name, start, end, pointsSource, onClose }: KL
   // 被点中的买卖点（用于展示当日成交明细）
   const [activePoint, setActivePoint] = useState<TradePoint | null>(null)
 
+  const qc = useQueryClient()
+  const [watchBusy, setWatchBusy] = useState(false)
+  const { data: watched } = useQuery({
+    queryKey: ['watch-status', code],
+    queryFn: () => api.watchStatus(code),
+    staleTime: 30_000,
+  })
+  const toggleWatch = async () => {
+    setWatchBusy(true)
+    try {
+      if (watched) {
+        await api.removeWatch(code)
+        toast('已移出自选', 'success')
+      } else {
+        await api.addWatch(code, name)
+        toast('已加入自选', 'success')
+      }
+      qc.invalidateQueries({ queryKey: ['watch-status', code] })
+      qc.invalidateQueries({ queryKey: ['watchlist'] })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '操作失败', 'error')
+    } finally {
+      setWatchBusy(false)
+    }
+  }
+
   return (
     <>
       <Modal
@@ -106,6 +133,29 @@ export function KLineModal({ code, name, start, end, pointsSource, onClose }: KL
                 <span className="ml-1">（点标记看明细）</span>
               </div>
             )}
+            <button
+              onClick={toggleWatch}
+              disabled={watchBusy}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-btn border px-2 text-[11.5px] transition-colors disabled:opacity-50',
+                watched
+                  ? 'border-warning/40 bg-warning/10 text-warning'
+                  : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+              )}
+              title={watched ? '点击移出自选' : '加入自选'}
+            >
+              <Star size={12} className={watched ? 'fill-warning' : ''} />
+              {watched ? '已自选' : '加自选'}
+            </button>
+            <button
+              onClick={() =>
+                window.open(`/analysis/ai?code=${encodeURIComponent(code)}`, '_blank', 'noopener,noreferrer')
+              }
+              className="inline-flex h-7 items-center gap-1 rounded-btn border border-accent/40 bg-accent/10 px-2 text-[11.5px] text-accent transition-colors hover:bg-accent/20"
+              title="在新标签页打开该股的 AI 分析"
+            >
+              <Sparkles size={12} /> AI 分析
+            </button>
             <button
               onClick={onClose}
               className="rounded px-2 py-1 text-[13px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
