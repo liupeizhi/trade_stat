@@ -26,4 +26,18 @@ public interface TaskRunLogMapper {
     @Select("select id, task_key, started_at, finished_at, status, message, duration_ms"
             + " from task_run_log order by started_at desc limit #{limit}")
     List<TaskRunLog> recent(@Param("limit") int limit);
+
+    @Select({"<script>",
+            "select id, task_key, started_at, finished_at, status, message, duration_ms",
+            " from task_run_log",
+            "<where><if test=\"key != null and key != ''\"> and task_key = #{key}</if></where>",
+            " order by started_at desc, id desc limit #{limit} offset #{offset}",
+            "</script>"})
+    List<TaskRunLog> page(@Param("key") String key, @Param("limit") int limit, @Param("offset") int offset);
+
+    @Select({"<script>",
+            "select count(1) from task_run_log",
+            "<where><if test=\"key != null and key != ''\"> and task_key = #{key}</if></where>",
+            "</script>"})
+    int count(@Param("key") String key);
 }

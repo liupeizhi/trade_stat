@@ -1,7 +1,11 @@
 package com.doorway.tradememo.controller;
 
+import com.doorway.tradememo.domain.AiTaskLog;
+import com.doorway.tradememo.domain.TaskRunLog;
+import com.doorway.tradememo.mapper.AiTaskLogMapper;
 import com.doorway.tradememo.mapper.PositionReviewReportMapper;
 import com.doorway.tradememo.mapper.StockAnalysisReportMapper;
+import com.doorway.tradememo.mapper.TaskRunLogMapper;
 import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.service.impl.AiTaskTracker;
 import com.doorway.tradememo.service.impl.TaskRegistry;
@@ -11,14 +15,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 系统任务管理：定时任务（含手动触发）+ AI 分析任务（进行中 + 历史）。
+ * 系统任务管理：定时任务（执行记录/手动触发）+ AI 分析任务（进行中/全部记录）。
  */
 @Api(value = "系统任务管理", tags = {"系统任务管理"})
 @RestController
@@ -32,21 +34,23 @@ public class SystemTaskController {
     private AiTaskTracker aiTaskTracker;
 
     @Autowired
+    private TaskRunLogMapper taskRunLogMapper;
+
+    @Autowired
+    private AiTaskLogMapper aiTaskLogMapper;
+
+    @Autowired
     private StockAnalysisReportMapper stockReportMapper;
 
     @Autowired
     private PositionReviewReportMapper reviewMapper;
 
-    @ApiOperation(value = "定时任务 + AI 任务总览")
+    @ApiOperation(value = "定时任务列表 + 进行中的 AI 任务")
     @GetMapping("/tasks")
-    public CommonResponse<Map<String, Object>> tasks(
-            @RequestParam(value = "limit", defaultValue = "50") Integer limit) {
-        int n = limit == null ? 50 : Math.min(Math.max(limit, 1), 200);
-
+    public CommonResponse<Map<String, Object>> tasks() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("scheduled", taskRegistry.list());
         out.put("activeAi", aiTaskTracker.list());
-        out.put("aiHistory", aiHistory(n));
         return new CommonResponse<>(out);
     }
 
@@ -58,6 +62,63 @@ public class SystemTaskController {
             throw new IllegalArgumentException("任务不存在或正在执行中");
         }
         return new CommonResponse<>(true);
+    }
+
+    @ApiOperation(value = "定时任务执行记录（分页，可按任务过滤）")
+    @GetMapping("/task_runs")
+    public CommonResponse<Map<String, Object>> taskRuns(
+            @RequestParam(value = "taskKey", required = false) String taskKey,
+            @RequestParam(value = "page", defaultValue = "1") Integer page,
+            @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize) {
+        int size = clampSize(pageSize);
+        int p = Math.max(page == null ? 1 : page, 1);
+        List<TaskRunLog> rows = taskRunLogMapper.page(taskKey, size, (p - 1) * size);
+        int total = taskRunLogMapper.count(taskKey);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (TaskRunLog r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", r.getId());
+            m.put("taskKey", r.getTaskKey());
+            m.put("startedAt", r.getStartedAt());
+            m.put("finishedAt", r.getFinishedAt());
+            m.put("status", r.getStatus());
+            m.put("message", r.getMessage());
+            m.put("durationMs", r.getDurationMs());
+            list.add(m);
+        }
+        return new CommonResponse<>(pagePayload(list, total, p, size));
+    }
+
+    @ApiOperation(value = "AI 分析任务记录（分页，含失败与耗时）")
+    @GetMapping("/ai_tasks")
+    public CommonResponse<Map<String, Object>> aiTasks(
+            @RequestParam(value = "type", required = false) String type,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "page", defaultValue = "1") Integer page,
+            @RequestParam(value = "pageSize", defaultValue = "20") Integer pageSize) {
+        int size = clampSize(pageSize);
+        int p = Math.max(page == null ? 1 : page, 1);
+        List<AiTaskLog> rows = aiTaskLogMapper.page(type, status, size, (p - 1) * size);
+        int total = aiTaskLogMapper.count(type, status);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (AiTaskLog r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", String.valueOf(r.getId()));
+            m.put("type", r.getTaskType());
+            m.put("typeLabel", "review".equals(r.getTaskType()) ? "清仓 AI 复盘" : "个股 AI 分析");
+            m.put("code", r.getCode());
+            m.put("name", r.getName());
+            m.put("term", r.getTerm());
+            m.put("status", r.getStatus());
+            m.put("startedAt", r.getStartedAt());
+            m.put("finishedAt", r.getFinishedAt());
+            m.put("durationMs", r.getDurationMs());
+            m.put("message", r.getMessage());
+            m.put("reportId", r.getReportId());
+            m.put("chars", r.getContentChars());
+            list.add(m);
+        }
+        return new CommonResponse<>(pagePayload(list, total, p, size));
     }
 
     @ApiOperation(value = "查看 AI 任务报告正文")
@@ -82,35 +143,17 @@ public class SystemTaskController {
         return new CommonResponse<>(out);
     }
 
-    /** 合并两张报告表，按时间倒序 */
-    private List<Map<String, Object>> aiHistory(int limit) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        try {
-            for (Map<String, Object> r : stockReportMapper.recentSummaries(limit)) {
-                Map<String, Object> m = new LinkedHashMap<>(r);
-                m.put("type", "stock");
-                m.put("typeLabel", "个股 AI 分析");
-                m.put("time", r.get("created_time"));
-                m.put("name", r.get("name"));
-                out.add(m);
-            }
-        } catch (Exception ignore) {
-        }
-        try {
-            for (Map<String, Object> r : reviewMapper.recentSummaries(limit)) {
-                Map<String, Object> m = new LinkedHashMap<>(r);
-                m.put("type", "review");
-                m.put("typeLabel", "清仓 AI 复盘");
-                m.put("time", r.get("updated_time"));
-                m.put("name", null);
-                out.add(m);
-            }
-        } catch (Exception ignore) {
-        }
-        out.sort(Comparator.comparingLong((Map<String, Object> m) -> {
-            Object t = m.get("time");
-            return t instanceof Date ? ((Date) t).getTime() : 0L;
-        }).reversed());
-        return out.size() > limit ? new ArrayList<>(out.subList(0, limit)) : out;
+    private static int clampSize(Integer pageSize) {
+        int size = pageSize == null ? 20 : pageSize;
+        return Math.min(Math.max(size, 1), 100);
+    }
+
+    private static Map<String, Object> pagePayload(List<Map<String, Object>> list, int total, int page, int pageSize) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("list", list);
+        out.put("total", total);
+        out.put("page", page);
+        out.put("pageSize", pageSize);
+        return out;
     }
 }

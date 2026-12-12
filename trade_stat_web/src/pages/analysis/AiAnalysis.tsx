@@ -193,21 +193,10 @@ export default function AiAnalysis() {
             setTask((t) => (t ? { ...t, status: 'done' } : t))
           }
         },
-        onDone: async ({ content, summary, close, levels }) => {
-          try {
-            await api.saveAnalysisReport({
-              code: symbol,
-              name,
-              focus,
-              content,
-              summary,
-              closePrice: close,
-              levelsJson: JSON.stringify(levels),
-            })
-            qc.invalidateQueries({ queryKey: ['analysis-reports'] })
-          } catch {
-            toast('报告已生成，但保存失败', 'error')
-          }
+        onDone: async () => {
+          // 报告由后端在流结束时保存（任务记录需要关联 reportId）
+          qc.invalidateQueries({ queryKey: ['analysis-reports'] })
+          qc.invalidateQueries({ queryKey: ['ai-task-logs'] })
         },
       })
     } catch (e) {

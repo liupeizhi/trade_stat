@@ -322,22 +322,42 @@ export interface ActiveAiTask {
   elapsedMs: number
 }
 
-export interface AiHistoryTask {
+export interface AiTaskLogInfo {
+  id: string
   type: 'stock' | 'review'
   typeLabel: string
-  id: string
   code: string
   name?: string | null
   term?: string | null
-  time: string
-  chars: number
-  preview: string
+  status: 'RUNNING' | 'SUCCESS' | 'FAILED'
+  startedAt: string
+  finishedAt?: string | null
+  durationMs?: number | string | null
+  message?: string | null
+  reportId?: string | null
+  chars?: number | string | null
+}
+
+export interface TaskRunLogInfo {
+  id: number
+  taskKey: string
+  startedAt: string
+  finishedAt?: string | null
+  status: 'RUNNING' | 'SUCCESS' | 'FAILED'
+  message?: string | null
+  durationMs?: number | string | null
+}
+
+export interface Paged<T> {
+  list: T[]
+  total: number
+  page: number
+  pageSize: number
 }
 
 export interface SystemTasksPayload {
   scheduled: ScheduledTaskInfo[]
   activeAi: ActiveAiTask[]
-  aiHistory: AiHistoryTask[]
 }
 
 export interface CorporateAction {
@@ -802,7 +822,18 @@ export const api = {
   backtestStrategies: () => request<BacktestStrategy[]>('backtest/strategies'),
 
   // 系统任务管理
-  systemTasks: (limit = 50) => request<SystemTasksPayload>(`system/tasks?limit=${limit}`),
+  systemTasks: () => request<SystemTasksPayload>('system/tasks'),
+  taskRuns: (taskKey: string | null, page: number, pageSize: number) => {
+    const q = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+    if (taskKey) q.set('taskKey', taskKey)
+    return request<Paged<TaskRunLogInfo>>(`system/task_runs?${q.toString()}`)
+  },
+  aiTasks: (params: { type?: string | null; status?: string | null; page: number; pageSize: number }) => {
+    const q = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) })
+    if (params.type) q.set('type', params.type)
+    if (params.status) q.set('status', params.status)
+    return request<Paged<AiTaskLogInfo>>(`system/ai_tasks?${q.toString()}`)
+  },
   runSystemTask: (key: string) =>
     request<boolean>(`system/tasks/${encodeURIComponent(key)}/run`, { method: 'POST' }),
   aiTaskContent: (type: string, id: string) =>

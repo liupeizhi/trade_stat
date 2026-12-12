@@ -535,15 +535,25 @@ const sortedRows = useMemo(() => {
 
 - 展示：计划时间、最近执行时间、耗时、成功/失败状态（可悬停看错误信息）
 - 手动执行：`POST /system/tasks/{key}/run`，异步触发；与定时触发共用同一把锁，不会并发跑两次
-- 每次运行写入 `task_run_log`（含耗时与错误信息），重启后仍能显示最近一次结果
+- **每次**运行写入 `task_run_log`（开始/结束/耗时/状态/错误信息），重启后仍保留
+- 每个任务右侧「立即执行」后新增 **执行记录** 按钮：弹窗展示该任务的全部执行记录（分页 10/20/50/100 条/页）
+- 页面下方还有全局「执行记录」卡片，可按任务筛选、分页查看
 - 任务注册表 `TaskRegistry`：任务在 `@PostConstruct` 里注册 key/名称/cron/描述/执行体，定时方法只负责调 `run(key, body)`
 
 **AI 分析任务**
 
-- 进行中：内存态 `AiTaskTracker`（个股分析 / 清仓复盘），显示股票与已运行秒数
-- 历史：合并 `stock_analysis_report` 与 `position_review_report`，按时间倒序，显示类型/股票/时间/字数/摘要
-- 查看：`GET /system/ai_tasks/{type}/{id}` 返回正文，页面用 Markdown 渲染
-- 接口：`GET /system/tasks?limit=` 一次返回 scheduled / activeAi / aiHistory
+- **每次请求都会写 `ai_task_log`**：RUNNING → SUCCESS/FAILED，记录开始/结束/耗时/字数/错误信息/对应报告 id
+  （旧报告已在迁移 SQL 里回填，历史不丢；服务重启时超过 1 小时仍 RUNNING 的记录自动标记为失败）
+- 进行中：`AiTaskTracker` 内存态（个股分析 / 清仓复盘），显示股票与已运行秒数
+- 历史：按 `ai_task_log` 分页查询，可按类型（个股/复盘）和状态（成功/失败/运行中）过滤，
+  展示类型/股票/状态/开始时间/**耗时**/字数；成功且有报告 id 的记录可「查看」正文（Markdown 弹窗）
+- 个股分析的报告改由**后端在流结束时保存**（前端不再二次保存），这样任务记录能关联到 reportId；
+  `done` 事件会带上 reportId
+- 接口：
+  - `GET /system/tasks` → scheduled + activeAi
+  - `GET /system/task_runs?taskKey=&page=&pageSize=` → 定时任务执行记录（分页）
+  - `GET /system/ai_tasks?type=&status=&page=&pageSize=` → AI 任务记录（分页）
+  - `GET /system/ai_tasks/{type}/{reportId}` → 报告正文
 
 ## 分钟分时归档（历史分时可回看）
 

@@ -106,15 +106,21 @@ public class PositionReviewService {
      * 生成成功后自动落库（同一笔清仓覆盖旧报告）。
      */
     public void streamReview(String code, String term, OutputStream out) {
-        String taskId = aiTaskTracker.start("review", code, null);
+        Long taskId = aiTaskTracker.start("review", code, null, term);
+        StringBuilder content = new StringBuilder();
+        boolean success = false;
+        String reportId = null;
+        String failMsg = null;
         try {
             StockHistoryPosition h = historyPositionMapper.getByTerm(code, term);
             if (h == null) {
-                emit(out, event("error", "message", "未找到这笔清仓记录"));
+                failMsg = "未找到这笔清仓记录";
+                emit(out, event("error", "message", failMsg));
                 return;
             }
             AiSetting cfg = aiSettingService.resolveActive();
             if (cfg.getApiKey() == null || cfg.getApiKey().trim().isEmpty()) {
+                failMsg = "AI 未配置";
                 emit(out, event("error", "message", "AI 未配置：请在「系统设置 → AI 设置」里填写 API Key"));
                 return;
             }
@@ -162,7 +168,6 @@ public class PositionReviewService {
                     .post(RequestBody.create(JSON_TYPE, body))
                     .build();
 
-            StringBuilder content = new StringBuilder();
             Exception lastError = null;
             // 网络层偶发断流（HTTP/2 reset）：只要还没吐出正文就整体重试一次
             for (int attempt = 1; attempt <= 2; attempt++) {
@@ -171,12 +176,14 @@ public class PositionReviewService {
                     if (!response.isSuccessful()) {
                         ResponseBody rb = response.body();
                         String text = rb == null ? "" : rb.string();
-                        emit(out, event("error", "message", "AI 接口返回 " + response.code() + "：" + shortText(text)));
+                        failMsg = "AI 接口返回 " + response.code();
+                        emit(out, event("error", "message", failMsg + "：" + shortText(text)));
                         return;
                     }
                     ResponseBody rb = response.body();
                     if (rb == null) {
-                        emit(out, event("error", "message", "AI 接口无响应体"));
+                        failMsg = "AI 接口无响应体";
+                        emit(out, event("error", "message", failMsg));
                         return;
                     }
                     BufferedReader reader = new BufferedReader(new InputStreamReader(rb.byteStream(), StandardCharsets.UTF_8));
@@ -227,19 +234,25 @@ public class PositionReviewService {
             }
 
             if (content.length() == 0) {
+                failMsg = lastError == null ? "AI 未返回正文" : "AI 接口中断";
                 String hint = lastError == null ? "AI 未返回正文，请重试" : "AI 接口中断，请重试：" + lastError.getMessage();
                 emitQuietly(out, event("error", "message", hint));
                 return;
             }
 
-            saveReport(code, term, h, content.toString(), profitRate, peakMv);
-            emit(out, event("done", null, null));
+            reportId = saveReport(code, term, h, content.toString(), profitRate, peakMv);
+            success = true;
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("type", "done");
+            done.put("reportId", reportId);
+            emit(out, JSON.toJSONString(done));
         } catch (Exception e) {
             Thread.interrupted();
+            failMsg = "AI 复盘失败：" + e.getMessage();
             log.error("[清仓复盘] 失败 code={} term={}", code, term, e);
-            emitQuietly(out, event("error", "message", "AI 复盘失败：" + e.getMessage()));
+            emitQuietly(out, event("error", "message", failMsg));
         } finally {
-            aiTaskTracker.finish(taskId);
+            aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length());
         }
     }
 
@@ -407,11 +420,20 @@ public class PositionReviewService {
     // 保存 / 工具
     // ================================================================
 
-    private void saveReport(String code, String term, StockHistoryPosition h, String content,
-                            Double profitRate, Double peakMv) {
+    private String saveReport(String code, String term, StockHistoryPosition h, String content,
+                              Double profitRate, Double peakMv) {
+        String id = UUID.randomUUID().toString().replace("-", "");
         try {
+            // 同一笔清仓只保留一份报告：已存在时沿用原 id（upsert 不会改主键）
+            if (h.getOpenTime() != null) {
+                PositionReviewReport existing = reviewMapper.get(code,
+                        new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(h.getOpenTime()));
+                if (existing != null && existing.getId() != null) {
+                    id = existing.getId();
+                }
+            }
             PositionReviewReport r = new PositionReviewReport();
-            r.setId(UUID.randomUUID().toString().replace("-", ""));
+            r.setId(id);
             r.setCode(code);
             r.setTerm(term);
             r.setOpenTime(h.getOpenTime());
@@ -424,8 +446,10 @@ public class PositionReviewService {
                 r.setPeakMarketValue(java.math.BigDecimal.valueOf(peakMv).setScale(2, java.math.RoundingMode.HALF_UP));
             }
             reviewMapper.upsert(r);
+            return id;
         } catch (Exception e) {
             log.warn("[清仓复盘] 保存失败 code={} term={} {}", code, term, e.getMessage());
+            return null;
         }
     }
 

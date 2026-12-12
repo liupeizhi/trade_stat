@@ -7,7 +7,9 @@ import com.doorway.tradememo.domain.StockAnalysisReport;
 import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.domain.StockQuotation;
 import com.doorway.tradememo.mapper.StockAnalysisReportMapper;
+import com.doorway.tradememo.domain.StockInfo;
 import com.doorway.tradememo.mapper.StockConditionMapper;
+import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.domain.AiSetting;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.quotation.QuotationChainService;
@@ -76,6 +78,9 @@ public class StockAnalysisService {
 
     @Autowired
     private AiTaskTracker aiTaskTracker;
+
+    @Autowired
+    private StockInfoMapper stockInfoMapper;
 
     @Value("${ai.base-url:https://api.deepseek.com/v1}")
     private String aiBaseUrl;
@@ -342,12 +347,18 @@ public class StockAnalysisService {
 
     /** NDJSON 事件流：meta / delta / error / done */
     public void streamAnalyze(String code, String focus, OutputStream out) {
-        String taskId = aiTaskTracker.start("stock", code, null);
+        String name = resolveStockName(code);
+        Long taskId = aiTaskTracker.start("stock", code, name, null);
+        StringBuilder content = new StringBuilder();
+        boolean success = false;
+        String reportId = null;
+        String failMsg = null;
         try {
             corporateActionService.checkDaily(code);
             List<StockQuotation> bars = loadBars(code, KLINE_WINDOW);
             if (CollectionUtils.isEmpty(bars)) {
-                emit(out, event("error", "message", "该股票暂无日K数据"));
+                failMsg = "该股票暂无日K数据";
+                emit(out, event("error", "message", failMsg));
                 return;
             }
             AiSetting cfg = aiSettingService.resolveActive();
@@ -355,6 +366,7 @@ public class StockAnalysisService {
             String apiKey = cfg.getApiKey();
             String model = cfg.getModel();
             if (apiKey == null || apiKey.trim().isEmpty()) {
+                failMsg = "AI 未配置";
                 emit(out, event("error", "message", "AI 未配置：请在「系统设置 → AI 设置」里填写 API Key，或设置环境变量 AI_API_KEY"));
                 return;
             }
@@ -365,6 +377,7 @@ public class StockAnalysisService {
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("type", "meta");
             meta.put("code", code);
+            meta.put("name", name);
             meta.put("close", levelInfo.get("close"));
             meta.put("summary", levelInfo.get("summary"));
             meta.put("levels", levelInfo.get("levels"));
@@ -385,12 +398,14 @@ public class StockAnalysisService {
                 if (!response.isSuccessful()) {
                     ResponseBody rb = response.body();
                     String text = rb == null ? "" : rb.string();
-                    emit(out, event("error", "message", "AI 接口返回 " + response.code() + "：" + shortText(text)));
+                    failMsg = "AI 接口返回 " + response.code();
+                    emit(out, event("error", "message", failMsg + "：" + shortText(text)));
                     return;
                 }
                 ResponseBody rb = response.body();
                 if (rb == null) {
-                    emit(out, event("error", "message", "AI 接口无响应体"));
+                    failMsg = "AI 接口无响应体";
+                    emit(out, event("error", "message", failMsg));
                     return;
                 }
                 BufferedReader reader = new BufferedReader(new InputStreamReader(rb.byteStream(), StandardCharsets.UTF_8));
@@ -409,35 +424,85 @@ public class StockAnalysisService {
                     } catch (Exception e) {
                         continue;
                     }
+                    if (obj == null) {
+                        continue;
+                    }
                     JSONArray choices = obj.getJSONArray("choices");
                     if (choices == null || choices.isEmpty()) {
                         continue;
                     }
-                    JSONObject delta = choices.getJSONObject(0).getJSONObject("delta");
+                    JSONObject choice = choices.getJSONObject(0);
+                    JSONObject delta = choice == null ? null : choice.getJSONObject("delta");
                     if (delta == null) {
                         continue;
                     }
-                    String content = delta.getString("content");
-                    if (content != null && !content.isEmpty()) {
+                    String piece = delta.getString("content");
+                    if (piece != null && !piece.isEmpty()) {
                         gotContent = true;
+                        content.append(piece);
                         Map<String, Object> ev = new LinkedHashMap<>();
                         ev.put("type", "delta");
-                        ev.put("content", content);
+                        ev.put("content", piece);
                         emit(out, JSON.toJSONString(ev));
                     }
                 }
             }
 
             if (!gotContent) {
+                failMsg = "AI 未返回正文";
                 emit(out, event("error", "message", "AI 未返回正文，请重试"));
                 return;
             }
-            emit(out, event("done", null, null));
+
+            // 报告由后端保存，前端只需刷新列表；这样任务记录能关联到报告 id
+            try {
+                StockAnalysisReport report = new StockAnalysisReport();
+                report.setCode(code);
+                report.setName(name);
+                report.setFocus(focus);
+                report.setContent(content.toString());
+                report.setSummary((String) levelInfo.get("summary"));
+                Object close = levelInfo.get("close");
+                if (close instanceof Number) {
+                    report.setClosePrice(BigDecimal.valueOf(((Number) close).doubleValue()));
+                }
+                report.setLevelsJson(JSON.toJSONString(levelInfo.get("levels")));
+                reportId = saveReport(report).getId();
+            } catch (Exception e) {
+                log.warn("[AI分析] 报告保存失败 code={} {}", code, e.getMessage());
+            }
+
+            success = true;
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("type", "done");
+            done.put("reportId", reportId);
+            emit(out, JSON.toJSONString(done));
         } catch (Exception e) {
+            Thread.interrupted();
+            failMsg = "AI 分析失败：" + e.getMessage();
             log.error("[AI分析] 失败 code={}", code, e);
-            emit(out, event("error", "message", "AI 分析失败：" + e.getMessage()));
+            emitQuietly(out, event("error", "message", failMsg));
         } finally {
-            aiTaskTracker.finish(taskId);
+            aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length());
+        }
+    }
+
+    private String resolveStockName(String code) {
+        try {
+            StockInfo info = stockInfoMapper.getByCode(code);
+            if (info != null && info.getName() != null) {
+                return info.getName().replaceAll("\\s+", "");
+            }
+        } catch (Exception ignore) {
+        }
+        return null;
+    }
+
+    /** 错误提示写流失败时不抛 500 */
+    private static void emitQuietly(OutputStream out, String json) {
+        try {
+            emit(out, json);
+        } catch (Exception ignore) {
         }
     }
 

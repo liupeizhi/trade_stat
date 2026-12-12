@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clock, Loader2, Play, RefreshCw, Sparkles, X } from 'lucide-react'
-import { api, type AiHistoryTask, type ScheduledTaskInfo } from '@/lib/api'
+import { ChevronLeft, ChevronRight, Clock, History as HistoryIcon, Loader2, Play, RefreshCw, Sparkles, X } from 'lucide-react'
+import {
+  api,
+  type AiTaskLogInfo,
+  type ScheduledTaskInfo,
+  type TaskRunLogInfo,
+} from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -38,34 +43,118 @@ function statusMeta(status?: string | null) {
     case 'RUNNING':
       return { label: '运行中', cls: 'text-accent' }
     default:
-      return { label: '未运行', cls: 'text-muted' }
+      return { label: '—', cls: 'text-muted' }
   }
 }
 
-/** 系统设置 → 任务管理：定时任务 + AI 分析任务 */
+interface PagerProps {
+  page: number
+  pageSize: number
+  total: number
+  onPage: (p: number) => void
+  onPageSize: (s: number) => void
+}
+
+function Pager({ page, pageSize, total, onPage, onPageSize }: PagerProps) {
+  const maxPage = Math.max(1, Math.ceil(total / pageSize))
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-[11px] text-muted">
+      <span className="num">共 {total} 条</span>
+      <select
+        value={pageSize}
+        onChange={(e) => onPageSize(Number(e.target.value))}
+        className="h-6 rounded-btn border border-border bg-surface px-1 text-[11px] text-secondary outline-none"
+      >
+        {[10, 20, 50, 100].map((n) => (
+          <option key={n} value={n}>
+            {n} 条/页
+          </option>
+        ))}
+      </select>
+      <span className="num ml-auto">
+        {page} / {maxPage}
+      </span>
+      <button
+        onClick={() => onPage(Math.max(1, page - 1))}
+        disabled={page <= 1}
+        className="inline-flex h-6 items-center rounded-btn border border-border px-1.5 transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-40"
+      >
+        <ChevronLeft size={12} />
+      </button>
+      <button
+        onClick={() => onPage(Math.min(maxPage, page + 1))}
+        disabled={page >= maxPage}
+        className="inline-flex h-6 items-center rounded-btn border border-border px-1.5 transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-40"
+      >
+        <ChevronRight size={12} />
+      </button>
+    </div>
+  )
+}
+
+/** 系统设置 → 任务管理：定时任务 + 执行记录 + AI 分析任务 */
 export default function Tasks() {
   const codeMap = useCodeMap()
   const qc = useQueryClient()
+
+  // 定时任务执行记录
+  const [runTaskKey, setRunTaskKey] = useState<string>('')
+  const [runPage, setRunPage] = useState(1)
+  const [runPageSize, setRunPageSize] = useState(20)
+
+  // AI 任务记录
+  const [aiType, setAiType] = useState<string>('')
+  const [aiStatus, setAiStatus] = useState<string>('')
+  const [aiPage, setAiPage] = useState(1)
+  const [aiPageSize, setAiPageSize] = useState(20)
+
+  // 单个任务的执行记录弹窗
+  const [historyTask, setHistoryTask] = useState<ScheduledTaskInfo | null>(null)
+  const [historyPage, setHistoryPage] = useState(1)
+  const [historyPageSize, setHistoryPageSize] = useState(10)
+
   const [viewing, setViewing] = useState<{ title: string; content: string } | null>(null)
   const [viewingLoading, setViewingLoading] = useState(false)
 
-  const { data, isLoading } = useQuery({
+  const { data: overview, isLoading: overviewLoading } = useQuery({
     queryKey: ['system-tasks'],
-    queryFn: () => api.systemTasks(50),
+    queryFn: api.systemTasks,
     refetchInterval: 5_000,
     staleTime: 2_000,
   })
 
-  const scheduled: ScheduledTaskInfo[] = data?.scheduled ?? []
-  const activeAi = data?.activeAi ?? []
-  const history: AiHistoryTask[] = data?.aiHistory ?? []
+  const { data: runs, isLoading: runsLoading } = useQuery({
+    queryKey: ['task-runs', runTaskKey, runPage, runPageSize],
+    queryFn: () => api.taskRuns(runTaskKey || null, runPage, runPageSize),
+    refetchInterval: 8_000,
+  })
 
-  const openContent = async (t: AiHistoryTask) => {
+  const { data: historyRuns, isLoading: historyLoading } = useQuery({
+    queryKey: ['task-runs-modal', historyTask?.key, historyPage, historyPageSize],
+    queryFn: () => api.taskRuns(historyTask!.key, historyPage, historyPageSize),
+    enabled: !!historyTask,
+    refetchInterval: historyTask ? 8_000 : false,
+  })
+
+  const { data: aiLogs, isLoading: aiLoading } = useQuery({
+    queryKey: ['ai-task-logs', aiType, aiStatus, aiPage, aiPageSize],
+    queryFn: () =>
+      api.aiTasks({ type: aiType || null, status: aiStatus || null, page: aiPage, pageSize: aiPageSize }),
+    refetchInterval: 8_000,
+  })
+
+  const scheduled: ScheduledTaskInfo[] = overview?.scheduled ?? []
+  const activeAi = overview?.activeAi ?? []
+
+  const taskName = (key: string) => scheduled.find((t) => t.key === key)?.name ?? key
+
+  const openContent = async (row: AiTaskLogInfo) => {
+    if (!row.reportId) return
     setViewingLoading(true)
     try {
-      const res = await api.aiTaskContent(t.type, t.id)
-      const name = t.name || lookupName(codeMap, t.code) || t.code
-      setViewing({ title: `${name} ${t.code} · ${t.typeLabel}`, content: res.content })
+      const res = await api.aiTaskContent(row.type, row.reportId)
+      const name = row.name || lookupName(codeMap, row.code) || row.code
+      setViewing({ title: `${name} ${row.code} · ${row.typeLabel}`, content: res.content })
     } catch (e) {
       toast(e instanceof Error ? e.message : '读取报告失败', 'error')
     } finally {
@@ -77,13 +166,14 @@ export default function Tasks() {
     try {
       await api.runSystemTask(t.key)
       toast(`已触发「${t.name}」，稍后刷新查看结果`, 'success')
-      setTimeout(() => qc.invalidateQueries({ queryKey: ['system-tasks'] }), 1_500)
+      setTimeout(() => {
+        qc.invalidateQueries({ queryKey: ['system-tasks'] })
+        qc.invalidateQueries({ queryKey: ['task-runs'] })
+      }, 1_500)
     } catch (e) {
       toast(e instanceof Error ? e.message : '触发失败', 'error')
     }
   }
-
-  const activeCount = activeAi.length
 
   return (
     <div className="flex flex-col gap-4">
@@ -91,11 +181,11 @@ export default function Tasks() {
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">任务管理</h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            统一查看定时任务（可手动执行）与 AI 分析任务（进行中 / 历史），每 5 秒自动刷新
+            定时任务与 AI 分析任务统一管理；所有执行都会记录（含失败与耗时），每 5 秒刷新
           </div>
         </div>
         <button
-          onClick={() => qc.invalidateQueries({ queryKey: ['system-tasks'] })}
+          onClick={() => qc.invalidateQueries()}
           className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-border px-3 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
         >
           <RefreshCw size={13} /> 刷新
@@ -109,10 +199,8 @@ export default function Tasks() {
           <span className="text-[12.5px] font-medium">定时任务</span>
           <span className="num ml-auto text-[11px] text-muted">{scheduled.length} 个</span>
         </div>
-        {isLoading ? (
-          <div className="flex h-32 items-center justify-center text-[12px] text-muted">加载中…</div>
-        ) : scheduled.length === 0 ? (
-          <div className="px-3 py-8 text-center text-[12px] text-muted">没有注册的定时任务</div>
+        {overviewLoading ? (
+          <div className="flex h-28 items-center justify-center text-[12px] text-muted">加载中…</div>
         ) : (
           <div className="divide-y divide-border/50">
             {scheduled.map((t) => {
@@ -133,7 +221,6 @@ export default function Tasks() {
                     </div>
                     <div className="mt-0.5 text-[11px] text-muted">{t.description}</div>
                   </div>
-
                   <div className="w-[210px] shrink-0 text-[11px] text-muted">
                     <div>
                       最近执行 <span className="num text-secondary">{t.lastStart ?? '—'}</span>
@@ -147,7 +234,6 @@ export default function Tasks() {
                       )}
                     </div>
                   </div>
-
                   <button
                     onClick={() => runTask(t)}
                     disabled={t.running}
@@ -156,30 +242,133 @@ export default function Tasks() {
                     {t.running ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
                     立即执行
                   </button>
+                  <button
+                    onClick={() => {
+                      setHistoryTask(t)
+                      setHistoryPage(1)
+                    }}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-btn border border-border px-2.5 text-[11.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                  >
+                    <HistoryIcon size={11} />
+                    执行记录
+                  </button>
                 </div>
               )
             })}
           </div>
         )}
         <div className="border-t border-border/60 px-3 py-1.5 text-[10.5px] text-muted">
-          手动执行与定时触发共用同一把锁，不会并发跑两次；所有执行都会写入 task_run_log。
+          手动执行与定时触发共用同一把锁；每次执行都会写入 task_run_log（见下方执行记录）。
         </div>
+      </Card>
+
+      {/* 执行记录 */}
+      <Card className="p-0">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
+          <span className="text-[12.5px] font-medium">执行记录</span>
+          <select
+            value={runTaskKey}
+            onChange={(e) => {
+              setRunTaskKey(e.target.value)
+              setRunPage(1)
+            }}
+            className="h-7 rounded-btn border border-border bg-surface px-1.5 text-[11.5px] text-secondary outline-none"
+          >
+            <option value="">全部任务</option>
+            {scheduled.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <span className="num ml-auto text-[11px] text-muted">{runs?.total ?? 0} 次</span>
+        </div>
+        {runsLoading && !runs ? (
+          <div className="flex h-24 items-center justify-center text-[12px] text-muted">加载中…</div>
+        ) : (runs?.list.length ?? 0) === 0 ? (
+          <div className="px-3 py-8 text-center text-[12px] text-muted">还没有执行记录</div>
+        ) : (
+          <div className="overflow-auto">
+            <table className="w-full text-[11.5px]">
+              <thead className="bg-surface">
+                <tr className="text-[10.5px] text-muted">
+                  <th className="px-3 py-1.5 text-left font-normal">开始时间</th>
+                  <th className="px-2 py-1.5 text-left font-normal">任务</th>
+                  <th className="px-2 py-1.5 text-right font-normal">耗时</th>
+                  <th className="px-2 py-1.5 text-left font-normal">状态</th>
+                  <th className="px-3 py-1.5 text-left font-normal">信息</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(runs?.list ?? []).map((r: TaskRunLogInfo) => {
+                  const st = statusMeta(r.status)
+                  return (
+                    <tr key={r.id} className="border-t border-border/40">
+                      <td className="num px-3 py-1.5 text-secondary">{r.startedAt}</td>
+                      <td className="px-2 py-1.5 text-foreground">{taskName(r.taskKey)}</td>
+                      <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(r.durationMs)}</td>
+                      <td className={cn('px-2 py-1.5', st.cls)}>{st.label}</td>
+                      <td className="max-w-[420px] truncate px-3 py-1.5 text-[10.5px] text-muted" title={r.message ?? ''}>
+                        {r.message ?? ''}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pager
+          page={runs?.page ?? runPage}
+          pageSize={runs?.pageSize ?? runPageSize}
+          total={runs?.total ?? 0}
+          onPage={setRunPage}
+          onPageSize={(s) => {
+            setRunPageSize(s)
+            setRunPage(1)
+          }}
+        />
       </Card>
 
       {/* AI 分析任务 */}
       <Card className="p-0">
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
           <Sparkles size={14} className="text-accent" />
           <span className="text-[12.5px] font-medium">AI 分析任务</span>
-          {activeCount > 0 && (
+          {activeAi.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded-btn border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10.5px] text-accent">
-              <Loader2 size={10} className="animate-spin" /> 进行中 {activeCount}
+              <Loader2 size={10} className="animate-spin" /> 进行中 {activeAi.length}
             </span>
           )}
-          <span className="num ml-auto text-[11px] text-muted">历史 {history.length} 条</span>
+          <select
+            value={aiType}
+            onChange={(e) => {
+              setAiType(e.target.value)
+              setAiPage(1)
+            }}
+            className="ml-2 h-7 rounded-btn border border-border bg-surface px-1.5 text-[11.5px] text-secondary outline-none"
+          >
+            <option value="">全部类型</option>
+            <option value="stock">个股 AI 分析</option>
+            <option value="review">清仓 AI 复盘</option>
+          </select>
+          <select
+            value={aiStatus}
+            onChange={(e) => {
+              setAiStatus(e.target.value)
+              setAiPage(1)
+            }}
+            className="h-7 rounded-btn border border-border bg-surface px-1.5 text-[11.5px] text-secondary outline-none"
+          >
+            <option value="">全部状态</option>
+            <option value="SUCCESS">成功</option>
+            <option value="FAILED">失败</option>
+            <option value="RUNNING">运行中</option>
+          </select>
+          <span className="num ml-auto text-[11px] text-muted">{aiLogs?.total ?? 0} 条</span>
         </div>
 
-        {activeCount > 0 && (
+        {activeAi.length > 0 && (
           <div className="border-b border-border/60 bg-base/20 px-3 py-2">
             <div className="mb-1 text-[10.5px] text-muted">进行中</div>
             {activeAi.map((a) => (
@@ -187,9 +376,7 @@ export default function Tasks() {
                 <span className="rounded-btn border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent">
                   {a.type === 'stock' ? '个股分析' : '清仓复盘'}
                 </span>
-                <span className="text-foreground">
-                  {lookupName(codeMap, a.code) || a.name || a.code}
-                </span>
+                <span className="text-foreground">{lookupName(codeMap, a.code) || a.name || a.code}</span>
                 <span className="num text-[10.5px] text-muted">{a.code}</span>
                 <span className="num ml-auto text-muted">{(a.elapsedMs / 1000).toFixed(1)} s</span>
               </div>
@@ -197,64 +384,152 @@ export default function Tasks() {
           </div>
         )}
 
-        {isLoading ? (
-          <div className="flex h-32 items-center justify-center text-[12px] text-muted">加载中…</div>
-        ) : history.length === 0 ? (
-          <div className="px-3 py-10 text-center text-[12px] text-muted">还没有 AI 分析记录</div>
+        {aiLoading && !aiLogs ? (
+          <div className="flex h-28 items-center justify-center text-[12px] text-muted">加载中…</div>
+        ) : (aiLogs?.list.length ?? 0) === 0 ? (
+          <div className="px-3 py-10 text-center text-[12px] text-muted">没有匹配的 AI 任务记录</div>
         ) : (
-          <div className="max-h-[520px] overflow-auto">
+          <div className="overflow-auto">
             <table className="w-full text-[11.5px]">
-              <thead className="sticky top-0 z-10 bg-surface">
+              <thead className="bg-surface">
                 <tr className="text-[10.5px] text-muted">
                   <th className="px-3 py-1.5 text-left font-normal">类型</th>
                   <th className="px-2 py-1.5 text-left font-normal">股票</th>
-                  <th className="px-2 py-1.5 text-left font-normal">时间</th>
+                  <th className="px-2 py-1.5 text-left font-normal">状态</th>
+                  <th className="px-2 py-1.5 text-left font-normal">开始时间</th>
+                  <th className="px-2 py-1.5 text-right font-normal">耗时</th>
                   <th className="px-2 py-1.5 text-right font-normal">字数</th>
-                  <th className="px-2 py-1.5 text-left font-normal">摘要</th>
                   <th className="px-3 py-1.5 text-right font-normal">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {history.map((h) => (
-                  <tr key={`${h.type}-${h.id}`} className="border-t border-border/40">
-                    <td className="px-3 py-1.5">
-                      <span
-                        className={cn(
-                          'rounded-btn border px-1.5 py-0.5 text-[10px]',
-                          h.type === 'stock'
-                            ? 'border-accent/30 bg-accent/10 text-accent'
-                            : 'border-warning/30 bg-warning/10 text-warning',
-                        )}
-                      >
-                        {h.typeLabel}
-                      </span>
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <span className="text-foreground">{h.name || lookupName(codeMap, h.code) || h.code}</span>
-                      <span className="num ml-1 text-[10.5px] text-muted">{h.code}</span>
-                    </td>
-                    <td className="num px-2 py-1.5 text-secondary">{h.time}</td>
-                    <td className="num px-2 py-1.5 text-right text-secondary">{h.chars ?? '—'}</td>
-                    <td className="max-w-[280px] truncate px-2 py-1.5 text-[10.5px] text-muted">{h.preview}</td>
-                    <td className="px-3 py-1.5 text-right">
-                      <button
-                        onClick={() => openContent(h)}
-                        disabled={viewingLoading}
-                        className="text-[11.5px] text-accent hover:underline disabled:opacity-40"
-                      >
-                        查看
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {(aiLogs?.list ?? []).map((h: AiTaskLogInfo) => {
+                  const st = statusMeta(h.status)
+                  return (
+                    <tr key={h.id} className="border-t border-border/40">
+                      <td className="px-3 py-1.5">
+                        <span
+                          className={cn(
+                            'rounded-btn border px-1.5 py-0.5 text-[10px]',
+                            h.type === 'stock'
+                              ? 'border-accent/30 bg-accent/10 text-accent'
+                              : 'border-warning/30 bg-warning/10 text-warning',
+                          )}
+                        >
+                          {h.typeLabel}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <span className="text-foreground">{h.name || lookupName(codeMap, h.code) || h.code}</span>
+                        <span className="num ml-1 text-[10.5px] text-muted">{h.code}</span>
+                      </td>
+                      <td className={cn('px-2 py-1.5', st.cls)} title={h.message ?? undefined}>
+                        {st.label}
+                      </td>
+                      <td className="num px-2 py-1.5 text-secondary">{h.startedAt}</td>
+                      <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(h.durationMs)}</td>
+                      <td className="num px-2 py-1.5 text-right text-secondary">{h.chars ?? '—'}</td>
+                      <td className="px-3 py-1.5 text-right">
+                        <button
+                          onClick={() => openContent(h)}
+                          disabled={!h.reportId || viewingLoading}
+                          className="text-[11.5px] text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-30"
+                        >
+                          查看
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         )}
+        <Pager
+          page={aiLogs?.page ?? aiPage}
+          pageSize={aiLogs?.pageSize ?? aiPageSize}
+          total={aiLogs?.total ?? 0}
+          onPage={setAiPage}
+          onPageSize={(s) => {
+            setAiPageSize(s)
+            setAiPage(1)
+          }}
+        />
         <div className="border-t border-border/60 px-3 py-1.5 text-[10.5px] text-muted">
-          AI 任务是请求级流式任务，进行中为内存状态；完成后报告会落库（个股分析 → stock_analysis_report，清仓复盘 → position_review_report）。
+          每次 AI 请求都会记一条（RUNNING → SUCCESS/FAILED，含耗时与错误信息）；只有成功且有报告 id 的记录可以查看正文。
         </div>
       </Card>
+
+      {/* 单个任务的执行记录弹窗 */}
+      {historyTask && (
+        <Modal
+          onClose={() => setHistoryTask(null)}
+          ariaLabel="任务执行记录"
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="w-[92vw] max-w-[760px] rounded-dialog border border-border bg-surface p-0"
+        >
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <HistoryIcon size={14} className="text-accent" />
+            <span className="text-sm font-medium">{historyTask.name}</span>
+            <span className="num text-[11px] text-muted">执行记录</span>
+            <span className="num ml-auto text-[11px] text-muted">{historyRuns?.total ?? 0} 次</span>
+            <button
+              onClick={() => setHistoryTask(null)}
+              aria-label="关闭"
+              className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="max-h-[62vh] overflow-auto">
+            {historyLoading && !historyRuns ? (
+              <div className="flex h-28 items-center justify-center text-[12px] text-muted">加载中…</div>
+            ) : (historyRuns?.list.length ?? 0) === 0 ? (
+              <div className="px-3 py-10 text-center text-[12px] text-muted">该任务还没有执行记录</div>
+            ) : (
+              <table className="w-full text-[11.5px]">
+                <thead className="sticky top-0 z-10 bg-surface">
+                  <tr className="text-[10.5px] text-muted">
+                    <th className="px-4 py-1.5 text-left font-normal">开始时间</th>
+                    <th className="px-2 py-1.5 text-left font-normal">结束时间</th>
+                    <th className="px-2 py-1.5 text-right font-normal">耗时</th>
+                    <th className="px-2 py-1.5 text-left font-normal">状态</th>
+                    <th className="px-4 py-1.5 text-left font-normal">信息</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(historyRuns?.list ?? []).map((r: TaskRunLogInfo) => {
+                    const st = statusMeta(r.status)
+                    return (
+                      <tr key={r.id} className="border-t border-border/40">
+                        <td className="num px-4 py-1.5 text-secondary">{r.startedAt}</td>
+                        <td className="num px-2 py-1.5 text-secondary">{r.finishedAt ?? '—'}</td>
+                        <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(r.durationMs)}</td>
+                        <td className={cn('px-2 py-1.5', st.cls)}>{st.label}</td>
+                        <td className="max-w-[220px] truncate px-4 py-1.5 text-[10.5px] text-muted" title={r.message ?? ''}>
+                          {r.message ?? ''}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+          <div className="border-t border-border/60">
+            <Pager
+              page={historyRuns?.page ?? historyPage}
+              pageSize={historyRuns?.pageSize ?? historyPageSize}
+              total={historyRuns?.total ?? 0}
+              onPage={setHistoryPage}
+              onPageSize={(s) => {
+                setHistoryPageSize(s)
+                setHistoryPage(1)
+              }}
+            />
+          </div>
+        </Modal>
+      )}
 
       {/* 报告正文弹窗 */}
       {viewing && (
