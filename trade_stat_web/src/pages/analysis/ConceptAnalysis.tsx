@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Layers, Loader2, RefreshCw, Repeat, Search, TrendingDown, TrendingUp } from 'lucide-react'
 import { api, type ConceptOverviewItem } from '@/lib/api'
@@ -42,6 +42,8 @@ function fmtCap(v?: number | null): string {
 export default function ConceptAnalysis() {
   const [date, setDate] = useState('')
   const [showRps, setShowRps] = useState(false)
+  /** 首次加载后默认落在最新交易日（用快照视图） */
+  const defaultDateApplied = useRef(false)
   const [search, setSearch] = useState('')
   const [sortMode, setSortMode] = useState<SortMode>('heat')
   const [selected, setSelected] = useState<string | null>(null)
@@ -89,6 +91,20 @@ export default function ConceptAnalysis() {
       setPage(1)
     }
   }, [selectedConcept, selected])
+
+  // 默认选中「最新一个交易日」：首次拿到可用日期后切到快照视图，日期控件同步显示该日期
+  useEffect(() => {
+    if (defaultDateApplied.current) return
+    if (date) {
+      defaultDateApplied.current = true
+      return
+    }
+    const latest = data?.availableDates?.[0] ?? data?.date
+    if (latest) {
+      defaultDateApplied.current = true
+      setDate(latest)
+    }
+  }, [date, data])
 
   const stocksQuery = useQuery({
     queryKey: ['concept-stocks', selectedConcept?.code, stockSort, page],
@@ -152,7 +168,7 @@ export default function ConceptAnalysis() {
         )}
         <button
           onClick={() => refetch()}
-          disabled={isFetching || !!date}
+          disabled={isFetching}
           className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-border px-3 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
         >
           <RefreshCw size={13} className={isFetching ? 'animate-spin' : ''} /> 刷新

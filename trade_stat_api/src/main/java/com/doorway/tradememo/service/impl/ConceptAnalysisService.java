@@ -66,6 +66,23 @@ public class ConceptAnalysisService {
 
     private final Map<String, Cache> cache = new ConcurrentHashMap<>();
 
+    /** 成分股专用缓存：成功结果保留 10 分钟；接口抖动时回退到旧数据 */
+    private final Map<String, StocksCache> stocksCache = new ConcurrentHashMap<>();
+    private static final long STOCKS_TTL_MS = 10 * 60_000L;
+
+    private static class StocksCache {
+        final long at = System.currentTimeMillis();
+        final Map<String, Object> data;
+
+        StocksCache(Map<String, Object> data) {
+            this.data = data;
+        }
+
+        boolean fresh() {
+            return System.currentTimeMillis() - at < STOCKS_TTL_MS;
+        }
+    }
+
     @Autowired
     private ConceptDailyMapper dailyMapper;
 
@@ -320,10 +337,10 @@ public class ConceptAnalysisService {
         }
         int pz = Math.min(Math.max(pageSize, 1), 100);
         int pn = Math.max(page, 1);
-        String key = "stocks|" + code + "|" + sort + "|" + pn + "|" + pz;
-        Cache c = cache.get(key);
-        if (c != null && !c.expired()) {
-            return (Map<String, Object>) c.data;
+        String key = code + "|" + sort + "|" + pn + "|" + pz;
+        StocksCache cached = stocksCache.get(key);
+        if (cached != null && cached.fresh()) {
+            return cached.data;
         }
 
         JSONObject data = clist("b:" + code, pn, pz, fid, "f2,f3,f5,f6,f8,f9,f10,f12,f14,f20,f21");
@@ -361,9 +378,14 @@ public class ConceptAnalysisService {
         out.put("pageSize", pz);
         out.put("total", total);
         out.put("stocks", list);
-        // 空结果不缓存：接口抖动时下一次选中还能重新拉
         if (total > 0 && !list.isEmpty()) {
-            cache.put(key, new Cache(out));
+            stocksCache.put(key, new StocksCache(out));
+            return out;
+        }
+        // 接口抖动/限流：回退到该概念上一次成功的数据
+        if (cached != null) {
+            log.warn("[概念分析] 成分股接口为空，使用缓存数据 code={} page={}", code, pn);
+            return cached.data;
         }
         return out;
     }
