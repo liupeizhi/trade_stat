@@ -10,6 +10,7 @@ import com.doorway.tradememo.mapper.StockAnalysisReportMapper;
 import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.domain.AiSetting;
 import com.doorway.tradememo.mapper.StockPositionMapper;
+import com.doorway.tradememo.quotation.QuotationChainService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -66,6 +67,9 @@ public class StockAnalysisService {
 
     @Autowired
     private StockFundamentalService stockFundamentalService;
+
+    @Autowired
+    private QuotationChainService quotationChainService;
 
     @Value("${ai.base-url:https://api.deepseek.com/v1}")
     private String aiBaseUrl;
@@ -589,16 +593,22 @@ public class StockAnalysisService {
     private List<StockQuotation> loadBars(String code, int days) {
         String end = LocalDate.now().toString();
         String start = LocalDate.now().minusDays(days * 2L + 30).toString();
-        // 库里主要缓存的是不复权（fqt=0）日K，fqt=1 往往只有零星几根；
-        // 优先用行数更多的那个，避免均线/指标只算到两三天。
-        List<StockQuotation> raw0 = stockConditionMapper.getByStartEndFqt(code, start, end, 0);
-        List<StockQuotation> raw1 = stockConditionMapper.getByStartEndFqt(code, start, end, 1);
-        List<StockQuotation> bars;
-        if (raw1.size() > raw0.size()) {
-            bars = raw1;
-        } else {
-            bars = raw0;
+        List<StockQuotation> bars = pickLocalBars(code, start, end);
+
+        // 本地缓存没有（新上市 / 从未取过）或只有零星几根 → 即时按降级链拉取并落库，
+        // 避免 AI 分析页对新股票显示「暂无日K数据」。
+        if (bars.isEmpty() || bars.size() < 20) {
+            try {
+                List<StockQuotation> remote = quotationChainService.getKline(code, start, end, 0);
+                if (!CollectionUtils.isEmpty(remote)) {
+                    List<StockQuotation> merged = pickLocalBars(code, start, end);
+                    bars = merged.size() >= remote.size() ? merged : remote;
+                }
+            } catch (Exception e) {
+                log.warn("[AI分析] 即时拉取日K失败 code={} {}", code, e.getMessage());
+            }
         }
+
         if (CollectionUtils.isEmpty(bars)) {
             return bars;
         }
@@ -606,6 +616,13 @@ public class StockAnalysisService {
             return new ArrayList<>(bars.subList(bars.size() - days, bars.size()));
         }
         return bars;
+    }
+
+    /** 本地日K：库里主要缓存不复权（fqt=0），fqt=1 往往只有零星几根，取行数更多的那个 */
+    private List<StockQuotation> pickLocalBars(String code, String start, String end) {
+        List<StockQuotation> raw0 = stockConditionMapper.getByStartEndFqt(code, start, end, 0);
+        List<StockQuotation> raw1 = stockConditionMapper.getByStartEndFqt(code, start, end, 1);
+        return raw1.size() > raw0.size() ? raw1 : raw0;
     }
 
     private static Map<String, Object> level(double price, String label, String type) {
