@@ -16,14 +16,20 @@ public interface AiTaskLogMapper {
     int insertStart(AiTaskLog log);
 
     @Update("update ai_task_log set status=#{status}, finished_at=now(), duration_ms=#{durationMs},"
-            + " message=#{message}, report_id=#{reportId}, content_chars=#{chars} where id=#{id}")
+            + " message=#{message}, report_id=#{reportId}, content_chars=#{chars},"
+            + " prompt_tokens=#{promptTokens}, completion_tokens=#{completionTokens},"
+            + " total_tokens=#{totalTokens} where id=#{id}")
     int finish(@Param("id") Long id, @Param("status") String status,
                @Param("durationMs") Long durationMs, @Param("message") String message,
-               @Param("reportId") String reportId, @Param("chars") Integer chars);
+               @Param("reportId") String reportId, @Param("chars") Integer chars,
+               @Param("promptTokens") Integer promptTokens,
+               @Param("completionTokens") Integer completionTokens,
+               @Param("totalTokens") Integer totalTokens);
 
     @Select({"<script>",
             "select id, task_type, code, name, term, status, started_at, finished_at, duration_ms,",
-            " message, report_id, content_chars from ai_task_log",
+            " message, report_id, content_chars, prompt_tokens, completion_tokens, total_tokens",
+            " from ai_task_log",
             "<where>",
             "<if test=\"type != null and type != ''\"> and task_type = #{type}</if>",
             "<if test=\"status != null and status != ''\"> and status = #{status}</if>",

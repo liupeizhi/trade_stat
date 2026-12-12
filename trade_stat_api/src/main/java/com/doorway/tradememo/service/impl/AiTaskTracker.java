@@ -78,17 +78,23 @@ public class AiTaskTracker {
         return id;
     }
 
-    public void finish(Long id, boolean success, String message, String reportId, Integer chars) {
+    public void finish(Long id, boolean success, String message, String reportId, Integer chars,
+                       Integer promptTokens, Integer completionTokens, Integer totalTokens) {
         if (id == null) {
             return;
         }
         Active a = active.remove(id);
         long duration = a == null ? 0 : System.currentTimeMillis() - a.startAt;
         try {
-            logMapper.finish(id, success ? "SUCCESS" : "FAILED", duration, trim(message), reportId, chars);
+            logMapper.finish(id, success ? "SUCCESS" : "FAILED", duration, trim(message), reportId, chars,
+                    promptTokens, completionTokens, totalTokens);
         } catch (Exception e) {
             log.warn("[AI任务] 更新执行记录失败 id={} {}", id, e.getMessage());
         }
+    }
+
+    public void finish(Long id, boolean success, String message, String reportId, Integer chars) {
+        finish(id, success, message, reportId, chars, null, null, null);
     }
 
     public List<Map<String, Object>> list() {

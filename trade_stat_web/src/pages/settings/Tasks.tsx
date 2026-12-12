@@ -34,6 +34,12 @@ function fmtDuration(raw?: number | string | null): string {
   return `${Math.floor(sec / 60)} 分 ${Math.round(sec % 60)} 秒`
 }
 
+function fmtTokens(raw?: number | string | null): string {
+  const n = typeof raw === 'string' ? Number(raw) : raw
+  if (n == null || !Number.isFinite(n) || n <= 0) return '—'
+  return n >= 10000 ? `${(n / 1000).toFixed(1)}k` : n.toLocaleString('zh-CN')
+}
+
 function statusMeta(status?: string | null) {
   switch (status) {
     case 'SUCCESS':
@@ -399,6 +405,7 @@ export default function Tasks() {
                   <th className="px-2 py-1.5 text-left font-normal">开始时间</th>
                   <th className="px-2 py-1.5 text-right font-normal">耗时</th>
                   <th className="px-2 py-1.5 text-right font-normal">字数</th>
+                  <th className="px-2 py-1.5 text-right font-normal" title="模型返回的 usage.total_tokens">Tokens</th>
                   <th className="px-3 py-1.5 text-right font-normal">操作</th>
                 </tr>
               </thead>
@@ -429,6 +436,12 @@ export default function Tasks() {
                       <td className="num px-2 py-1.5 text-secondary">{h.startedAt}</td>
                       <td className="num px-2 py-1.5 text-right text-secondary">{fmtDuration(h.durationMs)}</td>
                       <td className="num px-2 py-1.5 text-right text-secondary">{h.chars ?? '—'}</td>
+                      <td
+                        className="num px-2 py-1.5 text-right text-secondary"
+                        title={`输入 ${h.promptTokens ?? '—'} / 输出 ${h.completionTokens ?? '—'} / 合计 ${h.totalTokens ?? '—'}`}
+                      >
+                        {fmtTokens(h.totalTokens)}
+                      </td>
                       <td className="px-3 py-1.5 text-right">
                         <button
                           onClick={() => openContent(h)}

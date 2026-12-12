@@ -19,4 +19,13 @@ public class AiTaskLog {
     private String message;
     private String reportId;
     private Integer contentChars;
+
+    /** 输入 token（模型返回 usage 时记录） */
+    private Integer promptTokens;
+
+    /** 输出 token */
+    private Integer completionTokens;
+
+    /** 总 token */
+    private Integer totalTokens;
 }

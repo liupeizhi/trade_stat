@@ -336,6 +336,9 @@ export interface AiTaskLogInfo {
   message?: string | null
   reportId?: string | null
   chars?: number | string | null
+  promptTokens?: number | string | null
+  completionTokens?: number | string | null
+  totalTokens?: number | string | null
 }
 
 export interface TaskRunLogInfo {

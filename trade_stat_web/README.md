@@ -546,7 +546,10 @@ const sortedRows = useMemo(() => {
   （旧报告已在迁移 SQL 里回填，历史不丢；服务重启时超过 1 小时仍 RUNNING 的记录自动标记为失败）
 - 进行中：`AiTaskTracker` 内存态（个股分析 / 清仓复盘），显示股票与已运行秒数
 - 历史：按 `ai_task_log` 分页查询，可按类型（个股/复盘）和状态（成功/失败/运行中）过滤，
-  展示类型/股票/状态/开始时间/**耗时**/字数；成功且有报告 id 的记录可「查看」正文（Markdown 弹窗）
+  展示类型/股票/状态/开始时间/**耗时**/字数/**Tokens**；成功且有报告 id 的记录可「查看」正文（Markdown 弹窗）
+- **Token 统计**：请求体带 `stream_options: {include_usage: true}`，从流末尾的 `usage` 读取
+  `prompt_tokens / completion_tokens / total_tokens` 落库；表格显示总 token，悬停可看输入/输出拆分。
+  不支持该参数的厂商或历史旧记录会显示「—」
 - 个股分析的报告改由**后端在流结束时保存**（前端不再二次保存），这样任务记录能关联到 reportId；
   `done` 事件会带上 reportId
 - 接口：

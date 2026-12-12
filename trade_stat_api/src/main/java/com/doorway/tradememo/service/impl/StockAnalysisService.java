@@ -353,6 +353,9 @@ public class StockAnalysisService {
         boolean success = false;
         String reportId = null;
         String failMsg = null;
+        Integer promptTokens = null;
+        Integer completionTokens = null;
+        Integer totalTokens = null;
         try {
             corporateActionService.checkDaily(code);
             List<StockQuotation> bars = loadBars(code, KLINE_WINDOW);
@@ -427,6 +430,13 @@ public class StockAnalysisService {
                     if (obj == null) {
                         continue;
                     }
+                    // 最后一个 chunk 带 usage（需要在 choices 为空的分支之前读取）
+                    JSONObject usage = obj.getJSONObject("usage");
+                    if (usage != null) {
+                        promptTokens = usage.getInteger("prompt_tokens");
+                        completionTokens = usage.getInteger("completion_tokens");
+                        totalTokens = usage.getInteger("total_tokens");
+                    }
                     JSONArray choices = obj.getJSONArray("choices");
                     if (choices == null || choices.isEmpty()) {
                         continue;
@@ -483,7 +493,8 @@ public class StockAnalysisService {
             log.error("[AI分析] 失败 code={}", code, e);
             emitQuietly(out, event("error", "message", failMsg));
         } finally {
-            aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length());
+            aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length(),
+                    promptTokens, completionTokens, totalTokens);
         }
     }
 
@@ -541,6 +552,7 @@ public class StockAnalysisService {
         body.put("messages", messages);
         body.put("temperature", 0.5);
         body.put("stream", true);
+        body.put("stream_options", JSON.parseObject("{\"include_usage\":true}"));
         return body.toJSONString();
     }
 

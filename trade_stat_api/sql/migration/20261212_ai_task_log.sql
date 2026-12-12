@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS ai_task_log (
     message VARCHAR(500) DEFAULT NULL,
     report_id VARCHAR(32) DEFAULT NULL COMMENT '成功时对应报告 id',
     content_chars INT DEFAULT NULL,
+    prompt_tokens INT DEFAULT NULL,
+    completion_tokens INT DEFAULT NULL,
+    total_tokens INT DEFAULT NULL,
     PRIMARY KEY (id),
     KEY idx_type_time (task_type, started_at),
     KEY idx_time (started_at)

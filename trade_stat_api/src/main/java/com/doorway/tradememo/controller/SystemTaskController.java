@@ -116,6 +116,9 @@ public class SystemTaskController {
             m.put("message", r.getMessage());
             m.put("reportId", r.getReportId());
             m.put("chars", r.getContentChars());
+            m.put("promptTokens", r.getPromptTokens());
+            m.put("completionTokens", r.getCompletionTokens());
+            m.put("totalTokens", r.getTotalTokens());
             list.add(m);
         }
         return new CommonResponse<>(pagePayload(list, total, p, size));

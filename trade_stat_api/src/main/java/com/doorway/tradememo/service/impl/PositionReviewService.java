@@ -111,6 +111,9 @@ public class PositionReviewService {
         boolean success = false;
         String reportId = null;
         String failMsg = null;
+        Integer promptTokens = null;
+        Integer completionTokens = null;
+        Integer totalTokens = null;
         try {
             StockHistoryPosition h = historyPositionMapper.getByTerm(code, term);
             if (h == null) {
@@ -205,6 +208,12 @@ public class PositionReviewService {
                         if (obj == null) {
                             continue;
                         }
+                        JSONObject usage = obj.getJSONObject("usage");
+                        if (usage != null) {
+                            promptTokens = usage.getInteger("prompt_tokens");
+                            completionTokens = usage.getInteger("completion_tokens");
+                            totalTokens = usage.getInteger("total_tokens");
+                        }
                         JSONArray choices = obj.getJSONArray("choices");
                         if (choices == null || choices.isEmpty()) {
                             continue;
@@ -252,7 +261,8 @@ public class PositionReviewService {
             log.error("[清仓复盘] 失败 code={} term={}", code, term, e);
             emitQuietly(out, event("error", "message", failMsg));
         } finally {
-            aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length());
+            aiTaskTracker.finish(taskId, success, failMsg, reportId, content.length(),
+                    promptTokens, completionTokens, totalTokens);
         }
     }
 
@@ -556,6 +566,7 @@ public class PositionReviewService {
         body.put("messages", messages);
         body.put("temperature", 0.4);
         body.put("stream", true);
+        body.put("stream_options", JSON.parseObject("{\"include_usage\":true}"));
         return body.toJSONString();
     }
 
