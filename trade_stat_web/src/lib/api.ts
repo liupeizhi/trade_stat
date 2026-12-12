@@ -374,6 +374,55 @@ export interface SystemTasksPayload {
   activeAi: ActiveAiTask[]
 }
 
+export interface ConceptOverviewItem {
+  code: string
+  name: string
+  pct: number
+  amount: number
+  mainInflow: number
+  upCount: number
+  downCount: number
+  flatCount: number
+  count: number
+  upRate: number
+  leaderName?: string | null
+  leaderCode?: string | null
+  leaderPct: number
+  heatScore: number
+  riskScore: number
+  leaderScore: number
+}
+
+export interface ConceptOverview {
+  time: string
+  total: number
+  breadth: { up: number; down: number; flat: number }
+  concepts: ConceptOverviewItem[]
+}
+
+export interface ConceptStock {
+  code: string
+  name: string
+  price: number
+  pct: number
+  volume: number
+  amount: number
+  turnoverRate: number
+  pe: number
+  volRatio: number
+  marketCap: number
+  floatCap: number
+}
+
+export interface ConceptStocksResult {
+  code: string
+  sort: string
+  page: number
+  pageSize: number
+  total: number
+  stocks: ConceptStock[]
+}
+
 export interface LimitLadderStock {
   code: string
   name?: string | null
@@ -890,6 +939,13 @@ export const api = {
     request<{ type: string; id: string; content: string }>(
       `system/ai_tasks/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
     ),
+
+  // 概念分析
+  conceptOverview: () => request<ConceptOverview>('concept_analysis/overview'),
+  conceptStocks: (code: string, sort: 'pct' | 'amount' | 'turnover' = 'pct', page = 1, pageSize = 30) => {
+    const q = new URLSearchParams({ code, sort, page: String(page), pageSize: String(pageSize) })
+    return request<ConceptStocksResult>(`concept_analysis/stocks?${q.toString()}`)
+  },
 
   // 连板梯队
   limitLadder: (date?: string | null, direction: 'up' | 'down' = 'up') => {

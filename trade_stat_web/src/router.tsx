@@ -11,6 +11,7 @@ const ProfitAnalysis = lazy(() => import('@/pages/analysis/ProfitAnalysis'))
 const StockAnalysis = lazy(() => import('@/pages/analysis/StockAnalysis'))
 const AiAnalysis = lazy(() => import('@/pages/analysis/AiAnalysis'))
 const LimitLadderPage = lazy(() => import('@/pages/analysis/LimitLadder'))
+const ConceptAnalysisPage = lazy(() => import('@/pages/analysis/ConceptAnalysis'))
 const Current = lazy(() => import('@/pages/position/Current'))
 const History = lazy(() => import('@/pages/position/History'))
 const ProfitCalendar = lazy(() => import('@/pages/position/ProfitCalendar'))
@@ -44,6 +45,7 @@ export const router = createBrowserRouter([
       { path: 'analysis/stock', element: withSuspense(<StockAnalysis />) },
       { path: 'analysis/ai', element: withSuspense(<AiAnalysis />) },
       { path: 'analysis/limit-ladder', element: withSuspense(<LimitLadderPage />) },
+      { path: 'analysis/concept', element: withSuspense(<ConceptAnalysisPage />) },
       { path: 'position/current', element: withSuspense(<Current />) },
       { path: 'position/history', element: withSuspense(<History />) },
       { path: 'position/calendar', element: withSuspense(<ProfitCalendar />) },

@@ -6,6 +6,7 @@ import {
   Search,
   Sparkles,
   Flame,
+  Layers,
   LineChart,
   Upload,
   Wallet,
@@ -40,6 +41,7 @@ const NAV = [
       { to: '/analysis/stock', label: '个股分析', icon: Search },
       { to: '/analysis/ai', label: 'AI 分析', icon: Sparkles },
       { to: '/analysis/limit-ladder', label: '连板梯队', icon: Flame },
+      { to: '/analysis/concept', label: '概念分析', icon: Layers },
     ],
   },
   {
