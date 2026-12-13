@@ -382,6 +382,57 @@ export interface MarketIndex {
   amount: number
 }
 
+export interface MarketStockRow {
+  code: string
+  name: string
+  close?: number | null
+  pct?: number | null
+  amount?: number | null
+  turnoverRate?: number | null
+}
+
+export interface MarketRankItem {
+  code: string
+  name: string
+  count?: number | null
+  avgPct?: number | null
+  amount?: number | null
+  leader?: { code?: string | null; name?: string | null; pct?: number | null } | null
+}
+
+export interface MarketRadarItem {
+  key: string
+  label: string
+  value: number
+}
+
+export interface MarketEmotionTermConfig {
+  key: string
+  label: string
+  weight: number
+  low: number
+  high: number
+}
+
+export interface MarketEmotionDimConfig {
+  label: string
+  weight: number
+  terms: MarketEmotionTermConfig[]
+}
+
+export interface MarketEmotionConfig {
+  dimensions: Record<string, MarketEmotionDimConfig>
+  thresholds: { strong: number; warm: number; neutral: number; cold: number }
+}
+
+export interface MarketEmotionDimension {
+  key: string
+  label: string
+  value: number
+  weight: number
+  terms: Array<MarketEmotionTermConfig & { raw?: number | null; score?: number | null }>
+}
+
 export interface MarketDashboardData {
   date: string
   time?: string
@@ -390,25 +441,71 @@ export interface MarketDashboardData {
   availableDates?: string[]
   indices?: MarketIndex[]
   breadth?: {
+    total: number
     up: number
     down: number
     flat: number
-    count: number
     upPct: number
+    downPct: number
+    avgPct: number
+    medianPct: number
     strongUp: number
     strongDown: number
-    distribution: Array<{ label: string; count: number }>
   }
+  distribution?: Array<{ label: string; count: number }>
+  amount?: { total: number; avg: number }
   limit?: {
     up: number
     down: number
     broken: number
     maxBoards: number
-    tiers: Array<{ boards: number; label: string; count: number }>
+    sealRate: number
+    tiers: Array<{
+      boards: number
+      label: string
+      count: number
+      stocks?: Array<{ code: string; name: string; pct: number | null; sealFund: number | null }>
+    }>
+    upCodes?: string[]
+    downCodes?: string[]
+    total?: number
   }
-  amount?: { total: number; avg: number }
-  conceptDay?: string | null
-  concepts?: Array<{ code: string; name: string; pct: number | null; amount: number | null }>
+  trend?: {
+    ready: boolean
+    counted: number
+    full?: number
+    thin?: number
+    aboveMa5: number
+    aboveMa20: number
+    aboveMa60: number
+    aboveMa5Pct: number
+    aboveMa20Pct: number
+    aboveMa60Pct: number
+    newHigh: number
+    newLow: number
+  }
+  activity?: {
+    avgTurnover: number | null
+    highTurnover: number
+    avgVolRatio: number | null
+    highVolPct: number
+    counted: number
+  }
+  emotion?: {
+    score: number
+    label: string
+    radar: MarketRadarItem[]
+    dimensions?: MarketEmotionDimension[]
+  }
+  emotionMetrics?: Record<string, number>
+  radar?: MarketRadarItem[]
+  conceptRank?: { day?: string; leading: MarketRankItem[]; lagging: MarketRankItem[] }
+  industryRank?: { leading: MarketRankItem[]; lagging: MarketRankItem[] }
+  topGainers?: MarketStockRow[]
+  topLosers?: MarketStockRow[]
+  turnoverLeaders?: MarketStockRow[]
+  activeLeaders?: MarketStockRow[]
+  monitor?: Array<MarketStockRow & { price?: number | null; tag?: string | null }>
 }
 
 export interface DashboardLayoutItem {
@@ -1060,6 +1157,16 @@ export const api = {
     request<boolean>('market_dashboard/layout', { method: 'POST', body: JSON.stringify({ layout }) }),
   resetMarketDashboardLayout: () =>
     request<boolean>('market_dashboard/layout/reset', { method: 'POST' }),
+  marketDashboardEmotionConfig: () => request<MarketEmotionConfig>('market_dashboard/emotion_config'),
+  saveMarketDashboardEmotionConfig: (config: MarketEmotionConfig) =>
+    request<MarketDashboardData['emotion']>('market_dashboard/emotion_config', {
+      method: 'POST',
+      body: JSON.stringify({ config }),
+    }),
+  marketDashboardIndustryStocks: (code: string) =>
+    request<Array<MarketStockRow & { price?: number | null }>>(
+      `market_dashboard/industry_stocks?code=${encodeURIComponent(code)}`,
+    ),
 
   // 数据源管理
   dataSources: () => request<DataSourceInfo[]>('data_sources'),

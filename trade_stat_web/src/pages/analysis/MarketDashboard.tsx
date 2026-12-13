@@ -1,26 +1,65 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, LayoutDashboard, RefreshCw, Settings2, X } from 'lucide-react'
-import { api, type DashboardLayoutItem, type MarketDashboardData } from '@/lib/api'
+import {
+  ChevronDown,
+  ChevronUp,
+  Flame,
+  LayoutDashboard,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  X,
+} from 'lucide-react'
+import {
+  api,
+  type DashboardLayoutItem,
+  type MarketDashboardData,
+  type MarketEmotionConfig,
+  type MarketRankItem,
+  type MarketStockRow,
+} from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
 import { Card } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { PageLoading } from '@/components/PageLoading'
+import { StockChartModal } from '@/components/StockChartModal'
 
 const WIDGETS: Array<{ i: string; label: string; defaultW: number }> = [
   { i: 'indices', label: '指数行情', defaultW: 12 },
   { i: 'kpi', label: '大盘指标', defaultW: 12 },
-  { i: 'breadth', label: '涨跌分布', defaultW: 6 },
-  { i: 'limit', label: '涨跌停 / 连板', defaultW: 6 },
-  { i: 'concept', label: '概念热度', defaultW: 12 },
+  { i: 'distribution', label: '涨跌分布 / 广度', defaultW: 3 },
+  { i: 'radar', label: '情绪雷达', defaultW: 3 },
+  { i: 'trend', label: '趋势强度 / 实用监控', defaultW: 3 },
+  { i: 'ladder', label: '涨停梯队', defaultW: 3 },
+  { i: 'concept-rank', label: '概念热度', defaultW: 4 },
+  { i: 'industry-rank', label: '行业热度', defaultW: 4 },
+  { i: 'monitor', label: '自选 / 持仓异动', defaultW: 4 },
+  { i: 'gainers', label: '涨幅榜', defaultW: 2 },
+  { i: 'losers', label: '跌幅榜', defaultW: 2 },
+  { i: 'turnover', label: '成交额榜', defaultW: 2 },
+  { i: 'activity', label: '活跃换手', defaultW: 2 },
 ]
 
+const DEFAULT_LAYOUT: DashboardLayoutItem[] = WIDGETS.map((w) => ({ i: w.i, w: w.defaultW }))
+
 const W_CLASS: Record<number, string> = {
+  2: 'md:col-span-2',
+  3: 'md:col-span-3',
   4: 'md:col-span-4',
   6: 'md:col-span-6',
   8: 'md:col-span-8',
   12: 'md:col-span-12',
+}
+
+const WIDTH_LABELS: Record<number, string> = {
+  2: '1/6',
+  3: '1/4',
+  4: '1/3',
+  6: '1/2',
+  8: '2/3',
+  12: '整行',
 }
 
 function localDay(offsetDays: number): string {
@@ -42,13 +81,40 @@ function fmtPct(v?: number | null): string {
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
 }
 
-/** 市场看板：指数 / 涨跌分布 / 涨跌停与连板 / 成交额 / 概念热度，布局可自定义 */
+function scoreColor(score: number): string {
+  if (score >= 70) return '#ef4444'
+  if (score >= 55) return '#f59e0b'
+  if (score >= 45) return '#eab308'
+  if (score >= 30) return '#38bdf8'
+  return '#22c55e'
+}
+
+function pctTone(v?: number | null): string {
+  if (v == null || !Number.isFinite(v) || v === 0) return 'text-muted'
+  return v > 0 ? 'text-bull' : 'text-bear'
+}
+
+/** 板块标签：沪市 / 深市 / 创业板 / 科创板 / 北交所 */
+function boardTag(code?: string | null): { label: string; cls: string } | null {
+  if (!code) return null
+  if (code.startsWith('688') || code.startsWith('689')) return { label: '科', cls: 'border-amber-400/40 text-amber-500' }
+  if (code.startsWith('300') || code.startsWith('301')) return { label: '创', cls: 'border-sky-400/40 text-sky-500' }
+  if (code.startsWith('8') || code.startsWith('4') || code.startsWith('92')) return { label: '北', cls: 'border-purple-400/40 text-purple-500' }
+  if (code.startsWith('6')) return { label: '沪', cls: 'border-red-400/40 text-red-400' }
+  return { label: '深', cls: 'border-emerald-400/40 text-emerald-500' }
+}
+
+/** 市场看板：指数 / 涨跌分布 / 情绪雷达 / 趋势 / 涨跌停 / 概念行业热度 / 四榜单 / 自选持仓异动 */
 export default function MarketDashboard() {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const [date, setDate] = useState('')
   const [dateReady, setDateReady] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<DashboardLayoutItem[]>([])
+  const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
+  const [industry, setIndustry] = useState<{ code: string; name: string } | null>(null)
+  const [emotionOpen, setEmotionOpen] = useState(false)
 
   const datesQuery = useQuery({
     queryKey: ['market-dashboard-dates'],
@@ -79,10 +145,8 @@ export default function MarketDashboard() {
 
   const layout = useMemo(() => {
     const saved = layoutQuery.data
-    if (saved && saved.length) {
-      return saved
-    }
-    return WIDGETS.map((w) => ({ i: w.i, w: w.defaultW }))
+    if (saved && saved.length) return saved
+    return DEFAULT_LAYOUT
   }, [layoutQuery.data])
 
   const refreshData = async () => {
@@ -94,13 +158,11 @@ export default function MarketDashboard() {
       const fresh = await api.marketDashboard(null, true)
       qc.setQueryData(['market-dashboard', date], fresh)
       qc.invalidateQueries({ queryKey: ['market-dashboard-dates'] })
+      toast('已重新计算今日市场看板', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : '刷新失败', 'error')
     }
   }
-
-  const maxSelectable = localDay(0)
-  const minSelectable = localDay(-180)
 
   const openEditor = () => {
     setDraft(layout.map((x) => ({ ...x })))
@@ -118,12 +180,84 @@ export default function MarketDashboard() {
     }
   }
 
+  const industriesQuery = useQuery({
+    queryKey: ['market-dashboard-industry', industry?.code],
+    queryFn: () => api.marketDashboardIndustryStocks(industry!.code),
+    enabled: !!industry,
+    staleTime: 30_000,
+  })
+
+  const openStock = (code?: string | null, name?: string | null) => {
+    if (code) setChart({ code, name: name ?? undefined })
+  }
+
+  const renderWidget = (id: string) => {
+    if (!data) return null
+    switch (id) {
+      case 'indices':
+        return <IndexWidget data={data} />
+      case 'kpi':
+        return <KpiWidget data={data} />
+      case 'distribution':
+        return <DistributionWidget data={data} />
+      case 'radar':
+        return <RadarWidget data={data} onConfig={() => setEmotionOpen(true)} />
+      case 'trend':
+        return <TrendWidget data={data} />
+      case 'ladder':
+        return <LadderWidget data={data} />
+      case 'concept-rank':
+        return (
+          <RankWidget
+            title="概念热度"
+            rank={data.conceptRank}
+            extra={data.conceptRank?.day}
+            onStock={openStock}
+            onGroup={(item) => navigate(`/analysis/concept?code=${encodeURIComponent(item.code)}`)}
+          />
+        )
+      case 'industry-rank':
+        return (
+          <RankWidget
+            title="行业热度"
+            rank={data.industryRank}
+            onStock={openStock}
+            onGroup={(item) => setIndustry({ code: item.code, name: item.name })}
+          />
+        )
+      case 'monitor':
+        return <MonitorWidget data={data} onStock={openStock} />
+      case 'gainers':
+        return <StockList title="涨幅榜" rows={data.topGainers} mode="pct" onStock={openStock} />
+      case 'losers':
+        return <StockList title="跌幅榜" rows={data.topLosers} mode="pct" onStock={openStock} />
+      case 'turnover':
+        return <StockList title="成交额榜" rows={data.turnoverLeaders} mode="amount" onStock={openStock} />
+      case 'activity':
+        return <StockList title="活跃换手" rows={data.activeLeaders} mode="turnover" onStock={openStock} />
+      default:
+        return null
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-3">
         <div className="mr-auto">
           <h1 className="flex items-center gap-2 text-lg font-semibold">
             <LayoutDashboard size={18} className="text-accent" /> 市场看板
+            {data?.emotion && (
+              <span
+                className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                style={{
+                  color: scoreColor(data.emotion.score),
+                  borderColor: `${scoreColor(data.emotion.score)}66`,
+                  background: `${scoreColor(data.emotion.score)}14`,
+                }}
+              >
+                {data.emotion.label} · {data.emotion.score}
+              </span>
+            )}
           </h1>
           <div className="mt-0.5 text-[12px] text-muted">
             {data?.date ?? '—'} {data?.time ? `· ${data.time}` : ''} · 默认最新交易日 · 已存{' '}
@@ -133,8 +267,8 @@ export default function MarketDashboard() {
         <input
           type="date"
           value={date}
-          min={minSelectable}
-          max={maxSelectable}
+          min={localDay(-180)}
+          max={localDay(0)}
           onChange={(e) => setDate(e.target.value)}
           className="num h-8 rounded-input border border-border bg-surface px-2 text-[12px] text-secondary outline-none focus:border-accent"
         />
@@ -178,23 +312,91 @@ export default function MarketDashboard() {
       ) : data ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
           {layout.map((item) => {
-            const cls = W_CLASS[item.w] ?? 'md:col-span-12'
-            if (item.i === 'indices') return <IndexWidget key={item.i} className={cls} data={data} />
-            if (item.i === 'kpi') return <KpiWidget key={item.i} className={cls} data={data} />
-            if (item.i === 'breadth') return <BreadthWidget key={item.i} className={cls} data={data} />
-            if (item.i === 'limit') return <LimitWidget key={item.i} className={cls} data={data} />
-            if (item.i === 'concept') return <ConceptWidget key={item.i} className={cls} data={data} />
-            return null
+            const node = renderWidget(item.i)
+            if (!node) return null
+            return (
+              <div key={item.i} className={cn('min-w-0', W_CLASS[item.w] ?? 'md:col-span-12')}>
+                {node}
+              </div>
+            )
           })}
         </div>
       ) : null}
+
+      {chart && <StockChartModal code={chart.code} name={chart.name} onClose={() => setChart(null)} />}
+
+      {emotionOpen && <EmotionConfigDialog onClose={() => setEmotionOpen(false)} />}
+
+      {industry && (
+        <Modal
+          onClose={() => setIndustry(null)}
+          ariaLabel={industry.name}
+          overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          panelClassName="w-[720px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
+        >
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <Flame size={14} className="text-accent" />
+            <span className="text-sm font-medium">{industry.name} · 成分股</span>
+            <button
+              onClick={() => setIndustry(null)}
+              aria-label="关闭"
+              className="ml-auto rounded p-1 text-muted hover:bg-elevated hover:text-foreground"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="max-h-[65vh] overflow-y-auto p-3">
+            {industriesQuery.isLoading ? (
+              <PageLoading />
+            ) : (industriesQuery.data?.length ?? 0) === 0 ? (
+              <div className="py-8 text-center text-[12px] text-muted">
+                暂无成分数据（可在任务管理执行「行业成分同步」）
+              </div>
+            ) : (
+              <table className="w-full text-[12px]">
+                <thead className="text-[11px] text-muted">
+                  <tr className="border-b border-border/60">
+                    <th className="py-1.5 text-left font-normal">名称</th>
+                    <th className="py-1.5 text-right font-normal">现价</th>
+                    <th className="py-1.5 text-right font-normal">涨跌幅</th>
+                    <th className="py-1.5 text-right font-normal">换手</th>
+                    <th className="py-1.5 text-right font-normal">成交额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {industriesQuery.data!.map((s) => (
+                    <tr
+                      key={s.code}
+                      onClick={() => openStock(s.code, s.name)}
+                      className="cursor-pointer border-b border-border/30 last:border-b-0 hover:bg-elevated/40"
+                    >
+                      <td className="py-1.5">
+                        <span className="flex items-center gap-1.5">
+                          <span>{s.name}</span>
+                          <span className="num text-[10px] text-muted">{s.code}</span>
+                        </span>
+                      </td>
+                      <td className="num py-1.5 text-right">{s.price == null ? '—' : s.price.toFixed(2)}</td>
+                      <td className={cn('num py-1.5 text-right', pctTone(s.pct))}>{fmtPct(s.pct)}</td>
+                      <td className="num py-1.5 text-right text-secondary">
+                        {s.turnoverRate == null ? '—' : `${s.turnoverRate.toFixed(1)}%`}
+                      </td>
+                      <td className="num py-1.5 text-right text-secondary">{fmtAmount(s.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {editing && (
         <Modal
           onClose={() => setEditing(false)}
           ariaLabel="自定义布局"
           overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-          panelClassName="w-[520px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
+          panelClassName="w-[560px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
         >
           <div className="flex items-center gap-2 border-b border-border px-4 py-3">
             <Settings2 size={14} className="text-accent" />
@@ -207,25 +409,23 @@ export default function MarketDashboard() {
               <X size={16} />
             </button>
           </div>
-          <div className="max-h-[60vh] overflow-y-auto p-3">
+          <div className="max-h-[62vh] overflow-y-auto p-3">
             {draft.map((item, idx) => {
               const meta = WIDGETS.find((w) => w.i === item.i)
               return (
-                <div key={item.i} className="mb-2 flex flex-wrap items-center gap-2 rounded-input border border-border/60 px-2.5 py-2">
-                  <span className="min-w-[100px] flex-1 text-[12.5px]">{meta?.label ?? item.i}</span>
+                <div key={item.i} className="mb-2 flex flex-wrap items-center gap-1.5 rounded-input border border-border/60 px-2.5 py-2">
+                  <span className="min-w-[92px] flex-1 text-[12.5px]">{meta?.label ?? item.i}</span>
                   <div className="flex items-center rounded-btn border border-border p-0.5">
-                    {[4, 6, 8, 12].map((w) => (
+                    {[2, 3, 4, 6, 8, 12].map((w) => (
                       <button
                         key={w}
-                        onClick={() =>
-                          setDraft((d) => d.map((x, i) => (i === idx ? { ...x, w } : x)))
-                        }
+                        onClick={() => setDraft((d) => d.map((x, i) => (i === idx ? { ...x, w } : x)))}
                         className={cn(
                           'rounded-[4px] px-1.5 py-0.5 text-[10.5px] transition-colors',
                           item.w === w ? 'bg-accent/15 text-accent' : 'text-muted hover:text-foreground',
                         )}
                       >
-                        {w === 12 ? '整行' : w === 6 ? '半行' : `${w}列`}
+                        {WIDTH_LABELS[w]}
                       </button>
                     ))}
                   </div>
@@ -315,36 +515,54 @@ function move<T>(list: T[], idx: number, delta: number): T[] {
   return next
 }
 
-function WidgetShell({ className, title, extra, children }: { className: string; title: string; extra?: React.ReactNode; children: React.ReactNode }) {
+function WidgetShell({
+  title,
+  extra,
+  tone,
+  children,
+}: {
+  title: string
+  extra?: React.ReactNode
+  tone?: string
+  children: React.ReactNode
+}) {
   return (
-    <Card className={cn('p-0', className)}>
+    <Card className="h-full border-border p-0" style={tone ? { borderColor: tone } : undefined}>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <span className="text-[12.5px] font-medium">{title}</span>
-        {extra && <span className="ml-auto text-[11px] text-muted">{extra}</span>}
+        {extra != null && <span className="ml-auto truncate text-[11px] text-muted">{extra}</span>}
       </div>
       <div className="p-3">{children}</div>
     </Card>
   )
 }
 
-function IndexWidget({ className, data }: { className: string; data: MarketDashboardData }) {
+function MiniMetric({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
+  return (
+    <div className="rounded-input bg-elevated/40 px-2 py-1.5">
+      <div className="text-[10px] text-muted">{label}</div>
+      <div className={cn('num mt-0.5 text-[13px] font-semibold leading-none', tone ?? 'text-foreground')}>{value}</div>
+    </div>
+  )
+}
+
+function IndexWidget({ data }: { data: MarketDashboardData }) {
   const list = data.indices ?? []
   return (
-    <Card className={cn('p-0', className)}>
+    <Card className="p-0">
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-card bg-border md:grid-cols-4">
         {list.map((it) => (
           <div key={it.code} className="bg-surface px-3 py-2.5">
             <div className="flex items-baseline gap-2">
               <span className="text-[12px] text-secondary">{it.name}</span>
-              <span className={cn('num ml-auto text-[15px] font-semibold', it.pct > 0 ? 'text-bull' : it.pct < 0 ? 'text-bear' : 'text-foreground')}>
-                {it.price?.toFixed(2)}
-              </span>
+              <span className="num ml-auto text-[10px] text-muted">{it.code}</span>
             </div>
-            <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-muted">
-              <span className={cn('num', it.pct > 0 ? 'text-bull' : it.pct < 0 ? 'text-bear' : 'text-muted')}>
-                {fmtPct(it.pct)}
-              </span>
-              <span className="num">成交 {fmtAmount(it.amount)}</span>
+            <div className="mt-0.5 flex items-baseline justify-between">
+              <span className={cn('num text-[17px] font-semibold', pctTone(it.pct))}>{it.price?.toFixed(2)}</span>
+              <span className={cn('num text-[12px]', pctTone(it.pct))}>{fmtPct(it.pct)}</span>
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-muted">
+              成交 <span className="num">{fmtAmount(it.amount)}</span>
             </div>
           </div>
         ))}
@@ -353,9 +571,16 @@ function IndexWidget({ className, data }: { className: string; data: MarketDashb
   )
 }
 
-function KpiWidget({ className, data }: { className: string; data: MarketDashboardData }) {
+function KpiWidget({ data }: { data: MarketDashboardData }) {
   const b = data.breadth
   const l = data.limit
+  const a = data.activity
+  const topTier = l?.tiers?.find((t) => t.boards === l?.maxBoards)
+  const topNames = (topTier?.stocks ?? [])
+    .slice(0, 3)
+    .map((s) => s.name)
+    .filter(Boolean)
+    .join(' · ')
   const items = [
     {
       label: '个股涨 / 平 / 跌',
@@ -368,7 +593,7 @@ function KpiWidget({ className, data }: { className: string; data: MarketDashboa
           <span className="text-bear">{b?.down ?? '—'}</span>
         </>
       ),
-      sub: `上涨率 ${b?.upPct ?? 0}%`,
+      sub: `上涨率 ${b?.upPct ?? 0}% · 平均 ${fmtPct(b?.avgPct)}`,
     },
     {
       label: '强势 / 弱势',
@@ -390,19 +615,32 @@ function KpiWidget({ className, data }: { className: string; data: MarketDashboa
           <span className="text-bear">{l?.down ?? 0}</span>
         </>
       ),
-      sub: `炸板 ${l?.broken ?? 0}`,
+      sub: `炸板 ${l?.broken ?? 0} · 封板率 ${l?.sealRate ?? 0}%`,
     },
-    { label: '最高连板', value: `${l?.maxBoards ?? 0} 板`, sub: `梯队 ${l?.tiers?.length ?? 0}` },
-    { label: '两市成交额', value: fmtAmount(data.amount?.total), sub: `均额 ${fmtAmount(data.amount?.avg)}` },
+    {
+      label: '最高连板',
+      value: `${l?.maxBoards ?? 0} 板`,
+      sub: topNames || `梯队 ${l?.tiers?.length ?? 0}`,
+    },
+    {
+      label: '两市成交额',
+      value: fmtAmount(data.amount?.total),
+      sub: `均额 ${fmtAmount(data.amount?.avg)}`,
+    },
+    {
+      label: '换手 / 量比',
+      value: `${a?.avgTurnover == null ? '—' : `${a.avgTurnover}%`} / ${a?.avgVolRatio == null ? '—' : a.avgVolRatio}`,
+      sub: `高换手 ${a?.highTurnover ?? 0} · 放量占比 ${a?.highVolPct ?? 0}%`,
+    },
   ]
   return (
-    <Card className={cn('p-3', className)}>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-5">
+    <Card className="p-3">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-3 xl:grid-cols-6">
         {items.map((it) => (
-          <div key={it.label}>
+          <div key={it.label} className="min-w-0">
             <div className="text-[10.5px] text-muted">{it.label}</div>
             <div className="num mt-0.5 text-[16px] font-semibold leading-none">{it.value}</div>
-            <div className="mt-0.5 text-[10px] text-muted">{it.sub}</div>
+            <div className="mt-0.5 truncate text-[10px] text-muted">{it.sub}</div>
           </div>
         ))}
       </div>
@@ -410,56 +648,228 @@ function KpiWidget({ className, data }: { className: string; data: MarketDashboa
   )
 }
 
-function BreadthWidget({ className, data }: { className: string; data: MarketDashboardData }) {
-  const dist = data.breadth?.distribution ?? []
-  const max = Math.max(1, ...dist.map((d) => d.count))
+function DistributionWidget({ data }: { data: MarketDashboardData }) {
+  const rows = data.distribution ?? []
+  const max = Math.max(1, ...rows.map((d) => d.count))
+  const b = data.breadth
+  const total = Math.max(b?.total ?? 0, 1)
+  const upW = ((b?.up ?? 0) / total) * 100
+  const downW = ((b?.down ?? 0) / total) * 100
+  const flatW = Math.max(0, 100 - upW - downW)
   return (
-    <WidgetShell className={className} title="涨跌分布" extra={`${data.breadth?.count ?? 0} 只`}>
-      <div className="flex h-full flex-col justify-center gap-1.5">
-        {dist.map((d) => {
-          const negative = d.label.startsWith('-') || d.label.startsWith('≤')
-          const zero = d.label === '0'
-          return (
-            <div key={d.label} className="flex items-center gap-2 text-[11px]">
-              <span className="num w-[52px] shrink-0 text-right text-muted">{d.label}</span>
-              <div className="h-3 flex-1 overflow-hidden rounded-sm bg-elevated/40">
-                <div
-                  className={cn('h-full', zero ? 'bg-muted/40' : negative ? 'bg-bear/70' : 'bg-bull/70')}
-                  style={{ width: `${(d.count / max) * 100}%` }}
-                />
-              </div>
-              <span className="num w-10 shrink-0 text-right text-secondary">{d.count}</span>
-            </div>
-          )
-        })}
+    <WidgetShell title="涨跌分布 / 广度" extra={`${b?.total ?? 0} 只`}>
+      <div className="flex h-28 items-end gap-1">
+        {rows.map((r, i) => (
+          <div key={r.label} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+            <div className="num text-[9px] text-muted">{r.count || ''}</div>
+            <div
+              className={cn('w-2.5 rounded-full', i >= 4 ? 'bg-gradient-to-t from-bull/40 to-bull/90' : 'bg-gradient-to-t from-bear/40 to-bear/90')}
+              style={{ height: `${Math.max(4, (r.count / max) * 82)}%` }}
+              title={`${r.label}: ${r.count} 只`}
+            />
+            <div className="truncate text-[9px] text-muted">{r.label}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-elevated">
+        <div className="bg-bear/85" style={{ width: `${downW}%` }} />
+        <div className="bg-muted/45" style={{ width: `${flatW}%` }} />
+        <div className="bg-bull/85" style={{ width: `${upW}%` }} />
+      </div>
+      <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-[11px]">
+        <div className="rounded bg-bear/10 px-2 py-1 text-bear">
+          跌 <span className="num">{b?.down ?? 0}</span>
+        </div>
+        <div className="rounded bg-elevated/70 px-2 py-1 text-muted">
+          平 <span className="num">{b?.flat ?? 0}</span>
+        </div>
+        <div className="rounded bg-bull/10 px-2 py-1 text-bull">
+          涨 <span className="num">{b?.up ?? 0}</span>
+        </div>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <MiniMetric label="平均涨跌" value={fmtPct(b?.avgPct)} tone={pctTone(b?.avgPct)} />
+        <MiniMetric label="中位涨跌" value={fmtPct(b?.medianPct)} tone={pctTone(b?.medianPct)} />
       </div>
     </WidgetShell>
   )
 }
 
-function LimitWidget({ className, data }: { className: string; data: MarketDashboardData }) {
-  const tiers = data.limit?.tiers ?? []
-  const max = Math.max(1, ...tiers.map((t) => t.count))
+function RadarWidget({ data, onConfig }: { data: MarketDashboardData; onConfig: () => void }) {
+  const radar = data.radar ?? data.emotion?.radar ?? []
+  const score = data.emotion?.score ?? 50
+  const label = data.emotion?.label ?? ''
+  const color = scoreColor(score)
+  if (!radar.length) {
+    return (
+      <WidgetShell title="情绪雷达" extra="情绪评分 —">
+        <div className="flex h-48 items-center justify-center text-[12px] text-muted">暂无雷达数据</div>
+      </WidgetShell>
+    )
+  }
+  const size = 240
+  const cx = size / 2
+  const cy = size / 2
+  const maxR = 78
+  const points = radar.map((r, i) => {
+    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / radar.length
+    const radius = (maxR * Math.max(0, Math.min(100, r.value))) / 100
+    return {
+      ...r,
+      x: cx + Math.cos(angle) * radius,
+      y: cy + Math.sin(angle) * radius,
+      lx: cx + Math.cos(angle) * (maxR + 27),
+      ly: cy + Math.sin(angle) * (maxR + 27),
+      gx: cx + Math.cos(angle) * maxR,
+      gy: cy + Math.sin(angle) * maxR,
+    }
+  })
+  const polygon = points.map((p) => `${p.x},${p.y}`).join(' ')
+  const grid = [1, 0.66, 0.33].map((level) => ({
+    level,
+    points: radar
+      .map((_, i) => {
+        const angle = -Math.PI / 2 + (i * 2 * Math.PI) / radar.length
+        return `${cx + Math.cos(angle) * maxR * level},${cy + Math.sin(angle) * maxR * level}`
+      })
+      .join(' '),
+  }))
   return (
     <WidgetShell
-      className={className}
-      title="涨跌停 / 连板梯队"
-      extra={`涨停 ${data.limit?.up ?? 0} · 炸板 ${data.limit?.broken ?? 0} · 跌停 ${data.limit?.down ?? 0}`}
+      title="情绪雷达"
+      tone={`${color}66`}
+      extra={
+        <span className="flex items-center gap-1.5">
+          <span>
+            情绪评分 {score} · {label}
+          </span>
+          <button
+            onClick={onConfig}
+            title="配置情绪评分的计算方式"
+            className="rounded p-0.5 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+          >
+            <Settings2 size={12} />
+          </button>
+        </span>
+      }
     >
-      {tiers.length === 0 ? (
-        <div className="flex h-32 items-center justify-center text-[12px] text-muted">暂无连板数据</div>
+      <div className="flex justify-center">
+        <svg viewBox={`0 0 ${size} ${size}`} className="h-56 w-full">
+          {grid.map((g, idx) => (
+            <polygon
+              key={g.level}
+              points={g.points}
+              fill={idx % 2 === 0 ? 'hsl(var(--elevated) / 0.55)' : 'hsl(var(--elevated) / 0.3)'}
+              stroke={g.level === 1 ? 'hsl(var(--border) / 0.9)' : 'hsl(var(--border) / 0.5)'}
+              strokeWidth={g.level === 1 ? 1.2 : 0.8}
+            />
+          ))}
+          {points.map((p) => (
+            <line key={p.key} x1={cx} y1={cy} x2={p.gx} y2={p.gy} stroke="hsl(var(--border) / 0.4)" />
+          ))}
+          <polygon points={polygon} fill={`${color}33`} stroke={color} strokeWidth="2" />
+          {points.map((p) => (
+            <circle key={p.key} cx={p.x} cy={p.y} r="2.8" fill={color} stroke="hsl(var(--surface) / 0.9)" strokeWidth="1" />
+          ))}
+          <circle cx={cx} cy={cy} r="29" fill="hsl(var(--surface) / 0.85)" />
+          <text x={cx} y={cy + 7} textAnchor="middle" className="fill-foreground font-mono text-[24px] font-bold">
+            {score}
+          </text>
+          {points.map((p) => (
+            <text
+              key={`${p.key}-label`}
+              x={p.lx}
+              y={p.ly + 4}
+              textAnchor="middle"
+              className="fill-secondary text-[10px] font-medium"
+            >
+              {p.label}
+            </text>
+          ))}
+        </svg>
+      </div>
+    </WidgetShell>
+  )
+}
+
+function TrendWidget({ data }: { data: MarketDashboardData }) {
+  const t = data.trend
+  const a = data.activity
+  const ratio =
+    t && t.newHigh + t.newLow > 0 ? Math.round((t.newHigh / (t.newHigh + t.newLow)) * 100) : 50
+  return (
+    <WidgetShell title="趋势强度 / 实用监控" extra={t?.ready ? `样本 ${t.counted}` : '历史积累中'}>
+      {!t?.ready ? (
+        <div className="flex h-40 flex-col items-center justify-center gap-1 text-[12px] text-muted">
+          <div>日 K 历史补全中：{t?.full ?? 0} 只已有 60 日历史</div>
+          <div className="text-[11px]">每 10 分钟自动补 300 只，也可在任务管理手动执行「全市场日K回填」</div>
+        </div>
       ) : (
-        <div className="flex flex-col gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
+          <MiniMetric label="站上MA5" value={`${t.aboveMa5Pct}%`} tone="text-accent" />
+          <MiniMetric label="站上MA20" value={`${t.aboveMa20Pct}%`} tone="text-accent" />
+          <MiniMetric label="站上MA60" value={`${t.aboveMa60Pct}%`} tone="text-accent" />
+          <MiniMetric label="60日新高" value={t.newHigh} tone="text-bull" />
+          <MiniMetric label="60日新低" value={t.newLow} tone="text-bear" />
+          <MiniMetric label="高低比" value={`${ratio}%`} tone={t.newHigh >= t.newLow ? 'text-bull' : 'text-bear'} />
+        </div>
+      )}
+      <div className="mt-2 border-t border-border/60 pt-2">
+        <div className="mb-1.5 text-[11px] text-muted">实用监控</div>
+        <div className="grid grid-cols-3 gap-1.5">
+          <MiniMetric label="炸板" value={data.limit?.broken ?? 0} tone="text-warning" />
+          <MiniMetric label="跌停" value={data.limit?.down ?? 0} tone="text-bear" />
+          <MiniMetric label="高换手" value={a?.highTurnover ?? 0} tone="text-accent" />
+          <MiniMetric label="放量占比" value={`${a?.highVolPct ?? 0}%`} tone="text-accent" />
+          <MiniMetric label="平均量比" value={a?.avgVolRatio ?? '—'} tone="text-accent" />
+          <MiniMetric label="平均换手" value={a?.avgTurnover == null ? '—' : `${a.avgTurnover}%`} tone="text-accent" />
+        </div>
+      </div>
+    </WidgetShell>
+  )
+}
+
+function LadderWidget({ data }: { data: MarketDashboardData }) {
+  const limit = data.limit
+  const tiers = limit?.tiers ?? []
+  return (
+    <WidgetShell
+      title="涨停梯队"
+      extra={`涨停 ${limit?.up ?? 0} · 炸板 ${limit?.broken ?? 0} · 跌停 ${limit?.down ?? 0}`}
+    >
+      <div className="mb-2 flex items-center justify-between rounded bg-elevated/55 px-2 py-1.5 text-[11px]">
+        <span className="text-muted">封板率</span>
+        <span className="num text-accent">{limit?.sealRate ?? 0}%</span>
+      </div>
+      {tiers.length === 0 ? (
+        <div className="rounded border border-dashed border-border py-5 text-center text-[12px] text-muted">暂无涨停数据</div>
+      ) : (
+        <div className="space-y-1.5">
           {tiers.map((t) => (
-            <div key={t.boards} className="flex items-center gap-2 text-[11px]">
-              <span className="w-[46px] shrink-0 text-right text-muted">{t.label}</span>
-              <div className="h-3 flex-1 overflow-hidden rounded-sm bg-elevated/40">
-                <div
-                  className={cn('h-full', t.boards >= 5 ? 'bg-bull/80' : t.boards >= 3 ? 'bg-warning/70' : 'bg-accent/60')}
-                  style={{ width: `${(t.count / max) * 100}%` }}
-                />
+            <div key={t.boards} className="rounded bg-elevated/35 px-2 py-1.5">
+              <div className="grid grid-cols-[42px_1fr_auto] items-center gap-2">
+                <span
+                  className={cn(
+                    'num text-sm font-bold',
+                    t.boards >= 5 ? 'text-bull' : t.boards >= 3 ? 'text-accent' : 'text-secondary',
+                  )}
+                >
+                  {t.boards}板
+                </span>
+                <div className="h-1.5 overflow-hidden rounded-full bg-base">
+                  <div className="h-full rounded-full bg-bull/70" style={{ width: `${Math.min(100, t.count * 12)}%` }} />
+                </div>
+                <span className="num text-xs text-foreground">{t.count}</span>
               </div>
-              <span className="num w-8 shrink-0 text-right text-secondary">{t.count}</span>
+              {(t.stocks?.length ?? 0) > 0 && t.stocks!.length <= 3 && (
+                <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 pl-[50px]">
+                  {t.stocks!.map((s) => (
+                    <span key={s.code} className="text-[10px] text-secondary">
+                      {s.name || s.code}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -468,26 +878,405 @@ function LimitWidget({ className, data }: { className: string; data: MarketDashb
   )
 }
 
-function ConceptWidget({ className, data }: { className: string; data: MarketDashboardData }) {
-  const list = data.concepts ?? []
+function RankWidget({
+  title,
+  rank,
+  extra,
+  onStock,
+  onGroup,
+}: {
+  title: string
+  rank?: MarketDashboardData['conceptRank']
+  extra?: string | null
+  onStock: (code?: string | null, name?: string | null) => void
+  onGroup: (item: MarketRankItem) => void
+}) {
+  const leading = rank?.leading ?? []
+  const lagging = rank?.lagging ?? []
+  const hasData = leading.length > 0 || lagging.length > 0
   return (
-    <WidgetShell className={className} title="概念热度 Top 10" extra={data.conceptDay ?? ''}>
-      {list.length === 0 ? (
-        <div className="flex h-24 items-center justify-center text-[12px] text-muted">暂无概念数据</div>
+    <WidgetShell title={title} extra={hasData ? extra ?? '领涨 / 领跌 · 点击板块看成分股' : undefined}>
+      {!hasData ? (
+        <div className="flex h-40 flex-col items-center justify-center gap-1 text-[12px] text-muted">
+          <div>暂无数据</div>
+          <div className="text-[11px]">概念热度读 concept_daily；行业热度需先同步行业成分</div>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
-          {list.map((c, idx) => (
-            <div key={c.code} className="flex items-center gap-2 border-b border-border/30 py-1 text-[11.5px] last:border-b-0">
-              <span className="num w-4 text-muted">{idx + 1}</span>
-              <span className="min-w-0 flex-1 truncate">{c.name}</span>
-              <span className={cn('num', (c.pct ?? 0) > 0 ? 'text-bull' : (c.pct ?? 0) < 0 ? 'text-bear' : 'text-muted')}>
-                {fmtPct(c.pct)}
-              </span>
-              <span className="num w-16 text-right text-muted">{fmtAmount(c.amount)}</span>
-            </div>
-          ))}
+        <div className="grid grid-cols-2 gap-2">
+          <RankColumn title="领涨" rows={leading} tone="bull" onStock={onStock} onGroup={onGroup} />
+          <RankColumn title="领跌" rows={lagging} tone="bear" onStock={onStock} onGroup={onGroup} />
         </div>
       )}
     </WidgetShell>
+  )
+}
+
+function RankColumn({
+  title,
+  rows,
+  tone,
+  onStock,
+  onGroup,
+}: {
+  title: string
+  rows: MarketRankItem[]
+  tone: 'bull' | 'bear'
+  onStock: (code?: string | null, name?: string | null) => void
+  onGroup: (item: MarketRankItem) => void
+}) {
+  return (
+    <div className="min-w-0 space-y-1">
+      <div className={cn('text-[10px] font-medium', tone === 'bull' ? 'text-bull' : 'text-bear')}>{title}</div>
+      {rows.map((r, idx) => (
+        <div
+          key={`${r.code}-${idx}`}
+          onClick={() => onGroup(r)}
+          className="grid cursor-pointer grid-cols-[14px_1fr_auto] items-center gap-1 rounded-md border border-transparent bg-elevated/40 px-1.5 py-1 transition-colors hover:border-accent/40 hover:bg-elevated/70"
+          title={`查看「${r.name}」成分股`}
+        >
+          <span className="num text-center text-[9px] text-muted">{idx + 1}</span>
+          <div className="min-w-0">
+            <div className="truncate text-[11px] text-foreground" title={r.name}>
+              {r.name}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1 overflow-hidden">
+              {r.count != null && (
+                <>
+                  <span className="num shrink-0 text-[9px] text-muted">{r.count}只</span>
+                  <span className="text-muted">·</span>
+                </>
+              )}
+              {r.leader?.name ? (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onStock(r.leader?.code, r.leader?.name)
+                  }}
+                  className="truncate text-[10px] text-secondary transition-colors hover:text-accent"
+                >
+                  {r.leader.name}
+                </button>
+              ) : (
+                <span className="truncate text-[10px] text-muted">—</span>
+              )}
+              {r.leader?.pct != null && (
+                <span className={cn('num shrink-0 text-[9px]', pctTone(r.leader.pct))}>{fmtPct(r.leader.pct)}</span>
+              )}
+            </div>
+          </div>
+          <div className={cn('num text-[10px] font-semibold', pctTone(r.avgPct))}>{fmtPct(r.avgPct)}</div>
+        </div>
+      ))}
+      {rows.length === 0 && (
+        <div className="rounded border border-dashed border-border py-4 text-center text-[11px] text-muted">暂无数据</div>
+      )}
+    </div>
+  )
+}
+
+function StockList({
+  title,
+  rows,
+  mode,
+  onStock,
+}: {
+  title: string
+  rows?: MarketStockRow[]
+  mode: 'pct' | 'amount' | 'turnover'
+  onStock: (code?: string | null, name?: string | null) => void
+}) {
+  const list = rows ?? []
+  return (
+    <WidgetShell title={title} extra={`TOP ${Math.min(list.length, 8)}`}>
+      <div className="space-y-1">
+        {list.slice(0, 8).map((r, idx) => {
+          const tag = boardTag(r.code)
+          return (
+            <div
+              key={`${r.code}-${idx}`}
+              onClick={() => onStock(r.code, r.name)}
+              className="grid cursor-pointer grid-cols-[16px_1fr_auto] items-center gap-1.5 rounded-md border border-transparent bg-elevated/40 px-1.5 py-1 transition-colors hover:border-border/60 hover:bg-elevated"
+            >
+              <span className="num text-center text-[10px] text-muted">{idx + 1}</span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1">
+                  <span className="truncate text-[11px] text-foreground">{r.name || r.code}</span>
+                  {tag && (
+                    <span className={cn('inline-flex h-3 shrink-0 items-center rounded border px-1 text-[8px] font-bold leading-none', tag.cls)}>
+                      {tag.label}
+                    </span>
+                  )}
+                </div>
+                <span className="num text-[9px] text-muted">{r.code}</span>
+              </div>
+              <div className="text-right">
+                {mode === 'amount' ? (
+                  <>
+                    <div className="num text-[11px] text-foreground">{fmtAmount(r.amount)}</div>
+                    <div className={cn('num text-[9px]', pctTone(r.pct))}>{fmtPct(r.pct)}</div>
+                  </>
+                ) : mode === 'turnover' ? (
+                  <>
+                    <div className="num text-[11px] text-accent">
+                      {r.turnoverRate == null ? '—' : `${r.turnoverRate.toFixed(1)}%`}
+                    </div>
+                    <div className={cn('num text-[9px]', pctTone(r.pct))}>{fmtPct(r.pct)}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className={cn('num text-[11px] font-semibold', pctTone(r.pct))}>{fmtPct(r.pct)}</div>
+                    <div className="num text-[9px] text-muted">{r.close == null ? '—' : r.close.toFixed(2)}</div>
+                  </>
+                )}
+              </div>
+            </div>
+          )
+        })}
+        {list.length === 0 && <div className="py-5 text-center text-[11px] text-muted">暂无数据</div>}
+      </div>
+    </WidgetShell>
+  )
+}
+
+function MonitorWidget({
+  data,
+  onStock,
+}: {
+  data: MarketDashboardData
+  onStock: (code?: string | null, name?: string | null) => void
+}) {
+  const list = data.monitor ?? []
+  const tone: Record<string, string> = {
+    涨停: 'bg-bull/15 text-bull',
+    大跌: 'bg-bear/15 text-bear',
+    跌停: 'bg-bear/20 text-bear',
+    大涨: 'bg-bull/10 text-bull',
+  }
+  return (
+    <WidgetShell title="自选 / 持仓异动" extra={`${list.length} 只`}>
+      {list.length === 0 ? (
+        <div className="flex h-24 flex-col items-center justify-center gap-1 text-[12px] text-muted">
+          <div>自选股和持仓里暂无标的</div>
+          <div className="text-[11px]">在个股行情弹窗点「加自选」后会出现在这里</div>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {list.map((r) => {
+            const tag = boardTag(r.code)
+            return (
+              <div
+                key={r.code}
+                onClick={() => onStock(r.code, r.name)}
+                className="grid cursor-pointer grid-cols-[1fr_auto] items-center gap-2 rounded-md border border-border/30 bg-elevated/30 px-2 py-1.5 transition-colors hover:border-border hover:bg-elevated/60"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span className="truncate text-[11.5px] text-foreground">{r.name}</span>
+                    {tag && (
+                      <span className={cn('inline-flex h-3 shrink-0 items-center rounded border px-1 text-[8px] font-bold leading-none', tag.cls)}>
+                        {tag.label}
+                      </span>
+                    )}
+                    {r.tag && (
+                      <span className={cn('rounded px-1 py-px text-[9px] font-medium', tone[r.tag] ?? 'bg-elevated text-muted')}>
+                        {r.tag}
+                      </span>
+                    )}
+                  </div>
+                  <div className="num mt-0.5 text-[9px] text-muted">
+                    {r.code} · {r.price == null ? '—' : r.price.toFixed(2)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className={cn('num text-[12px] font-semibold', pctTone(r.pct))}>{fmtPct(r.pct)}</div>
+                  <div className="num text-[9px] text-muted">{fmtAmount(r.amount)}</div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </WidgetShell>
+  )
+}
+
+
+const DIM_ORDER = ['index', 'profit', 'money', 'speculation', 'resilience', 'mainline']
+
+function EmotionConfigDialog({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient()
+  const configQuery = useQuery({
+    queryKey: ['market-emotion-config'],
+    queryFn: api.marketDashboardEmotionConfig,
+    staleTime: 60_000,
+  })
+  const [draft, setDraft] = useState<MarketEmotionConfig | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (configQuery.data && !draft) {
+      setDraft(JSON.parse(JSON.stringify(configQuery.data)))
+    }
+  }, [configQuery.data, draft])
+
+  const updateTerm = (dim: string, key: string, field: 'weight' | 'low' | 'high', value: number) => {
+    setDraft((d) => {
+      if (!d) return d
+      const next = JSON.parse(JSON.stringify(d)) as MarketEmotionConfig
+      const t = next.dimensions[dim]?.terms.find((x) => x.key === key)
+      if (t) t[field] = value
+      return next
+    })
+  }
+
+  const updateDimWeight = (dim: string, value: number) => {
+    setDraft((d) => {
+      if (!d) return d
+      const next = JSON.parse(JSON.stringify(d)) as MarketEmotionConfig
+      if (next.dimensions[dim]) next.dimensions[dim].weight = value
+      return next
+    })
+  }
+
+  const save = async () => {
+    if (!draft) return
+    setSaving(true)
+    try {
+      await api.saveMarketDashboardEmotionConfig(draft)
+      qc.invalidateQueries({ queryKey: ['market-dashboard'] })
+      qc.invalidateQueries({ queryKey: ['market-emotion-config'] })
+      toast('情绪评分口径已保存（当天快照已重算）', 'success')
+      onClose()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '保存失败', 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const keys = draft ? DIM_ORDER.filter((k) => draft.dimensions[k]) : []
+  const others = draft ? Object.keys(draft.dimensions).filter((k) => !keys.includes(k)) : []
+
+  return (
+    <Modal
+      onClose={onClose}
+      ariaLabel="情绪评分口径"
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="w-[720px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <Sparkles size={14} className="text-accent" />
+        <span className="text-sm font-medium">情绪评分口径</span>
+        <span className="text-[11px] text-muted">维度权重 + 子项区间，保存后立即重算当天快照</span>
+        <button
+          onClick={onClose}
+          aria-label="关闭"
+          className="ml-auto rounded p-1 text-muted hover:bg-elevated hover:text-foreground"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <div className="max-h-[64vh] overflow-y-auto p-3">
+        {configQuery.isLoading || !draft ? (
+          <PageLoading />
+        ) : (
+          <>
+            {[...keys, ...others].map((k) => {
+              const dim = draft.dimensions[k]
+              return (
+                <div key={k} className="mb-2 rounded-input border border-border/60 p-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-medium">{dim.label}</span>
+                    <span className="text-[10px] text-muted">维度权重</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={dim.weight}
+                      onChange={(e) => updateDimWeight(k, Number(e.target.value))}
+                      className="num h-6 w-16 rounded border border-border bg-surface px-1.5 text-right text-[11px] outline-none focus:border-accent"
+                    />
+                    <span className="ml-auto text-[10px] text-muted">{k}</span>
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-[1fr_62px_62px_56px] gap-1.5 text-[10px] text-muted">
+                    <span>子项</span>
+                    <span className="text-right">权重</span>
+                    <span className="text-right">下限</span>
+                    <span className="text-right">上限</span>
+                  </div>
+                  {dim.terms.map((t) => (
+                    <div key={t.key} className="mt-1 grid grid-cols-[1fr_62px_62px_56px] items-center gap-1.5">
+                      <span className="truncate text-[11.5px] text-secondary" title={t.key}>
+                        {t.label}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        value={t.weight}
+                        onChange={(e) => updateTerm(k, t.key, 'weight', Number(e.target.value))}
+                        className="num h-6 w-full rounded border border-border bg-surface px-1 text-right text-[11px] outline-none focus:border-accent"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={t.low}
+                        onChange={(e) => updateTerm(k, t.key, 'low', Number(e.target.value))}
+                        className="num h-6 w-full rounded border border-border bg-surface px-1 text-right text-[11px] outline-none focus:border-accent"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={t.high}
+                        onChange={(e) => updateTerm(k, t.key, 'high', Number(e.target.value))}
+                        className="num h-6 w-full rounded border border-border bg-surface px-1 text-right text-[11px] outline-none focus:border-accent"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+            <div className="rounded-input border border-border/60 p-2.5">
+              <div className="mb-1.5 text-[12.5px] font-medium">档位阈值</div>
+              <div className="grid grid-cols-4 gap-2">
+                {(
+                  [
+                    ['strong', '强势'],
+                    ['warm', '偏暖'],
+                    ['neutral', '震荡'],
+                    ['cold', '偏冷'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-1.5 text-[11px] text-muted">
+                    {label}
+                    <input
+                      type="number"
+                      step="1"
+                      value={draft.thresholds[key]}
+                      onChange={(e) =>
+                        setDraft((d) =>
+                          d ? { ...d, thresholds: { ...d.thresholds, [key]: Number(e.target.value) } } : d,
+                        )
+                      }
+                      className="num h-6 w-full rounded border border-border bg-surface px-1 text-right text-[11px] outline-none focus:border-accent"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="flex items-center justify-between border-t border-border px-4 py-3">
+        <button onClick={onClose} className="text-[12px] text-muted hover:text-foreground">
+          取消
+        </button>
+        <button
+          onClick={save}
+          disabled={saving || !draft}
+          className="rounded-btn bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+        >
+          {saving ? '保存中…' : '保存并重算'}
+        </button>
+      </div>
+    </Modal>
   )
 }

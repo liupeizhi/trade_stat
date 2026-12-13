@@ -29,6 +29,19 @@ public interface ConceptMemberMapper {
     @Select("select max(updated_time) from concept_member where concept_code=#{code}")
     java.util.Date lastUpdate(@Param("code") String code);
 
+    @Select({"<script>",
+            "select concept_code, stock_code, stock_name from concept_member where concept_code in ",
+            "<foreach item='it' collection='codes' open='(' separator=',' close=')'>#{it}</foreach>",
+            "</script>"})
+    java.util.List<com.doorway.tradememo.domain.ConceptMember> listByConcepts(@Param("codes") java.util.List<String> codes);
+
+    @Select({"<script>",
+            "select concept_code as conceptCode, count(*) as cnt from concept_member where concept_code in ",
+            "<foreach item='it' collection='codes' open='(' separator=',' close=')'>#{it}</foreach>",
+            " group by concept_code",
+            "</script>"})
+    java.util.List<java.util.Map<String, Object>> countByCodes(@Param("codes") java.util.List<String> codes);
+
     @Delete("delete from concept_member where concept_code=#{code}")
     int deleteByConcept(@Param("code") String code);
 }

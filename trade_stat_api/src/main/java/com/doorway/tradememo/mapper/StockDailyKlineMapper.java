@@ -1,0 +1,55 @@
+package com.doorway.tradememo.mapper;
+
+import com.doorway.tradememo.domain.StockDailyKline;
+import org.apache.ibatis.annotations.*;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Map;
+
+@Mapper
+@Component
+public interface StockDailyKlineMapper {
+
+    @Insert({"<script>",
+            "insert into stock_daily_kline (code, day, open, high, low, close, volume, amount) values",
+            "<foreach collection='list' item='it' separator=','>",
+            " (#{it.code}, #{it.day}, #{it.open}, #{it.high}, #{it.low}, #{it.close}, #{it.volume}, #{it.amount})",
+            "</foreach>",
+            " on duplicate key update open=values(open), high=values(high), low=values(low),",
+            " close=values(close), volume=values(volume), amount=values(amount)",
+            "</script>"})
+    int upsertBatch(@Param("list") List<StockDailyKline> list);
+
+    /** 每只股票最近一根 K（含 MA5/20/60 与 60 日最高/最低），用于趋势统计 */
+    @Select("select code,"
+            + " max(case when rn = 1 then close end) close,"
+            + " avg(case when rn <= 5 then close end) ma5,"
+            + " avg(case when rn <= 20 then close end) ma20,"
+            + " avg(case when rn <= 60 then close end) ma60,"
+            + " max(case when rn <= 60 then high end) hi60,"
+            + " min(case when rn <= 60 then low end) lo60,"
+            + " count(*) cnt"
+            + " from (select code, close, high, low,"
+            + "  row_number() over (partition by code order by day desc) rn"
+            + "  from stock_daily_kline where day <= #{day}"
+            + "  and day > date_sub(#{day}, interval 200 day)) x"
+            + " where rn <= 60 group by code")
+    List<Map<String, Object>> latestIndicators(@Param("day") String day);
+
+    /** 历史不足 60 根 K 线的最新交易日 < 最近 10 个交易日的股票，需要补历史 */
+    @Select("select u.code from market_stock_universe u"
+            + " left join (select code, count(*) c, max(day) d from stock_daily_kline group by code) k on k.code = u.code"
+            + " where coalesce(k.c, 0) < 60 or k.d < date_sub(curdate(), interval 10 day)"
+            + " order by u.code limit #{limit}")
+    List<String> codesNeedingHistory(@Param("limit") int limit);
+
+    @Select("select count(distinct code) from stock_daily_kline")
+    int coveredCodes();
+
+    @Select("select count(*) from stock_daily_kline")
+    long totalRows();
+
+    @Select("select max(day) from stock_daily_kline")
+    String maxDay();
+}

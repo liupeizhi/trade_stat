@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Layers, Loader2, RefreshCw, Repeat, Search, TrendingDown, TrendingUp } from 'lucide-react'
 import { api, type ConceptOverviewItem } from '@/lib/api'
@@ -41,12 +42,18 @@ function fmtCap(v?: number | null): string {
  */
 export default function ConceptAnalysis() {
   const qc = useQueryClient()
+  // 支持从市场看板点板块带 ?code=BKxxxx 直接选中
+  const [searchParams] = useSearchParams()
+  const codeParam = searchParams.get('code')
+  useEffect(() => {
+    if (codeParam) setSelected(codeParam)
+  }, [codeParam])
   const [date, setDate] = useState('')
   const [dateReady, setDateReady] = useState(false)
   const [showRps, setShowRps] = useState(false)
   const [search, setSearch] = useState('')
   const [sortMode, setSortMode] = useState<SortMode>('heat')
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(codeParam)
   const [stockSort, setStockSort] = useState<StockSort>('pct')
   const [page, setPage] = useState(1)
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)

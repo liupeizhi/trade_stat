@@ -179,6 +179,58 @@ public class HithinkClient {
         return out;
     }
 
+    /** 批量历史日 K（最多 10 只/次，前复权），返回每组 {thscode, item:[{date_ms, close_price, ...}]} */
+    public List<JSONObject> historicalBatch(List<String> codes, long startMs, long endMs) {
+        List<JSONObject> out = new ArrayList<>();
+        if (!enabled() || CollectionUtils.isEmpty(codes)) {
+            return out;
+        }
+        StringBuilder q = new StringBuilder();
+        for (String c : codes) {
+            if (q.length() > 0) {
+                q.append(',');
+            }
+            q.append(thscode(c));
+        }
+        JSONObject data = get("/api/a-share/prices/historical-batch", map(
+                "thscodes", q.toString(),
+                "interval", "1d",
+                "start", String.valueOf(startMs),
+                "end", String.valueOf(endMs),
+                "adjust", "none"));
+        JSONArray groups = data == null ? null : data.getJSONArray("item");
+        if (groups != null) {
+            for (int i = 0; i < groups.size(); i++) {
+                out.add(groups.getJSONObject(i));
+            }
+        }
+        return out;
+    }
+
+    /** 同花顺二级行业目录（8811xx / 8812xx，约 90 个） */
+    public List<JSONObject> industryCatalog() {
+        List<JSONObject> out = new ArrayList<>();
+        if (!enabled()) {
+            return out;
+        }
+        JSONObject data = get("/api/a-share-index/catalog/ths-index-list", map("tag", "industry"));
+        JSONArray items = data == null ? null : data.getJSONArray("item");
+        if (items == null) {
+            return out;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            JSONObject o = items.getJSONObject(i);
+            String code = o.getString("thscode");
+            if (code == null) {
+                continue;
+            }
+            if (code.startsWith("8811") || code.startsWith("8812")) {
+                out.add(o);
+            }
+        }
+        return out;
+    }
+
     // ================================================================
     // 概念目录 / 成分股
     // ================================================================

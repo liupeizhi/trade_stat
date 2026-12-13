@@ -1,0 +1,7 @@
+-- 市场看板可配置项（情绪评分口径等）
+CREATE TABLE IF NOT EXISTS dashboard_setting (
+    k VARCHAR(64) NOT NULL,
+    v MEDIUMTEXT NOT NULL,
+    updated_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (k)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='市场看板配置（情绪评分权重/区间等）';
