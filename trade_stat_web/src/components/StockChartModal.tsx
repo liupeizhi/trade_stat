@@ -254,7 +254,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
     <Modal
       onClose={onClose}
       ariaLabel="个股行情"
-      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      overlayClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm"
       panelClassName="w-[92vw] max-w-[1120px] rounded-dialog border border-border bg-surface p-0"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">

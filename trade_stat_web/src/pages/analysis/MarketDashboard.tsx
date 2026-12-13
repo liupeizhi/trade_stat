@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpRight,
@@ -109,13 +109,13 @@ function boardTag(code?: string | null): { label: string; cls: string } | null {
 /** 市场看板：指数 / 涨跌分布 / 情绪雷达 / 趋势 / 涨跌停 / 概念行业热度 / 四榜单 / 自选持仓异动 */
 export default function MarketDashboard() {
   const qc = useQueryClient()
-  const navigate = useNavigate()
   const [date, setDate] = useState('')
   const [dateReady, setDateReady] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<DashboardLayoutItem[]>([])
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
   const [industry, setIndustry] = useState<{ code: string; name: string } | null>(null)
+  const [concept, setConcept] = useState<{ code: string; name: string } | null>(null)
   const [emotionOpen, setEmotionOpen] = useState(false)
   const [detail, setDetail] = useState<{ metric: string; title: string } | null>(null)
   const [listDetail, setListDetail] = useState<{
@@ -223,7 +223,7 @@ export default function MarketDashboard() {
             link="/analysis/concept"
             linkTitle="打开概念分析页面"
             onStock={openStock}
-            onGroup={(item) => navigate(`/analysis/concept?code=${encodeURIComponent(item.code)}`)}
+            onGroup={(item) => setConcept({ code: item.code, name: item.name })}
           />
         )
       case 'industry-rank':
@@ -386,6 +386,15 @@ export default function MarketDashboard() {
           day={data?.date}
           onStock={openStock}
           onClose={() => setDetail(null)}
+        />
+      )}
+
+      {concept && (
+        <ConceptStocksDialog
+          code={concept.code}
+          name={concept.name}
+          onStock={openStock}
+          onClose={() => setConcept(null)}
         />
       )}
 
@@ -1659,6 +1668,121 @@ function StockListDetailDialog({
       </div>
       <div className="border-t border-border px-4 py-2 text-[11px] text-muted">
         点击任意一行打开该股票 K 线；榜单按当前快照的对应指标排序（最多 100 条）
+      </div>
+    </Modal>
+  )
+}
+
+/** 概念热度下钻：弹窗展示概念成分股，点行看 K 线（K 线弹窗 z-index 更高，会置顶） */
+function ConceptStocksDialog({
+  code,
+  name,
+  onStock,
+  onClose,
+}: {
+  code: string
+  name: string
+  onStock: (code?: string | null, name?: string | null) => void
+  onClose: () => void
+}) {
+  const q = useQuery({
+    queryKey: ['market-concept-stocks', code],
+    queryFn: () => api.conceptStocks(code, 'pct', 1, 100),
+    staleTime: 60_000,
+  })
+  const stocks = q.data?.stocks ?? []
+  return (
+    <Modal
+      onClose={onClose}
+      ariaLabel={`${name} 成分股`}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="w-[820px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <Flame size={14} className="text-accent" />
+        <span className="text-sm font-medium">{name} · 成分股</span>
+        <span className="text-[11px] text-muted">
+          {q.data ? `${q.data.total} 只${q.data.total > stocks.length ? ` · 显示前 ${stocks.length}` : ''}` : ''}
+        </span>
+        <Link
+          to={`/analysis/concept?code=${encodeURIComponent(code)}`}
+          title="在概念分析页面打开"
+          className="ml-auto inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-elevated hover:text-accent"
+        >
+          概念分析 <ArrowUpRight size={11} />
+        </Link>
+        <button
+          onClick={onClose}
+          aria-label="关闭"
+          className="rounded p-1 text-muted hover:bg-elevated hover:text-foreground"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <div className="max-h-[66vh] overflow-y-auto p-3">
+        {q.isLoading ? (
+          <PageLoading />
+        ) : stocks.length === 0 ? (
+          <div className="py-10 text-center text-[12px] text-muted">
+            暂无成分数据（该概念成员还没回填，可在任务管理执行「概念成分股回填」）
+          </div>
+        ) : (
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-surface text-[11px] text-muted">
+              <tr className="border-b border-border/60">
+                <th className="py-1.5 text-left font-normal">名称</th>
+                <th className="py-1.5 text-right font-normal">现价</th>
+                <th className="py-1.5 text-right font-normal">涨跌幅</th>
+                <th className="py-1.5 text-right font-normal">成交额</th>
+                <th className="py-1.5 text-right font-normal">换手</th>
+                <th className="py-1.5 text-right font-normal">量比</th>
+                <th className="py-1.5 text-right font-normal">流通市值</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stocks.map((s) => {
+                const tag = boardTag(s.code)
+                return (
+                  <tr
+                    key={s.code}
+                    onClick={() => onStock(s.code, s.name)}
+                    className="cursor-pointer border-b border-border/30 last:border-b-0 hover:bg-elevated/40"
+                  >
+                    <td className="py-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span>{s.name || s.code}</span>
+                        {tag && (
+                          <span
+                            className={cn(
+                              'inline-flex h-3 shrink-0 items-center rounded border px-1 text-[8px] font-bold leading-none',
+                              tag.cls,
+                            )}
+                          >
+                            {tag.label}
+                          </span>
+                        )}
+                        <span className="num text-[10px] text-muted">{s.code}</span>
+                      </div>
+                    </td>
+                    <td className="num py-1.5 text-right">{s.price == null ? '—' : s.price.toFixed(2)}</td>
+                    <td className={cn('num py-1.5 text-right', pctTone(s.pct))}>{fmtPct(s.pct)}</td>
+                    <td className="num py-1.5 text-right text-secondary">{fmtAmount(s.amount)}</td>
+                    <td className="num py-1.5 text-right text-secondary">
+                      {s.turnoverRate == null ? '—' : `${s.turnoverRate.toFixed(2)}%`}
+                    </td>
+                    <td className="num py-1.5 text-right text-secondary">
+                      {s.volRatio == null ? '—' : s.volRatio.toFixed(2)}
+                    </td>
+                    <td className="num py-1.5 text-right text-secondary">{fmtAmount(s.floatCap)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className="border-t border-border px-4 py-2 text-[11px] text-muted">
+        点击任意一行打开该股票 K 线（股票弹窗会置顶）；按涨跌幅排序
       </div>
     </Modal>
   )
