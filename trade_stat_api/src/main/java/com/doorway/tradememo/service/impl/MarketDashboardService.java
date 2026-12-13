@@ -7,6 +7,7 @@ import com.doorway.tradememo.domain.ConceptMember;
 import com.doorway.tradememo.domain.IndustryMember;
 import com.doorway.tradememo.domain.MarketUniverseRow;
 import com.doorway.tradememo.domain.StockDailyKline;
+import com.doorway.tradememo.domain.StockDailyMetric;
 import com.doorway.tradememo.domain.StockInfo;
 import com.doorway.tradememo.domain.StockWatchlist;
 import com.doorway.tradememo.mapper.ConceptDailyMapper;
@@ -16,6 +17,7 @@ import com.doorway.tradememo.mapper.IndustryMemberMapper;
 import com.doorway.tradememo.mapper.MarketDashboardMapper;
 import com.doorway.tradememo.mapper.MarketUniverseMapper;
 import com.doorway.tradememo.mapper.StockDailyKlineMapper;
+import com.doorway.tradememo.mapper.StockDailyMetricMapper;
 import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.mapper.StockWatchlistMapper;
@@ -89,6 +91,9 @@ public class MarketDashboardService {
 
     @Autowired
     private MarketUniverseMapper universeMapper;
+
+    @Autowired
+    private StockDailyMetricMapper metricMapper;
 
     @Autowired
     private IndustryMemberMapper industryMemberMapper;
@@ -237,6 +242,12 @@ public class MarketDashboardService {
             s.put("volRatio", num(q.get("volRatio")));
             s.put("floatCap", num(q.get("floatCap")));
             s.put("marketCap", num(q.get("marketCap")));
+        }
+        try {
+            saveMetrics(day, stocks);
+            saveUniverse(day, stocks);
+        } catch (Exception e) {
+            log.warn("[看板] 个股指标落库失败 {}", e.getMessage());
         }
 
         int total = stocks.size();
@@ -459,6 +470,198 @@ public class MarketDashboardService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * 趋势 / 实用监控指标下钻明细。
+     *
+     * metric: aboveMa5 / aboveMa20 / aboveMa60 / newHigh / newLow /
+     *         highTurnover / highVol / avgVolRatio / avgTurnover / broken / limitDown
+     */
+    public Map<String, Object> trendDetail(String metric, String dayParam, int limit) {
+        String day = normalizeDate(dayParam);
+        if (day == null) {
+            day = mapper.latestDay();
+        }
+        if (day == null) {
+            throw new IllegalArgumentException("暂无市场看板快照");
+        }
+        int cap = Math.max(1, Math.min(limit <= 0 ? 200 : limit, 500));
+        String m = metric == null ? "" : metric.trim();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("metric", m);
+        out.put("day", day);
+
+        Map<String, String> names = new LinkedHashMap<>();
+        for (com.doorway.tradememo.domain.MarketUniverseRow u : universeMapper.listNames()) {
+            if (u.getCode() != null && u.getName() != null) {
+                names.put(u.getCode(), u.getName());
+            }
+        }
+        Map<String, Double> amounts = new HashMap<>();
+        for (Map<String, Object> r : klineMapper.amountByDay(day)) {
+            Object c = r.get("code");
+            if (c != null) {
+                amounts.put(String.valueOf(c), num(r.get("amount")));
+            }
+        }
+        Map<String, StockDailyMetric> metrics = new HashMap<>();
+        for (StockDailyMetric mt : metricMapper.listByDay(day)) {
+            metrics.put(mt.getCode(), mt);
+        }
+
+        if ("broken".equals(m) || "limitDown".equals(m)) {
+            boolean down = "limitDown".equals(m);
+            List<JSONObject> pool = down
+                    ? hithinkClient.dtPool(day.replace("-", ""))
+                    : hithinkClient.zbPool(day.replace("-", ""));
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (JSONObject o : pool) {
+                String code = o.getString("c");
+                StockDailyMetric mt = metrics.get(code);
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("code", code);
+                r.put("name", o.getString("n") != null ? o.getString("n") : names.getOrDefault(code, code));
+                Double p = o.getDouble("p");
+                r.put("price", p == null ? null : round(p / 1000.0, 2));
+                r.put("pct", round(o.getDoubleValue("zdp"), 2));
+                r.put("amount", amounts.get(code));
+                r.put("turnoverRate", mt == null || mt.getTurnoverRate() == null ? null : round(mt.getTurnoverRate().doubleValue(), 2));
+                r.put("volRatio", mt == null || mt.getVolRatio() == null ? null : round(mt.getVolRatio().doubleValue(), 2));
+                r.put("value", down ? null : (double) o.getIntValue("zbc"));
+                rows.add(r);
+            }
+            rows.sort((a, b) -> {
+                Double pa = num(a.get("pct"));
+                Double pb = num(b.get("pct"));
+                return down ? Double.compare(pa == null ? 0 : pa, pb == null ? 0 : pb)
+                        : Double.compare(pb == null ? 0 : pb, pa == null ? 0 : pa);
+            });
+            out.put("title", down ? "跌停" : "炸板");
+            out.put("indicatorLabel", down ? "" : "炸板次数");
+            out.put("total", rows.size());
+            out.put("rows", rows.subList(0, Math.min(cap, rows.size())));
+            return out;
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        String title;
+        String indicatorLabel = "";
+
+        if (m.startsWith("aboveMa") || "newHigh".equals(m) || "newLow".equals(m)) {
+            int period = "aboveMa5".equals(m) ? 5 : "aboveMa20".equals(m) ? 20 : "aboveMa60".equals(m) ? 60 : 60;
+            boolean newHigh = "newHigh".equals(m);
+            boolean newLow = "newLow".equals(m);
+            title = newHigh ? "60 日新高" : newLow ? "60 日新低" : "站上 MA" + period;
+            indicatorLabel = newHigh ? "60日最高" : newLow ? "60日最低" : "偏离MA" + period;
+            for (Map<String, Object> ind : klineMapper.latestIndicators(day)) {
+                String code = (String) ind.get("code");
+                Double close = num(ind.get("close"));
+                int cnt = num(ind.get("cnt")) == null ? 0 : num(ind.get("cnt")).intValue();
+                if (code == null || close == null || cnt < period) {
+                    continue;
+                }
+                Double value = newHigh ? num(ind.get("hi60")) : newLow ? num(ind.get("lo60")) : num(ind.get("ma" + period));
+                if (value == null) {
+                    continue;
+                }
+                boolean hit;
+                if (newHigh) {
+                    hit = close >= value - 1e-6;
+                } else if (newLow) {
+                    hit = close <= value + 1e-6;
+                } else {
+                    hit = close >= value;
+                }
+                if (!hit) {
+                    continue;
+                }
+                StockDailyMetric mt = metrics.get(code);
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("code", code);
+                r.put("name", names.getOrDefault(code, code));
+                r.put("price", round(close, 2));
+                r.put("pct", mt == null || mt.getPct() == null ? null : round(mt.getPct().doubleValue(), 2));
+                r.put("amount", amounts.get(code));
+                r.put("turnoverRate", mt == null || mt.getTurnoverRate() == null ? null : mt.getTurnoverRate().doubleValue());
+                r.put("volRatio", mt == null || mt.getVolRatio() == null ? null : mt.getVolRatio().doubleValue());
+                double dev = newHigh || newLow ? value : (close / value - 1) * 100;
+                r.put("value", round(dev, 2));
+                rows.add(r);
+            }
+            rows.sort((a, b) -> Double.compare(num(b.get("amount")) == null ? 0 : num(b.get("amount")),
+                    num(a.get("amount")) == null ? 0 : num(a.get("amount"))));
+        } else {
+            boolean highTurnover = "highTurnover".equals(m);
+            boolean highVol = "highVol".equals(m);
+            boolean volRank = "avgVolRatio".equals(m);
+            boolean turnoverRank = "avgTurnover".equals(m);
+            if (!highTurnover && !highVol && !volRank && !turnoverRank) {
+                throw new IllegalArgumentException("未知指标: " + m);
+            }
+            title = highTurnover ? "高换手（≥5%）" : highVol ? "放量股（量比 ≥1.5）"
+                    : volRank ? "量比排行" : "换手率排行";
+            indicatorLabel = volRank ? "量比" : "换手率";
+            for (StockDailyMetric mt : metrics.values()) {
+                Double turnover = mt.getTurnoverRate() == null ? null : mt.getTurnoverRate().doubleValue();
+                Double vol = mt.getVolRatio() == null ? null : mt.getVolRatio().doubleValue();
+                if (highTurnover && (turnover == null || turnover < 5)) {
+                    continue;
+                }
+                if (highVol && (vol == null || vol < 1.5)) {
+                    continue;
+                }
+                if (volRank && vol == null) {
+                    continue;
+                }
+                if (turnoverRank && turnover == null) {
+                    continue;
+                }
+                String code = mt.getCode();
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("code", code);
+                r.put("name", names.getOrDefault(code, code));
+                r.put("price", null);
+                r.put("pct", mt.getPct() == null ? null : round(mt.getPct().doubleValue(), 2));
+                r.put("amount", amounts.get(code));
+                r.put("turnoverRate", turnover == null ? null : round(turnover, 2));
+                r.put("volRatio", vol == null ? null : round(vol, 2));
+                r.put("value", volRank ? (vol == null ? null : round(vol, 2)) : (turnover == null ? null : round(turnover, 2)));
+                rows.add(r);
+            }
+            // 价格从当日 K 线补（名单来自指标表，不在 latestIndicators 里）
+            Map<String, Double> closes = new HashMap<>();
+            for (Map<String, Object> r : klineMapper.latestIndicators(day)) {
+                Object c = r.get("code");
+                Double close = num(r.get("close"));
+                if (c != null && close != null) {
+                    closes.put(String.valueOf(c), close);
+                }
+            }
+            for (Map<String, Object> r : rows) {
+                Double c = closes.get(String.valueOf(r.get("code")));
+                if (c != null) {
+                    r.put("price", round(c, 2));
+                }
+            }
+            if (volRank) {
+                rows.sort((a, b) -> Double.compare(num(b.get("volRatio")) == null ? 0 : num(b.get("volRatio")),
+                        num(a.get("volRatio")) == null ? 0 : num(a.get("volRatio"))));
+            } else if (turnoverRank || highTurnover) {
+                rows.sort((a, b) -> Double.compare(num(b.get("turnoverRate")) == null ? 0 : num(b.get("turnoverRate")),
+                        num(a.get("turnoverRate")) == null ? 0 : num(a.get("turnoverRate"))));
+            } else {
+                rows.sort((a, b) -> Double.compare(num(b.get("volRatio")) == null ? 0 : num(b.get("volRatio")),
+                        num(a.get("volRatio")) == null ? 0 : num(a.get("volRatio"))));
+            }
+        }
+
+        out.put("title", title);
+        out.put("indicatorLabel", indicatorLabel);
+        out.put("total", rows.size());
+        out.put("rows", rows.subList(0, Math.min(cap, rows.size())));
+        return out;
     }
 
     public Map<String, Object> klineStatus() {
@@ -992,9 +1195,46 @@ public class MarketDashboardService {
     // 落库
     // ================================================================
 
+    private void saveMetrics(String day, Map<String, Map<String, Object>> stocks) {
+        List<StockDailyMetric> rows = new ArrayList<>(stocks.size());
+        for (Map<String, Object> s : stocks.values()) {
+            String code = (String) s.get("code");
+            if (code == null) {
+                continue;
+            }
+            StockDailyMetric m = new StockDailyMetric();
+            m.setDay(day);
+            m.setCode(code);
+            m.setPct(bd(num(s.get("pct"))));
+            m.setTurnoverRate(bd(num(s.get("turnoverRate"))));
+            m.setVolRatio(bd(num(s.get("volRatio"))));
+            rows.add(m);
+        }
+        for (int i = 0; i < rows.size(); i += 400) {
+            metricMapper.upsertBatch(rows.subList(i, Math.min(i + 400, rows.size())));
+        }
+    }
+
+    private void saveUniverse(String day, Map<String, Map<String, Object>> stocks) {
+        List<MarketUniverseRow> universe = new ArrayList<>(stocks.size());
+        for (Map<String, Object> s : stocks.values()) {
+            String code = (String) s.get("code");
+            if (code == null) {
+                continue;
+            }
+            MarketUniverseRow u = new MarketUniverseRow();
+            u.setCode(code);
+            u.setName((String) s.get("name"));
+            u.setDay(day);
+            universe.add(u);
+        }
+        for (int i = 0; i < universe.size(); i += 400) {
+            universeMapper.upsertBatch(universe.subList(i, Math.min(i + 400, universe.size())));
+        }
+    }
+
     private void saveDailyBars(String day, Map<String, Map<String, Object>> stocks) {
         List<StockDailyKline> bars = new ArrayList<>(stocks.size());
-        List<MarketUniverseRow> universe = new ArrayList<>(stocks.size());
         for (Map<String, Object> s : stocks.values()) {
             String code = (String) s.get("code");
             Double price = num(s.get("price"));
@@ -1015,18 +1255,9 @@ public class MarketDashboardService {
             k.setVolume(bd(volume));
             k.setAmount(bd(amount));
             bars.add(k);
-
-            MarketUniverseRow u = new MarketUniverseRow();
-            u.setCode(code);
-            u.setName((String) s.get("name"));
-            u.setDay(day);
-            universe.add(u);
         }
         for (int i = 0; i < bars.size(); i += 400) {
             klineMapper.upsertBatch(bars.subList(i, Math.min(i + 400, bars.size())));
-        }
-        for (int i = 0; i < universe.size(); i += 400) {
-            universeMapper.upsertBatch(universe.subList(i, Math.min(i + 400, universe.size())));
         }
     }
 

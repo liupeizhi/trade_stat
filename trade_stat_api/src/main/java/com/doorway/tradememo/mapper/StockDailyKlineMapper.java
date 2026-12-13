@@ -44,6 +44,9 @@ public interface StockDailyKlineMapper {
             + " order by u.code limit #{limit}")
     List<String> codesNeedingHistory(@Param("limit") int limit);
 
+    @Select("select code, amount from stock_daily_kline where day=#{day}")
+    List<Map<String, Object>> amountByDay(@Param("day") String day);
+
     @Select("select count(distinct code) from stock_daily_kline")
     int coveredCodes();
 

@@ -712,9 +712,9 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 | 大盘指标 | 6 格：个股涨/平/跌（上涨率、平均涨跌）、强势/弱势（≥3%）、涨停/跌停（炸板、封板率）、最高连板（含领涨股）、两市成交额与均额、平均换手/量比（高换手、放量占比） |
 | 涨跌分布 / 广度 | 8 档直方图（<-5% / -5~-3% / -3~-1% / -1~0% / 0~1% / 1~3% / 3~5% / >5%）+ 涨/平/跌宽度条 + 平均/中位涨跌 |
 | 情绪雷达 | 6 维（指数 / 赚钱 / 量能 / 投机 / 抗跌 / 主线）SVG 雷达 + 情绪总分与档位（强势/偏暖/震荡/偏冷/冰点）；右上角齿轮可改维度权重、子项权重与区间、档位阈值，保存后用当天快照指标**立即重算**（不打外部接口） |
-| 趋势强度 / 实用监控 | 站上 MA5/MA20/MA60 占比、60 日新高/新低、高低比；炸板、跌停、高换手、放量占比、平均量比、平均换手 |
-| 涨停梯队 | 封板率 + 各连板梯队条形图（≤3 只时展示股票名），涨停/炸板/跌停数量 |
-| 概念热度 | 读 `concept_daily` 的领涨/领跌各 5 个概念：成分数、领涨股（含涨幅）、概念平均涨幅；点击板块跳到 `/analysis/concept?code=` 并自动选中 |
+| 趋势强度 / 实用监控 | 站上 MA5/MA20/MA60 占比、60 日新高/新低、高低比；炸板、跌停、高换手、放量占比、平均量比、平均换手。**每个指标可点击弹出明细**（成分股/排行，含现价、涨跌幅、成交额、换手、量比、偏离均线等），点行直接看 K 线 |
+| 涨停梯队 | 封板率 + 各连板梯队条形图（≤3 只时展示股票名），涨停/炸板/跌停数量；右上角 ↗ 跳到连板梯队页 |
+| 概念热度 | 读 `concept_daily` 的领涨/领跌各 5 个概念：成分数、领涨股（含涨幅）、概念平均涨幅；点击板块跳到 `/analysis/concept?code=` 并自动选中，右上角 ↗ 跳到概念分析页 |
 | 行业热度 | 同花顺二级行业（8811xx/8812xx，约 90 个）领涨/领跌各 5 个：成分数、领涨股、行业平均涨幅；点击板块弹出成分股列表（可点开 K 线） |
 | 自选 / 持仓异动 | 自选股 + 当前持仓按 |涨跌幅| 排序前 8，标记涨停/跌停/大涨/大跌，点击看 K 线（原项目监控中心依赖策略告警体系，TradeStat 暂无，改为自选/持仓异动） |
 | 四榜单 | 涨幅榜 / 跌幅榜 / 成交额榜 / 活跃换手榜（Top 8，含板块标签，点击看 K 线） |
@@ -729,9 +729,10 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 | 布局表 | `dashboard_layout`（`id=1` 单行）：`[{i, w}]` 组件顺序与宽度 |
 | 配置表 | `dashboard_setting`：情绪评分口径（`emotion_score`） |
 | 日 K 表 | `stock_daily_kline`（`code + day`）：全市场日 K，供趋势/量能计算；每天 15:40 快照顺带写入当日 K 线 |
+| 指标表 | `stock_daily_metric`（`day + code`）：当日涨跌幅/换手率/量比，供趋势面板明细（高换手、放量、排行）离线查询 |
 | 股票池 | `market_stock_universe`：最近一次全市场快照的代码与名称 |
 | 行业成分 | `industry_member`：90 个二级行业 → 成分股（3 天缓存） |
-| 接口 | `GET /market_dashboard?date=&refresh=1`、`GET /market_dashboard/dates`、`GET/POST /market_dashboard/layout`、`POST /market_dashboard/layout/reset`、`GET/POST /market_dashboard/emotion_config`、`GET /market_dashboard/industry_stocks?code=`、`GET /market_dashboard/kline/status`、`POST /market_dashboard/kline/backfill?limit=`、`POST /market_dashboard/industry/refresh` |
+| 接口 | `GET /market_dashboard?date=&refresh=1`、`GET /market_dashboard/dates`、`GET/POST /market_dashboard/layout`、`POST /market_dashboard/layout/reset`、`GET/POST /market_dashboard/emotion_config`、`GET /market_dashboard/industry_stocks?code=`、`GET /market_dashboard/trend_detail?metric=&day=&limit=`、`GET /market_dashboard/kline/status`、`POST /market_dashboard/kline/backfill?limit=`、`POST /market_dashboard/industry/refresh` |
 | 定时任务 | `market_dashboard` 每交易日 **15:40** 计算并落库；`industry_sync` **15:50** 同步行业成分（3 天缓存）；`kline_backfill` 每 10 分钟补 300 只股票的历史日 K（同花顺 `historical-batch`，10 只/次，最近 160 天） |
 | 数据源 | 同花顺官方：指数快照 + 全市场快照（12 页 × 500 只）+ 涨停/炸板/跌停池 + 行业目录/成分 + 历史 K 线；东财 ulist（经 `QuoteBatchService`）：换手率、量比、流通市值；本地：`concept_daily` / `concept_member` |
 

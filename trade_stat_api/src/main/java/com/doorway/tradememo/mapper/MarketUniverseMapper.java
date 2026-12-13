@@ -19,6 +19,9 @@ public interface MarketUniverseMapper {
             "</script>"})
     int upsertBatch(@Param("list") List<MarketUniverseRow> list);
 
+    @Select("select code, name from market_stock_universe")
+    List<MarketUniverseRow> listNames();
+
     @Select("select count(*) from market_stock_universe")
     int count();
 

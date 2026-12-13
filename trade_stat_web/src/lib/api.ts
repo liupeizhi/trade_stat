@@ -433,6 +433,26 @@ export interface MarketEmotionDimension {
   terms: Array<MarketEmotionTermConfig & { raw?: number | null; score?: number | null }>
 }
 
+export interface MarketTrendDetailRow {
+  code: string
+  name: string
+  price?: number | null
+  pct?: number | null
+  amount?: number | null
+  turnoverRate?: number | null
+  volRatio?: number | null
+  value?: number | null
+}
+
+export interface MarketTrendDetail {
+  metric: string
+  title: string
+  day: string
+  indicatorLabel: string
+  total: number
+  rows: MarketTrendDetailRow[]
+}
+
 export interface MarketDashboardData {
   date: string
   time?: string
@@ -1157,6 +1177,11 @@ export const api = {
     request<boolean>('market_dashboard/layout', { method: 'POST', body: JSON.stringify({ layout }) }),
   resetMarketDashboardLayout: () =>
     request<boolean>('market_dashboard/layout/reset', { method: 'POST' }),
+  marketDashboardTrendDetail: (metric: string, day?: string | null, limit = 200) => {
+    const q = new URLSearchParams({ metric, limit: String(limit) })
+    if (day) q.set('day', day)
+    return request<MarketTrendDetail>(`market_dashboard/trend_detail?${q.toString()}`)
+  },
   marketDashboardEmotionConfig: () => request<MarketEmotionConfig>('market_dashboard/emotion_config'),
   saveMarketDashboardEmotionConfig: (config: MarketEmotionConfig) =>
     request<MarketDashboardData['emotion']>('market_dashboard/emotion_config', {

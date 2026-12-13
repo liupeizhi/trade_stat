@@ -58,6 +58,15 @@ public class MarketDashboardController {
         return new CommonResponse<>(marketDashboardService.saveLayout(JSON.toJSONString(layout)));
     }
 
+    @ApiOperation(value = "趋势/实用监控指标明细")
+    @GetMapping("/trend_detail")
+    public CommonResponse<Map<String, Object>> trendDetail(
+            @RequestParam("metric") String metric,
+            @RequestParam(value = "day", required = false) String day,
+            @RequestParam(value = "limit", defaultValue = "200") Integer limit) {
+        return new CommonResponse<>(marketDashboardService.trendDetail(metric, day, limit == null ? 200 : limit));
+    }
+
     @ApiOperation(value = "情绪评分口径")
     @GetMapping("/emotion_config")
     public CommonResponse<Map<String, Object>> emotionConfig() {

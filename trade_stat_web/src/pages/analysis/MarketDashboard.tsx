@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUpRight,
   ChevronDown,
   ChevronUp,
   Flame,
@@ -18,6 +19,7 @@ import {
   type MarketEmotionConfig,
   type MarketRankItem,
   type MarketStockRow,
+  type MarketTrendDetailRow,
 } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -115,6 +117,7 @@ export default function MarketDashboard() {
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
   const [industry, setIndustry] = useState<{ code: string; name: string } | null>(null)
   const [emotionOpen, setEmotionOpen] = useState(false)
+  const [detail, setDetail] = useState<{ metric: string; title: string } | null>(null)
 
   const datesQuery = useQuery({
     queryKey: ['market-dashboard-dates'],
@@ -203,7 +206,7 @@ export default function MarketDashboard() {
       case 'radar':
         return <RadarWidget data={data} onConfig={() => setEmotionOpen(true)} />
       case 'trend':
-        return <TrendWidget data={data} />
+        return <TrendWidget data={data} onDetail={(metric, title) => setDetail({ metric, title })} />
       case 'ladder':
         return <LadderWidget data={data} />
       case 'concept-rank':
@@ -212,6 +215,8 @@ export default function MarketDashboard() {
             title="概念热度"
             rank={data.conceptRank}
             extra={data.conceptRank?.day}
+            link="/analysis/concept"
+            linkTitle="打开概念分析页面"
             onStock={openStock}
             onGroup={(item) => navigate(`/analysis/concept?code=${encodeURIComponent(item.code)}`)}
           />
@@ -326,6 +331,16 @@ export default function MarketDashboard() {
       {chart && <StockChartModal code={chart.code} name={chart.name} onClose={() => setChart(null)} />}
 
       {emotionOpen && <EmotionConfigDialog onClose={() => setEmotionOpen(false)} />}
+
+      {detail && (
+        <TrendDetailDialog
+          metric={detail.metric}
+          title={detail.title}
+          day={data?.date}
+          onStock={openStock}
+          onClose={() => setDetail(null)}
+        />
+      )}
 
       {industry && (
         <Modal
@@ -519,30 +534,73 @@ function WidgetShell({
   title,
   extra,
   tone,
+  link,
+  linkTitle,
   children,
 }: {
   title: string
   extra?: React.ReactNode
   tone?: string
+  /** 卡片右上角跳转链接（如涨停梯队 → 连板梯队页） */
+  link?: string
+  linkTitle?: string
   children: React.ReactNode
 }) {
   return (
     <Card className="h-full border-border p-0" style={tone ? { borderColor: tone } : undefined}>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <span className="text-[12.5px] font-medium">{title}</span>
-        {extra != null && <span className="ml-auto truncate text-[11px] text-muted">{extra}</span>}
+        {extra != null && <span className={cn('truncate text-[11px] text-muted', link ? '' : 'ml-auto')}>{extra}</span>}
+        {link && (
+          <Link
+            to={link}
+            title={linkTitle ?? '打开详情页'}
+            className={cn(
+              'inline-flex shrink-0 items-center justify-center rounded p-0.5 text-muted transition-colors hover:bg-elevated hover:text-accent',
+              extra == null && 'ml-auto',
+            )}
+          >
+            <ArrowUpRight size={13} />
+          </Link>
+        )}
       </div>
       <div className="p-3">{children}</div>
     </Card>
   )
 }
 
-function MiniMetric({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
-  return (
-    <div className="rounded-input bg-elevated/40 px-2 py-1.5">
-      <div className="text-[10px] text-muted">{label}</div>
+function MiniMetric({
+  label,
+  value,
+  tone,
+  onClick,
+}: {
+  label: string
+  value: React.ReactNode
+  tone?: string
+  onClick?: () => void
+}) {
+  const inner = (
+    <>
+      <div className="flex items-center gap-1 text-[10px] text-muted">
+        <span>{label}</span>
+        {onClick && <ArrowUpRight size={9} className="opacity-0 transition-opacity group-hover:opacity-100" />}
+      </div>
       <div className={cn('num mt-0.5 text-[13px] font-semibold leading-none', tone ?? 'text-foreground')}>{value}</div>
-    </div>
+    </>
+  )
+  if (!onClick) {
+    return <div className="rounded-input bg-elevated/40 px-2 py-1.5">{inner}</div>
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title="查看明细"
+      className="group rounded-input border border-transparent bg-elevated/40 px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-elevated/70"
+    >
+      {inner}
+    </button>
   )
 }
 
@@ -792,7 +850,13 @@ function RadarWidget({ data, onConfig }: { data: MarketDashboardData; onConfig: 
   )
 }
 
-function TrendWidget({ data }: { data: MarketDashboardData }) {
+function TrendWidget({
+  data,
+  onDetail,
+}: {
+  data: MarketDashboardData
+  onDetail: (metric: string, title: string) => void
+}) {
   const t = data.trend
   const a = data.activity
   const ratio =
@@ -806,23 +870,23 @@ function TrendWidget({ data }: { data: MarketDashboardData }) {
         </div>
       ) : (
         <div className="grid grid-cols-3 gap-1.5">
-          <MiniMetric label="站上MA5" value={`${t.aboveMa5Pct}%`} tone="text-accent" />
-          <MiniMetric label="站上MA20" value={`${t.aboveMa20Pct}%`} tone="text-accent" />
-          <MiniMetric label="站上MA60" value={`${t.aboveMa60Pct}%`} tone="text-accent" />
-          <MiniMetric label="60日新高" value={t.newHigh} tone="text-bull" />
-          <MiniMetric label="60日新低" value={t.newLow} tone="text-bear" />
+          <MiniMetric label="站上MA5" value={`${t.aboveMa5Pct}%`} tone="text-accent" onClick={() => onDetail('aboveMa5', '站上 MA5')} />
+          <MiniMetric label="站上MA20" value={`${t.aboveMa20Pct}%`} tone="text-accent" onClick={() => onDetail('aboveMa20', '站上 MA20')} />
+          <MiniMetric label="站上MA60" value={`${t.aboveMa60Pct}%`} tone="text-accent" onClick={() => onDetail('aboveMa60', '站上 MA60')} />
+          <MiniMetric label="60日新高" value={t.newHigh} tone="text-bull" onClick={() => onDetail('newHigh', '60 日新高')} />
+          <MiniMetric label="60日新低" value={t.newLow} tone="text-bear" onClick={() => onDetail('newLow', '60 日新低')} />
           <MiniMetric label="高低比" value={`${ratio}%`} tone={t.newHigh >= t.newLow ? 'text-bull' : 'text-bear'} />
         </div>
       )}
       <div className="mt-2 border-t border-border/60 pt-2">
         <div className="mb-1.5 text-[11px] text-muted">实用监控</div>
         <div className="grid grid-cols-3 gap-1.5">
-          <MiniMetric label="炸板" value={data.limit?.broken ?? 0} tone="text-warning" />
-          <MiniMetric label="跌停" value={data.limit?.down ?? 0} tone="text-bear" />
-          <MiniMetric label="高换手" value={a?.highTurnover ?? 0} tone="text-accent" />
-          <MiniMetric label="放量占比" value={`${a?.highVolPct ?? 0}%`} tone="text-accent" />
-          <MiniMetric label="平均量比" value={a?.avgVolRatio ?? '—'} tone="text-accent" />
-          <MiniMetric label="平均换手" value={a?.avgTurnover == null ? '—' : `${a.avgTurnover}%`} tone="text-accent" />
+          <MiniMetric label="炸板" value={data.limit?.broken ?? 0} tone="text-warning" onClick={() => onDetail('broken', '炸板')} />
+          <MiniMetric label="跌停" value={data.limit?.down ?? 0} tone="text-bear" onClick={() => onDetail('limitDown', '跌停')} />
+          <MiniMetric label="高换手" value={a?.highTurnover ?? 0} tone="text-accent" onClick={() => onDetail('highTurnover', '高换手（≥5%）')} />
+          <MiniMetric label="放量占比" value={`${a?.highVolPct ?? 0}%`} tone="text-accent" onClick={() => onDetail('highVol', '放量股（量比 ≥1.5）')} />
+          <MiniMetric label="平均量比" value={a?.avgVolRatio ?? '—'} tone="text-accent" onClick={() => onDetail('avgVolRatio', '量比排行')} />
+          <MiniMetric label="平均换手" value={a?.avgTurnover == null ? '—' : `${a.avgTurnover}%`} tone="text-accent" onClick={() => onDetail('avgTurnover', '换手率排行')} />
         </div>
       </div>
     </WidgetShell>
@@ -835,6 +899,8 @@ function LadderWidget({ data }: { data: MarketDashboardData }) {
   return (
     <WidgetShell
       title="涨停梯队"
+      link="/analysis/limit-ladder"
+      linkTitle="打开连板梯队页面"
       extra={`涨停 ${limit?.up ?? 0} · 炸板 ${limit?.broken ?? 0} · 跌停 ${limit?.down ?? 0}`}
     >
       <div className="mb-2 flex items-center justify-between rounded bg-elevated/55 px-2 py-1.5 text-[11px]">
@@ -882,12 +948,16 @@ function RankWidget({
   title,
   rank,
   extra,
+  link,
+  linkTitle,
   onStock,
   onGroup,
 }: {
   title: string
   rank?: MarketDashboardData['conceptRank']
   extra?: string | null
+  link?: string
+  linkTitle?: string
   onStock: (code?: string | null, name?: string | null) => void
   onGroup: (item: MarketRankItem) => void
 }) {
@@ -895,7 +965,12 @@ function RankWidget({
   const lagging = rank?.lagging ?? []
   const hasData = leading.length > 0 || lagging.length > 0
   return (
-    <WidgetShell title={title} extra={hasData ? extra ?? '领涨 / 领跌 · 点击板块看成分股' : undefined}>
+    <WidgetShell
+      title={title}
+      link={link}
+      linkTitle={linkTitle}
+      extra={hasData ? extra ?? '领涨 / 领跌 · 点击板块看成分股' : undefined}
+    >
       {!hasData ? (
         <div className="flex h-40 flex-col items-center justify-center gap-1 text-[12px] text-muted">
           <div>暂无数据</div>
@@ -1276,6 +1351,137 @@ function EmotionConfigDialog({ onClose }: { onClose: () => void }) {
         >
           {saving ? '保存中…' : '保存并重算'}
         </button>
+      </div>
+    </Modal>
+  )
+}
+
+/** 趋势 / 实用监控指标明细：点卡片指标 → 弹出成分/排行列表，点行看 K 线 */
+function TrendDetailDialog({
+  metric,
+  title,
+  day,
+  onStock,
+  onClose,
+}: {
+  metric: string
+  title: string
+  day?: string
+  onStock: (code?: string | null, name?: string | null) => void
+  onClose: () => void
+}) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['market-trend-detail', metric, day],
+    queryFn: () => api.marketDashboardTrendDetail(metric, day),
+    staleTime: 60_000,
+  })
+  const rows: MarketTrendDetailRow[] = data?.rows ?? []
+  const indicatorLabel = data?.indicatorLabel ?? ''
+  const isTurnover = metric === 'highTurnover' || metric === 'avgTurnover'
+  const isVol = metric === 'highVol' || metric === 'avgVolRatio'
+
+  return (
+    <Modal
+      onClose={onClose}
+      ariaLabel={title}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="w-[860px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <span className="text-sm font-medium">{title}</span>
+        <span className="text-[11px] text-muted">
+          {data ? `${data.total} 只${data.total > rows.length ? ` · 显示前 ${rows.length}` : ''}` : ''}
+          {day ? ` · ${day}` : ''}
+        </span>
+        <button
+          onClick={onClose}
+          aria-label="关闭"
+          className="ml-auto rounded p-1 text-muted hover:bg-elevated hover:text-foreground"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <div className="max-h-[68vh] overflow-y-auto p-3">
+        {isLoading ? (
+          <PageLoading />
+        ) : rows.length === 0 ? (
+          <div className="py-10 text-center text-[12px] text-muted">暂无数据（该指标当天没有符合条件的股票）</div>
+        ) : (
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-surface text-[11px] text-muted">
+              <tr className="border-b border-border/60">
+                <th className="py-1.5 text-left font-normal">名称</th>
+                <th className="py-1.5 text-right font-normal">现价</th>
+                <th className="py-1.5 text-right font-normal">涨跌幅</th>
+                <th className="py-1.5 text-right font-normal">成交额</th>
+                <th className="py-1.5 text-right font-normal">换手</th>
+                <th className="py-1.5 text-right font-normal">量比</th>
+                {indicatorLabel && <th className="py-1.5 text-right font-normal">{indicatorLabel}</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const tag = boardTag(r.code)
+                return (
+                  <tr
+                    key={`${r.code}-${r.pct}-${r.value}`}
+                    onClick={() => {
+                      onClose()
+                      onStock(r.code, r.name)
+                    }}
+                    className="cursor-pointer border-b border-border/30 last:border-b-0 hover:bg-elevated/40"
+                  >
+                    <td className="py-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span>{r.name || r.code}</span>
+                        {tag && (
+                          <span
+                            className={cn(
+                              'inline-flex h-3 shrink-0 items-center rounded border px-1 text-[8px] font-bold leading-none',
+                              tag.cls,
+                            )}
+                          >
+                            {tag.label}
+                          </span>
+                        )}
+                        <span className="num text-[10px] text-muted">{r.code}</span>
+                      </div>
+                    </td>
+                    <td className="num py-1.5 text-right">{r.price == null ? '—' : r.price.toFixed(2)}</td>
+                    <td className={cn('num py-1.5 text-right', pctTone(r.pct))}>{fmtPct(r.pct)}</td>
+                    <td className="num py-1.5 text-right text-secondary">{fmtAmount(r.amount)}</td>
+                    <td
+                      className={cn(
+                        'num py-1.5 text-right',
+                        isTurnover ? 'text-accent' : 'text-secondary',
+                        r.turnoverRate == null && 'text-muted',
+                      )}
+                    >
+                      {r.turnoverRate == null ? '—' : `${r.turnoverRate.toFixed(2)}%`}
+                    </td>
+                    <td className={cn('num py-1.5 text-right', isVol ? 'text-accent' : 'text-secondary')}>
+                      {r.volRatio == null ? '—' : r.volRatio.toFixed(2)}
+                    </td>
+                    {indicatorLabel && (
+                      <td className="num py-1.5 text-right text-secondary">
+                        {r.value == null
+                          ? '—'
+                          : metric === 'broken'
+                            ? `${r.value} 次`
+                            : metric.startsWith('aboveMa')
+                              ? `${r.value > 0 ? '+' : ''}${r.value.toFixed(2)}%`
+                              : r.value.toFixed(2)}
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <div className="border-t border-border px-4 py-2 text-[11px] text-muted">
+        点击任意一行打开该股票 K 线；MA 明细按成交额排序，换手/量比按对应指标排序
       </div>
     </Modal>
   )
