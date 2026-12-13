@@ -679,6 +679,7 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 | 成分股表 | `concept_member`（`concept_code + stock_code` 唯一）：概念成员持久化，读取优先走库（24h 内不重复回源） |
 | 成分股行情 | 成员从库里取，价格/涨跌幅用批量行情（东财 ulist → 腾讯兜底，25 秒缓存） |
 | 实时快照 | 每次拉实时概览时顺带 upsert 当天快照（30 秒缓存），收盘后即为最终值 |
+| 限流兜底 | 东财 clist 被限流时，用 `ulist` 批量取板块指数（90.BKxxxx）的涨跌幅/成交额，只更新这两列（不会覆盖涨跌家数/领涨股） |
 | 定时任务 | `ConceptSnapshotTask` 每个交易日 **15:30** 落当日快照（任务管理页可手动执行） |
 | 历史回填 | `POST /concept_analysis/backfill?days=30`：逐个概念拉板块日 K（pct/成交额），只补 pct 不动完整快照 |
 | 成分股回填 | `POST /concept_analysis/members/backfill?limit=100&force=0`：**分批**回填（默认只补缺失、每批 100 个）；单概念 `POST /concept_analysis/members/refresh?code=` |

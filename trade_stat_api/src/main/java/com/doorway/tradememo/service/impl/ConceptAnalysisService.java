@@ -150,7 +150,12 @@ public class ConceptAnalysisService {
         }
         live.put("date", expected);
         try {
-            saveSnapshot(expected, (List<Map<String, Object>>) live.get("concepts"));
+            if ("ulist".equals(live.get("fallback"))) {
+                // 兜底只有 pct/成交额：只更新这两列，避免把已有的涨跌家数/领涨股覆盖成 null
+                savePctSnapshot(expected, (List<Map<String, Object>>) live.get("concepts"));
+            } else {
+                saveSnapshot(expected, (List<Map<String, Object>>) live.get("concepts"));
+            }
         } catch (Exception e) {
             log.warn("[概念分析] 快照落库失败 {}", e.getMessage());
         }
@@ -307,12 +312,144 @@ public class ConceptAnalysisService {
             }
         }
 
+        if (concepts.isEmpty()) {
+            // 东财 clist 被限流时，用 ulist 批量拉「板块指数」快照兜底（涨跌幅/成交额）
+            Map<String, Object> fallback = fetchBoardOverviewViaUlist();
+            if (fallback != null) {
+                return fallback;
+            }
+        }
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("time", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         out.put("total", concepts.size());
         out.put("breadth", breadth(upConcepts, downConcepts, flatConcepts));
         out.put("concepts", concepts);
         return out;
+    }
+
+    /**
+     * 用 ulist 批量取板块指数（90.BKxxxx）的涨跌幅/成交额。
+     * 涨跌家数与领涨股依赖 clist，拿不到时留空（前端显示 —）。
+     */
+    private Map<String, Object> fetchBoardOverviewViaUlist() {
+        String latest = dailyMapper.maxDay();
+        if (latest == null) {
+            return null;
+        }
+        List<ConceptDaily> base = dailyMapper.listByDay(latest);
+        if (CollectionUtils.isEmpty(base)) {
+            return null;
+        }
+        Map<String, ConceptDaily> byCode = new LinkedHashMap<>();
+        List<String> codes = new ArrayList<>();
+        for (ConceptDaily d : base) {
+            if (d.getCode() != null) {
+                byCode.put(d.getCode(), d);
+                codes.add(d.getCode());
+            }
+        }
+        Map<String, JSONObject> quotes = new LinkedHashMap<>();
+        int from = 0;
+        while (from < codes.size()) {
+            int to = Math.min(from + 60, codes.size());
+            StringBuilder secids = new StringBuilder();
+            for (int i = from; i < to; i++) {
+                if (secids.length() > 0) {
+                    secids.append(',');
+                }
+                secids.append("90.").append(codes.get(i));
+            }
+            String url = "https://push2.eastmoney.com/api/qt/ulist.np/get?secids=" + secids
+                    + "&fields=f2,f3,f6,f12,f14&ut=fa5fd1943c7b386f172d6893dbfba10b";
+            JSONObject root = getJson(url);
+            if (root == null) {
+                root = getJson(url.replace("push2.", "push2his."));
+            }
+            JSONObject data = root == null ? null : root.getJSONObject("data");
+            JSONArray diff = data == null ? null : data.getJSONArray("diff");
+            if (diff != null) {
+                for (int i = 0; i < diff.size(); i++) {
+                    JSONObject o = diff.getJSONObject(i);
+                    String c = o.getString("f12");
+                    if (c != null) {
+                        quotes.put(c, o);
+                    }
+                }
+            }
+            from = to;
+            sleep(80);
+        }
+        if (quotes.isEmpty()) {
+            return null;
+        }
+        List<Map<String, Object>> concepts = new ArrayList<>();
+        int up = 0;
+        int down = 0;
+        int flat = 0;
+        for (String code : codes) {
+            ConceptDaily baseRow = byCode.get(code);
+            JSONObject q = quotes.get(code);
+            if (baseRow == null || q == null) {
+                continue;
+            }
+            double pct = dbl(q, "f3") / 100.0;
+            double amount = dbl(q, "f6");
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("code", code);
+            m.put("name", baseRow.getName());
+            m.put("pct", round(pct, 2));
+            m.put("amount", amount);
+            m.put("mainInflow", null);
+            m.put("upCount", null);
+            m.put("downCount", null);
+            m.put("flatCount", null);
+            m.put("count", null);
+            m.put("upRate", null);
+            m.put("leaderName", null);
+            m.put("leaderCode", null);
+            m.put("leaderPct", null);
+            double heat = (clamp((pct + 2) / 9) * 0.6
+                    + clamp(Math.log1p(Math.max(amount, 0)) / Math.log1p(80_000_000_000d)) * 0.4) * 100;
+            m.put("heatScore", round(heat, 1));
+            m.put("riskScore", round(clamp((-pct + 1) / 8) * 100, 1));
+            m.put("leaderScore", 0);
+            concepts.add(m);
+            if (pct > 0) {
+                up++;
+            } else if (pct < 0) {
+                down++;
+            } else {
+                flat++;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("time", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        out.put("total", concepts.size());
+        out.put("breadth", breadth(up, down, flat));
+        out.put("concepts", concepts);
+        out.put("fallback", "ulist");
+        return out;
+    }
+
+    /** 只有 pct/成交额时使用：不覆盖其它字段 */
+    private void savePctSnapshot(String day, List<Map<String, Object>> concepts) {
+        if (CollectionUtils.isEmpty(concepts)) {
+            return;
+        }
+        List<ConceptDaily> rows = new ArrayList<>(concepts.size());
+        for (Map<String, Object> c : concepts) {
+            ConceptDaily d = new ConceptDaily();
+            d.setDay(day);
+            d.setCode((String) c.get("code"));
+            d.setName((String) c.get("name"));
+            d.setPct(bd(c.get("pct")));
+            d.setAmount(bd(c.get("amount")));
+            rows.add(d);
+        }
+        for (int i = 0; i < rows.size(); i += 300) {
+            dailyMapper.upsertPctBatch(rows.subList(i, Math.min(i + 300, rows.size())));
+        }
     }
 
     private void saveSnapshot(String day, List<Map<String, Object>> concepts) {
