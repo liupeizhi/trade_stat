@@ -118,6 +118,11 @@ export default function MarketDashboard() {
   const [industry, setIndustry] = useState<{ code: string; name: string } | null>(null)
   const [emotionOpen, setEmotionOpen] = useState(false)
   const [detail, setDetail] = useState<{ metric: string; title: string } | null>(null)
+  const [listDetail, setListDetail] = useState<{
+    title: string
+    mode: 'pct' | 'amount' | 'turnover'
+    rows: MarketStockRow[]
+  } | null>(null)
 
   const datesQuery = useQuery({
     queryKey: ['market-dashboard-dates'],
@@ -233,13 +238,45 @@ export default function MarketDashboard() {
       case 'monitor':
         return <MonitorWidget data={data} onStock={openStock} />
       case 'gainers':
-        return <StockList title="涨幅榜" rows={data.topGainers} mode="pct" onStock={openStock} />
+        return (
+          <StockList
+            title="涨幅榜"
+            rows={data.topGainers}
+            mode="pct"
+            onStock={openStock}
+            onMore={(rows) => setListDetail({ title: '涨幅榜', mode: 'pct', rows })}
+          />
+        )
       case 'losers':
-        return <StockList title="跌幅榜" rows={data.topLosers} mode="pct" onStock={openStock} />
+        return (
+          <StockList
+            title="跌幅榜"
+            rows={data.topLosers}
+            mode="pct"
+            onStock={openStock}
+            onMore={(rows) => setListDetail({ title: '跌幅榜', mode: 'pct', rows })}
+          />
+        )
       case 'turnover':
-        return <StockList title="成交额榜" rows={data.turnoverLeaders} mode="amount" onStock={openStock} />
+        return (
+          <StockList
+            title="成交额榜"
+            rows={data.turnoverLeaders}
+            mode="amount"
+            onStock={openStock}
+            onMore={(rows) => setListDetail({ title: '成交额榜', mode: 'amount', rows })}
+          />
+        )
       case 'activity':
-        return <StockList title="活跃换手" rows={data.activeLeaders} mode="turnover" onStock={openStock} />
+        return (
+          <StockList
+            title="活跃换手"
+            rows={data.activeLeaders}
+            mode="turnover"
+            onStock={openStock}
+            onMore={(rows) => setListDetail({ title: '活跃换手', mode: 'turnover', rows })}
+          />
+        )
       default:
         return null
     }
@@ -331,6 +368,16 @@ export default function MarketDashboard() {
       {chart && <StockChartModal code={chart.code} name={chart.name} onClose={() => setChart(null)} />}
 
       {emotionOpen && <EmotionConfigDialog onClose={() => setEmotionOpen(false)} />}
+
+      {listDetail && (
+        <StockListDetailDialog
+          title={listDetail.title}
+          mode={listDetail.mode}
+          rows={listDetail.rows}
+          onStock={openStock}
+          onClose={() => setListDetail(null)}
+        />
+      )}
 
       {detail && (
         <TrendDetailDialog
@@ -1054,15 +1101,32 @@ function StockList({
   rows,
   mode,
   onStock,
+  onMore,
 }: {
   title: string
   rows?: MarketStockRow[]
   mode: 'pct' | 'amount' | 'turnover'
   onStock: (code?: string | null, name?: string | null) => void
+  onMore?: (rows: MarketStockRow[]) => void
 }) {
   const list = rows ?? []
   return (
-    <WidgetShell title={title} extra={`TOP ${Math.min(list.length, 8)}`}>
+    <WidgetShell
+      title={title}
+      extra={
+        <span className="flex items-center gap-2">
+          <span>TOP {Math.min(list.length, 8)}</span>
+          {onMore && list.length > 8 && (
+            <button
+              onClick={() => onMore(list)}
+              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] text-muted transition-colors hover:bg-elevated hover:text-accent"
+            >
+              查看更多 <ArrowUpRight size={10} />
+            </button>
+          )}
+        </span>
+      }
+    >
       <div className="space-y-1">
         {list.slice(0, 8).map((r, idx) => {
           const tag = boardTag(r.code)
@@ -1482,6 +1546,119 @@ function TrendDetailDialog({
       </div>
       <div className="border-t border-border px-4 py-2 text-[11px] text-muted">
         点击任意一行打开该股票 K 线；MA 明细按成交额排序，换手/量比按对应指标排序
+      </div>
+    </Modal>
+  )
+}
+
+/** 榜单查看更多：弹窗展示最多 50 条，点行看 K 线 */
+function StockListDetailDialog({
+  title,
+  mode,
+  rows,
+  onStock,
+  onClose,
+}: {
+  title: string
+  mode: 'pct' | 'amount' | 'turnover'
+  rows: MarketStockRow[]
+  onStock: (code?: string | null, name?: string | null) => void
+  onClose: () => void
+}) {
+  const list = rows.slice(0, 100)
+  const highlight = mode === 'amount' ? 'amount' : mode === 'turnover' ? 'turnoverRate' : 'pct'
+  return (
+    <Modal
+      onClose={onClose}
+      ariaLabel={title}
+      overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      panelClassName="w-[760px] max-w-[94vw] rounded-dialog border border-border bg-surface p-0"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <span className="text-sm font-medium">{title}</span>
+        <span className="text-[11px] text-muted">{list.length} 条</span>
+        <button
+          onClick={onClose}
+          aria-label="关闭"
+          className="ml-auto rounded p-1 text-muted hover:bg-elevated hover:text-foreground"
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <div className="max-h-[68vh] overflow-y-auto p-3">
+        <table className="w-full text-[12px]">
+          <thead className="sticky top-0 bg-surface text-[11px] text-muted">
+            <tr className="border-b border-border/60">
+              <th className="w-8 py-1.5 text-left font-normal">#</th>
+              <th className="py-1.5 text-left font-normal">名称</th>
+              <th className="py-1.5 text-right font-normal">现价</th>
+              <th className="py-1.5 text-right font-normal">涨跌幅</th>
+              <th className="py-1.5 text-right font-normal">成交额</th>
+              <th className="py-1.5 text-right font-normal">换手</th>
+              <th className="py-1.5 text-right font-normal">量比</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((r, idx) => {
+              const tag = boardTag(r.code)
+              return (
+                <tr
+                  key={`${r.code}-${idx}`}
+                  onClick={() => {
+                    onClose()
+                    onStock(r.code, r.name)
+                  }}
+                  className="cursor-pointer border-b border-border/30 last:border-b-0 hover:bg-elevated/40"
+                >
+                  <td className="num py-1.5 text-muted">{idx + 1}</td>
+                  <td className="py-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span>{r.name || r.code}</span>
+                      {tag && (
+                        <span
+                          className={cn(
+                            'inline-flex h-3 shrink-0 items-center rounded border px-1 text-[8px] font-bold leading-none',
+                            tag.cls,
+                          )}
+                        >
+                          {tag.label}
+                        </span>
+                      )}
+                      <span className="num text-[10px] text-muted">{r.code}</span>
+                    </div>
+                  </td>
+                  <td className="num py-1.5 text-right">{r.close == null ? '—' : r.close.toFixed(2)}</td>
+                  <td className={cn('num py-1.5 text-right', highlight === 'pct' ? 'font-semibold' : '', pctTone(r.pct))}>
+                    {fmtPct(r.pct)}
+                  </td>
+                  <td
+                    className={cn(
+                      'num py-1.5 text-right',
+                      highlight === 'amount' ? 'font-semibold text-foreground' : 'text-secondary',
+                    )}
+                  >
+                    {fmtAmount(r.amount)}
+                  </td>
+                  <td
+                    className={cn(
+                      'num py-1.5 text-right',
+                      highlight === 'turnoverRate' ? 'font-semibold text-accent' : 'text-secondary',
+                      r.turnoverRate == null && 'text-muted',
+                    )}
+                  >
+                    {r.turnoverRate == null ? '—' : `${r.turnoverRate.toFixed(2)}%`}
+                  </td>
+                  <td className="num py-1.5 text-right text-secondary">
+                    {r.volRatio == null ? '—' : r.volRatio.toFixed(2)}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="border-t border-border px-4 py-2 text-[11px] text-muted">
+        点击任意一行打开该股票 K 线；榜单按当前快照的对应指标排序（最多 100 条）
       </div>
     </Modal>
   )

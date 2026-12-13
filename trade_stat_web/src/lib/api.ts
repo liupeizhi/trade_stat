@@ -389,6 +389,7 @@ export interface MarketStockRow {
   pct?: number | null
   amount?: number | null
   turnoverRate?: number | null
+  volRatio?: number | null
 }
 
 export interface MarketRankItem {

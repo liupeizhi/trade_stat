@@ -239,7 +239,8 @@ public class MarketDashboardService {
                 s.put("name", name);
             }
             s.put("turnoverRate", num(q.get("turnoverRate")));
-            s.put("volRatio", num(q.get("volRatio")));
+            Double volRatio = num(q.get("volRatio"));
+            s.put("volRatio", volRatio != null && volRatio > 0 ? volRatio : null);
             s.put("floatCap", num(q.get("floatCap")));
             s.put("marketCap", num(q.get("marketCap")));
         }
@@ -377,10 +378,10 @@ public class MarketDashboardService {
         out.put("emotionMetrics", metrics);
 
         // ===== 四榜单 =====
-        out.put("topGainers", topRows(stocks, "pct", true, 8));
-        out.put("topLosers", topRows(stocks, "pct", false, 8));
-        out.put("turnoverLeaders", topRows(stocks, "amount", true, 8));
-        out.put("activeLeaders", topRows(stocks, "turnoverRate", true, 8));
+        out.put("topGainers", topRows(stocks, "pct", true, 100));
+        out.put("topLosers", topRows(stocks, "pct", false, 100));
+        out.put("turnoverLeaders", topRows(stocks, "amount", true, 100));
+        out.put("activeLeaders", topRows(stocks, "turnoverRate", true, 100));
 
         // ===== 自选 / 持仓异动 =====
         out.put("monitor", monitor(stocks, limit));
@@ -1123,6 +1124,7 @@ public class MarketDashboardService {
             m.put("pct", s.get("pct"));
             m.put("amount", s.get("amount"));
             m.put("turnoverRate", s.get("turnoverRate"));
+            m.put("volRatio", s.get("volRatio"));
             out.add(m);
         }
         return out;
