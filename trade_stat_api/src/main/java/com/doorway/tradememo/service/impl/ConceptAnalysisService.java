@@ -98,6 +98,9 @@ public class ConceptAnalysisService {
     private HithinkClient hithinkClient;
 
     @Autowired
+    private DataSourceService dataSourceService;
+
+    @Autowired
     private AiSettingService aiSettingService;
 
     @Autowired
@@ -944,6 +947,9 @@ public class ConceptAnalysisService {
     // ================================================================
 
     private JSONObject clist(String fs, int pn, int pz, String fid, String fields) {
+        if (!dataSourceService.isEnabled("eastmoney")) {
+            return null;
+        }
         // 东财 clist 对参数编码敏感（+ 必须保持字面量），手工拼 URL；
         // 主站偶发 EOF/空包，换备用镜像并重试，避免把 0 条结果当成真实空数据。
         JSONObject last = null;

@@ -1,0 +1,8 @@
+-- 数据源开关 / Key 配置
+CREATE TABLE IF NOT EXISTS data_source_setting (
+    source_key VARCHAR(32) NOT NULL,
+    enabled TINYINT NOT NULL DEFAULT 1,
+    api_key VARCHAR(255) DEFAULT NULL,
+    updated_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (source_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='数据源配置';

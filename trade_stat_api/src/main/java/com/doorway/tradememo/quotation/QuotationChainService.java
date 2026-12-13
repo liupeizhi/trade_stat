@@ -46,6 +46,9 @@ public class QuotationChainService {
     @Autowired
     private List<QuotationProvider> providers;
 
+    @Autowired
+    private com.doorway.tradememo.service.impl.DataSourceService dataSourceService;
+
     /**
      * 取日 K 线（优先本地缓存，缺失再联网并按优先级降级）。
      *
@@ -360,7 +363,29 @@ public class QuotationChainService {
      * 显式排序而不是依赖注入顺序，避免改动 Spring 配置时打乱降级链。
      */
     private List<QuotationProvider> orderedProviders() {
-        List<QuotationProvider> list = new ArrayList<>(providers);
+        List<QuotationProvider> list = new ArrayList<>();
+        for (QuotationProvider p : providers) {
+            String key;
+            switch (p.name()) {
+                case "东方财富":
+                    key = "eastmoney";
+                    break;
+                case "腾讯":
+                    key = "tencent";
+                    break;
+                case "新浪":
+                    key = "sina";
+                    break;
+                case "同花顺":
+                    key = "ths_web";
+                    break;
+                default:
+                    key = null;
+            }
+            if (key == null || dataSourceService.isEnabled(key)) {
+                list.add(p);
+            }
+        }
         list.sort(Comparator.comparingInt(p -> priority(p.name())));
         return list;
     }

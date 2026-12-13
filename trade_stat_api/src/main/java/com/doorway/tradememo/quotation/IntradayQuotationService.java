@@ -49,6 +49,9 @@ public class IntradayQuotationService {
     @Autowired
     private StockConditionMapper stockConditionMapper;
 
+    @Autowired
+    private com.doorway.tradememo.service.impl.DataSourceService dataSourceService;
+
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
     private static class Cached {
@@ -199,7 +202,9 @@ public class IntradayQuotationService {
         }
         IntradaySeries em = null;
         try {
-            em = fetchFromEastMoney(code, preferBeforeDay);
+            if (dataSourceService.isEnabled("eastmoney")) {
+                em = fetchFromEastMoney(code, preferBeforeDay);
+            }
         } catch (Exception e) {
             log.warn("[分时] 东财失败 code={}: {}", code, e.getMessage());
         }
@@ -207,7 +212,8 @@ public class IntradayQuotationService {
         if (series == null || !series.isAvailable()) {
             // 东财没有当日数据（未开盘，或接口偶发 502）→ 试新浪
             try {
-                IntradaySeries sina = fetchFromSina(code, preferBeforeDay);
+                IntradaySeries sina = dataSourceService.isEnabled("sina")
+                        ? fetchFromSina(code, preferBeforeDay) : null;
                 if (sina != null && sina.isAvailable()) {
                     series = sina;
                     if (em != null && em.getPreClose() > 0) {

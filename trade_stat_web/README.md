@@ -579,6 +579,27 @@ const sortedRows = useMemo(() => {
   - `GET /system/ai_tasks?type=&status=&page=&pageSize=` → AI 任务记录（分页）
   - `GET /system/ai_tasks/{type}/{reportId}` → 报告正文
 
+## 数据源管理（系统设置 → 数据源）
+
+`/settings/sources`，统一管理全部行情/资料数据源：
+
+| 数据源 | 类型 | 能力 |
+|---|---|---|
+| 东方财富 | 免费 | 日K/分时/板块/涨停池/财务/股东/公告/新闻/股票列表 |
+| 腾讯 | 免费 | 日K备用/秒级快照/代码检索 |
+| 新浪 | 免费 | 日K备用/分时备用 |
+| 同花顺网页 | 免费 | 日K备用 |
+| 同花顺金融数据（官方） | 需 Key | 官方快照/概念成分/涨停池兜底 |
+| 搜狐 | 免费 | 新股日历 |
+
+- **开关**：关闭后对应降级链会跳过该源（`QuotationChainService`、分时、实时快照、批量行情、概念成分、涨停池、除权检测等都会检查）
+- **Key**：同花顺官方的 Key 可在页面填写（数据库优先，留空不覆盖），保存后立即生效；未配置时回退环境变量/本地文件
+- **测试**：单个测试 / 一键全部测试，显示可用性与毫秒延迟（东财、腾讯、新浪、同花顺网页、同花顺官方、搜狐）
+- 接口：`GET /data_sources`、`POST /data_sources/{key}`、`POST /data_sources/{key}/test`
+- 配置存 `data_source_setting` 表（enabled / api_key），开关缓存 5 秒，保存立即失效
+
+AI 模型的 Key 仍在「AI 设置」里管理。
+
 ## 同花顺官方金融数据（可选接入）
 
 同花顺官方 A 股数据服务（[Financial-API](https://github.com/Hithink-Tech-Org/Financial-API)，Base `https://fuyao.aicubes.cn`，Header `X-api-key`）。

@@ -4,6 +4,7 @@ import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
@@ -52,6 +53,9 @@ public class RealtimeQuoteService {
         private long ts;
     }
 
+    @Autowired
+    private com.doorway.tradememo.service.impl.DataSourceService dataSourceService;
+
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
     private static class Cached {
@@ -65,7 +69,7 @@ public class RealtimeQuoteService {
      */
     public Map<String, Snapshot> fetchAll(List<String> codes) {
         Map<String, Snapshot> result = new LinkedHashMap<>();
-        if (CollectionUtils.isEmpty(codes)) {
+        if (CollectionUtils.isEmpty(codes) || !dataSourceService.isEnabled("tencent")) {
             return result;
         }
         for (String code : codes) {

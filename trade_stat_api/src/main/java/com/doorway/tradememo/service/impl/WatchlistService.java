@@ -44,6 +44,9 @@ public class WatchlistService {
     @Autowired
     private StockWatchlistMapper watchlistMapper;
 
+    @Autowired
+    private DataSourceService dataSourceService;
+
     public Map<String, Object> listWithQuotes() {
         List<StockWatchlist> items = watchlistMapper.list();
         Map<String, Map<String, Object>> quotes = fetchQuotes(items);
@@ -101,7 +104,8 @@ public class WatchlistService {
                 secids.append(marketPrefix(items.get(i).getCode())).append('.').append(items.get(i).getCode());
             }
             boolean ok = false;
-            for (String host : QUOTE_HOSTS) {
+            boolean emEnabled = dataSourceService.isEnabled("eastmoney");
+            for (String host : emEnabled ? QUOTE_HOSTS : new String[0]) {
                 if (ok) {
                     break;
                 }
@@ -126,7 +130,7 @@ public class WatchlistService {
             from = to;
         }
         // 东财整体不可用时（限流/网络），用腾讯快照兜底
-        if (out.size() < items.size()) {
+        if (out.size() < items.size() && dataSourceService.isEnabled("tencent")) {
             Map<String, Map<String, Object>> tx = fetchTencent(items);
             for (Map.Entry<String, Map<String, Object>> e : tx.entrySet()) {
                 out.putIfAbsent(e.getKey(), e.getValue());

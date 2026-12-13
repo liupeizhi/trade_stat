@@ -61,6 +61,9 @@ public class LimitLadderService {
     @Autowired
     private HithinkClient hithinkClient;
 
+    @Autowired
+    private DataSourceService dataSourceService;
+
     private static class Cache {
         final long at = System.currentTimeMillis();
         final boolean live;
@@ -416,7 +419,8 @@ public class LimitLadderService {
                 return poolFromRows(day, rows);
             }
         }
-        Pool p = fetchPoolRemote(apiOf(type), day, sortOf(type));
+        Pool p = dataSourceService.isEnabled("eastmoney")
+                ? fetchPoolRemote(apiOf(type), day, sortOf(type)) : null;
         if (p != null && !p.items.isEmpty()) {
             savePool(day, type, p);
             return p;

@@ -22,6 +22,7 @@ import {
   Percent,
   KeyRound,
   ListChecks,
+  Database,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -68,6 +69,7 @@ const NAV = [
       { to: '/settings/fee', label: '费率设置', icon: Percent },
       { to: '/settings/ai', label: 'AI 设置', icon: KeyRound },
       { to: '/settings/tasks', label: '任务管理', icon: ListChecks },
+      { to: '/settings/sources', label: '数据源', icon: Database },
     ],
   },
 ]

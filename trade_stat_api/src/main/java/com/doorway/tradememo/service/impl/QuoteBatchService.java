@@ -53,6 +53,9 @@ public class QuoteBatchService {
     @org.springframework.beans.factory.annotation.Autowired
     private HithinkClient hithinkClient;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private DataSourceService dataSourceService;
+
     private final Map<String, Entry> cache = new ConcurrentHashMap<>();
 
     /** 返回 code → 行情（price/pct/amount/turnoverRate/volRatio/high/low/open/preClose/marketCap/floatCap/quoteName） */
@@ -77,7 +80,8 @@ public class QuoteBatchService {
             return out;
         }
 
-        Map<String, Map<String, Object>> fetched = fetchEastMoney(missing);
+        Map<String, Map<String, Object>> fetched = dataSourceService.isEnabled("eastmoney")
+                ? fetchEastMoney(missing) : new LinkedHashMap<>();
         for (Map.Entry<String, Map<String, Object>> e : fetched.entrySet()) {
             cache.put(e.getKey(), new Entry(e.getValue()));
         }
@@ -89,7 +93,7 @@ public class QuoteBatchService {
                 stillMissing.add(c);
             }
         }
-        if (!stillMissing.isEmpty()) {
+        if (!stillMissing.isEmpty() && dataSourceService.isEnabled("tencent")) {
             Map<String, Map<String, Object>> tx = fetchTencent(stillMissing);
             for (Map.Entry<String, Map<String, Object>> e : tx.entrySet()) {
                 cache.put(e.getKey(), new Entry(e.getValue()));

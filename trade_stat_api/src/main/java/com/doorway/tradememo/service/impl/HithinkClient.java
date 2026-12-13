@@ -12,10 +12,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -51,22 +47,18 @@ public class HithinkClient {
 
     private volatile String fileKey;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private DataSourceService dataSourceService;
+
     private String key() {
-        if (apiKey != null && !apiKey.trim().isEmpty()) {
-            return apiKey.trim();
-        }
-        if (fileKey != null) {
-            return fileKey;
-        }
         try {
-            Path p = Paths.get(apiKeyFile);
-            if (Files.exists(p)) {
-                fileKey = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).trim();
+            String k = dataSourceService.hithinkKey();
+            if (k != null && !k.isEmpty()) {
+                return k;
             }
-        } catch (Exception e) {
-            log.debug("[同花顺] 读取 Key 文件失败 {} {}", apiKeyFile, e.getMessage());
+        } catch (Exception ignore) {
         }
-        return fileKey == null ? "" : fileKey;
+        return "";
     }
 
     private final OkHttpClient client = new OkHttpClient.Builder()
@@ -78,6 +70,12 @@ public class HithinkClient {
     private volatile Map<String, String> conceptNameToCode = new LinkedHashMap<>();
 
     public boolean enabled() {
+        try {
+            if (!dataSourceService.isEnabled("hithink")) {
+                return false;
+            }
+        } catch (Exception ignore) {
+        }
         return !key().isEmpty();
     }
 

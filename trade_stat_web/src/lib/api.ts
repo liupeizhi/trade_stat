@@ -374,6 +374,26 @@ export interface SystemTasksPayload {
   activeAi: ActiveAiTask[]
 }
 
+export interface DataSourceInfo {
+  key: string
+  name: string
+  category: '免费' | '需 Key' | string
+  keyRequired: boolean
+  description: string
+  capabilities: string
+  enabled: boolean
+  hasKey: boolean
+  apiKeyMasked: string
+  updatedTime?: string | null
+}
+
+export interface DataSourceTestResult {
+  key: string
+  ok: boolean
+  message: string
+  latencyMs: number
+}
+
 export interface WatchlistItem {
   code: string
   name?: string | null
@@ -983,6 +1003,16 @@ export const api = {
     request<{ type: string; id: string; content: string }>(
       `system/ai_tasks/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
     ),
+
+  // 数据源管理
+  dataSources: () => request<DataSourceInfo[]>('data_sources'),
+  saveDataSource: (key: string, payload: { enabled?: boolean; apiKey?: string }) =>
+    request<boolean>(`data_sources/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testDataSource: (key: string) =>
+    request<DataSourceTestResult>(`data_sources/${encodeURIComponent(key)}/test`, { method: 'POST' }),
 
   // 自选股
   watchlist: () => request<WatchlistPayload>('watchlist'),

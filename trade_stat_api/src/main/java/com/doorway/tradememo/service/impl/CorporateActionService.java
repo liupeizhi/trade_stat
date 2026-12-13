@@ -66,11 +66,14 @@ public class CorporateActionService {
     @Autowired
     private StockPositionMapper stockPositionMapper;
 
+    @Autowired
+    private com.doorway.tradememo.service.impl.DataSourceService dataSourceService;
+
     /**
      * 每天第一次查询该股票时调用；失败不阻塞行情（下次查询会重试）。
      */
     public void checkDaily(String code) {
-        if (code == null || code.trim().isEmpty()) {
+        if (code == null || code.trim().isEmpty() || !dataSourceService.isEnabled("eastmoney")) {
             return;
         }
         LocalDate today = LocalDate.now();
