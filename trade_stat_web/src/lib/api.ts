@@ -374,6 +374,48 @@ export interface SystemTasksPayload {
   activeAi: ActiveAiTask[]
 }
 
+export interface MarketIndex {
+  code: string
+  name: string
+  price: number
+  pct: number
+  amount: number
+}
+
+export interface MarketDashboardData {
+  date: string
+  time?: string
+  empty?: boolean
+  message?: string
+  availableDates?: string[]
+  indices?: MarketIndex[]
+  breadth?: {
+    up: number
+    down: number
+    flat: number
+    count: number
+    upPct: number
+    strongUp: number
+    strongDown: number
+    distribution: Array<{ label: string; count: number }>
+  }
+  limit?: {
+    up: number
+    down: number
+    broken: number
+    maxBoards: number
+    tiers: Array<{ boards: number; label: string; count: number }>
+  }
+  amount?: { total: number; avg: number }
+  conceptDay?: string | null
+  concepts?: Array<{ code: string; name: string; pct: number | null; amount: number | null }>
+}
+
+export interface DashboardLayoutItem {
+  i: string
+  w: number
+}
+
 export interface DataSourceInfo {
   key: string
   name: string
@@ -1003,6 +1045,21 @@ export const api = {
     request<{ type: string; id: string; content: string }>(
       `system/ai_tasks/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
     ),
+
+  // 市场看板
+  marketDashboard: (date?: string | null, refresh = false) => {
+    const q = new URLSearchParams()
+    if (date) q.set('date', date)
+    if (refresh) q.set('refresh', '1')
+    const qs = q.toString()
+    return request<MarketDashboardData>(`market_dashboard${qs ? `?${qs}` : ''}`)
+  },
+  marketDashboardDates: (limit = 120) => request<string[]>(`market_dashboard/dates?limit=${limit}`),
+  marketDashboardLayout: () => request<DashboardLayoutItem[]>('market_dashboard/layout'),
+  saveMarketDashboardLayout: (layout: DashboardLayoutItem[]) =>
+    request<boolean>('market_dashboard/layout', { method: 'POST', body: JSON.stringify({ layout }) }),
+  resetMarketDashboardLayout: () =>
+    request<boolean>('market_dashboard/layout/reset', { method: 'POST' }),
 
   // 数据源管理
   dataSources: () => request<DataSourceInfo[]>('data_sources'),

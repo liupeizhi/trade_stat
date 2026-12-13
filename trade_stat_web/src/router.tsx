@@ -12,6 +12,7 @@ const StockAnalysis = lazy(() => import('@/pages/analysis/StockAnalysis'))
 const AiAnalysis = lazy(() => import('@/pages/analysis/AiAnalysis'))
 const LimitLadderPage = lazy(() => import('@/pages/analysis/LimitLadder'))
 const ConceptAnalysisPage = lazy(() => import('@/pages/analysis/ConceptAnalysis'))
+const MarketDashboardPage = lazy(() => import('@/pages/analysis/MarketDashboard'))
 const WatchlistPage = lazy(() => import('@/pages/Watchlist'))
 const DataSourcesPage = lazy(() => import('@/pages/settings/DataSources'))
 const Current = lazy(() => import('@/pages/position/Current'))
@@ -41,6 +42,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: withSuspense(<Dashboard />) },
       { path: 'analysis/dashboard', element: withSuspense(<Dashboard />) },
+      { path: 'analysis/market', element: withSuspense(<MarketDashboardPage />) },
       { path: 'analysis/score', element: withSuspense(<Score />) },
       { path: 'analysis/backtest', element: withSuspense(<Backtest />) },
       { path: 'analysis/profit', element: withSuspense(<ProfitAnalysis />) },

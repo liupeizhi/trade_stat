@@ -23,6 +23,7 @@ import {
   KeyRound,
   ListChecks,
   Database,
+  Gauge,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -37,6 +38,7 @@ const NAV = [
     group: '分析',
     items: [
       { to: '/analysis/dashboard', label: '分析总览', icon: LineChart },
+      { to: '/analysis/market', label: '市场看板', icon: Gauge },
       { to: '/analysis/score', label: '交易评分', icon: BarChart3 },
       { to: '/analysis/profit', label: '盈亏分析', icon: TrendingUp },
       { to: '/analysis/stock', label: '个股分析', icon: Search },

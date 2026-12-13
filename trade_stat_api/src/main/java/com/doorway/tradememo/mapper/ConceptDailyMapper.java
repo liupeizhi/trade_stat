@@ -47,6 +47,9 @@ public interface ConceptDailyMapper {
     @Select("select name from concept_daily where code=#{code} order by day desc limit 1")
     String nameOfConcept(@Param("code") String code);
 
+    @Select("select max(day) from concept_daily where day <= #{day}")
+    String latestDayBefore(@Param("day") String day);
+
     @Select("select max(day) from concept_daily")
     String maxDay();
 

@@ -127,6 +127,58 @@ public class HithinkClient {
         return out;
     }
 
+    /** 指数快照（A股指数域，thscode 如 000001.SH / 399001.SZ） */
+    public List<JSONObject> indexSnapshot(List<String> thscodes) {
+        List<JSONObject> out = new ArrayList<>();
+        if (!enabled() || CollectionUtils.isEmpty(thscodes)) {
+            return out;
+        }
+        StringBuilder q = new StringBuilder();
+        for (String c : thscodes) {
+            if (q.length() > 0) {
+                q.append(',');
+            }
+            q.append(c);
+        }
+        JSONObject data = get("/api/a-share-index/prices/snapshot", map("thscodes", q.toString()));
+        JSONArray items = data == null ? null : data.getJSONArray("item");
+        if (items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                out.add(items.getJSONObject(i));
+            }
+        }
+        return out;
+    }
+
+    /** 全市场 A 股快照（分页 500/页，约 5600 只 → 12 次请求） */
+    public List<JSONObject> allMarketSnapshot() {
+        List<JSONObject> out = new ArrayList<>();
+        if (!enabled()) {
+            return out;
+        }
+        int offset = 0;
+        int total = Integer.MAX_VALUE;
+        int pageSize = 500;
+        while (offset < total && offset < 20000) {
+            JSONObject data = get("/api/a-share/prices/snapshot",
+                    map("limit", String.valueOf(pageSize), "offset", String.valueOf(offset)));
+            if (data == null) {
+                break;
+            }
+            total = data.getIntValue("total");
+            JSONArray items = data.getJSONArray("item");
+            if (items == null || items.isEmpty()) {
+                break;
+            }
+            for (int i = 0; i < items.size(); i++) {
+                out.add(items.getJSONObject(i));
+            }
+            offset += items.size();
+            sleep(60);
+        }
+        return out;
+    }
+
     // ================================================================
     // 概念目录 / 成分股
     // ================================================================
