@@ -15,8 +15,8 @@ import java.util.List;
 public interface StockAnalysisReportMapper {
 
     @Insert("insert into stock_analysis_report "
-            + "(id, code, name, focus, content, summary, close_price, levels_json, created_time) values "
-            + "(#{id}, #{code}, #{name}, #{focus}, #{content}, #{summary}, #{closePrice}, #{levelsJson}, now())")
+            + "(id, code, name, focus, content, summary, close_price, levels_json, risk_json, created_time) values "
+            + "(#{id}, #{code}, #{name}, #{focus}, #{content}, #{summary}, #{closePrice}, #{levelsJson}, #{riskJson}, now())")
     int insert(StockAnalysisReport report);
 
     /** 任务管理页：最近报告摘要（不取全文） */

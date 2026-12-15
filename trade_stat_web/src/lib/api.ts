@@ -758,6 +758,49 @@ export interface AiSettingsPayload {
   active: { provider: string; baseUrl: string; model: string; hasKey: boolean }
 }
 
+export interface AnalysisRisk {
+  windowDays?: number
+  startDate?: string
+  endDate?: string
+  bigMoveThreshold?: number
+  bigMoveDays?: number
+  bigUpDays?: number
+  bigDownDays?: number
+  maxUpPct?: number | null
+  maxDownPct?: number | null
+  maxDrawdownPct?: number | null
+  drawdownFromHighPct?: number | null
+  reboundFromLowPct?: number | null
+  halfYearChangePct?: number | null
+  recent5Pct?: number | null
+  recent20Pct?: number | null
+  recent60Pct?: number | null
+  limitUpDays?: number
+  limitDownDays?: number
+  maxConsecutiveLimitUp?: number
+  close?: number | null
+  ma20?: number | null
+  ma60?: number | null
+  belowMa20?: boolean
+  belowMa60?: boolean
+  prev20Low?: number | null
+  prev60Low?: number | null
+  broke20Low?: boolean
+  broke60Low?: boolean
+  broken?: boolean
+  breakSignals?: string[]
+  totalMv?: number | null
+  floatMv?: number | null
+  capClass?: string | null
+  microCap?: boolean
+  concepts?: string | null
+  avgTurnover5?: number | null
+  avgTurnover20?: number | null
+  negativeCount?: number
+  negativeAnnouncements?: string[]
+  negativeNews?: string[]
+}
+
 export interface AnalysisReport {
   id: string
   code: string
@@ -767,6 +810,7 @@ export interface AnalysisReport {
   summary?: string | null
   closePrice?: number | null
   levelsJson?: string | null
+  riskJson?: string | null
   createdTime?: string | null
 }
 

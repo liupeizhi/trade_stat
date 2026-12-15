@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
-import { api, type AnalysisReport } from '@/lib/api'
+import { api, type AnalysisReport, type AnalysisRisk } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -29,6 +29,7 @@ interface Task {
   error: string
   summary: string
   close: number | null
+  risk?: AnalysisRisk
   sources?: AnalysisSources
 }
 
@@ -193,7 +194,7 @@ export default function AiAnalysis() {
           if (ev.type === 'meta') {
             setTask((t) =>
               t
-                ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close, sources: ev.sources }
+                ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close, risk: ev.risk, sources: ev.sources }
                 : t,
             )
           } else if (ev.type === 'delta') {
@@ -242,7 +243,7 @@ export default function AiAnalysis() {
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">AI 分析</h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 财务 / 消息面 / 股东人数），自动注入行业估值、财务指标、公告、新闻与股东户数
+            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 财务 / 消息面 / 股东人数 / 排雷 / 买卖建议），自动注入半年波动、市值分层、公告新闻利空、行业估值与财务指标
           </div>
         </div>
 
@@ -560,6 +561,11 @@ export default function AiAnalysis() {
             </div>
           )}
 
+          {(() => {
+            const risk = task?.risk ?? parseRiskJson(viewing?.riskJson)
+            return risk && risk.windowDays ? <RiskStrip risk={risk} /> : null
+          })()}
+
           {(task?.summary || viewing?.summary) && (
             <div className="border-b border-border/60 px-4 py-2 text-[11.5px] text-muted">
               {task?.summary || viewing?.summary}
@@ -617,6 +623,71 @@ export default function AiAnalysis() {
             </div>
           </div>
         </Modal>
+      )}
+    </div>
+  )
+}
+
+
+function parseRiskJson(raw?: string | null): AnalysisRisk | null {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as AnalysisRisk
+  } catch {
+    return null
+  }
+}
+
+/** 排雷量化数据摘要条：半年波动 / 市值分层 / 破位 / 利空命中 */
+function RiskStrip({ risk }: { risk: AnalysisRisk }) {
+  const fmt = (v?: number | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}%`)
+  const signals = risk.breakSignals ?? []
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-base/20 px-4 py-1.5 text-[11px]">
+      <span className="font-medium text-secondary">排雷数据</span>
+      <span className="text-muted">
+        半年 ±5% 波动{' '}
+        <span className="num font-medium text-foreground">{risk.bigMoveDays ?? 0}</span> 次（涨{' '}
+        <span className="num text-bull">{risk.bigUpDays ?? 0}</span> / 跌{' '}
+        <span className="num text-bear">{risk.bigDownDays ?? 0}</span>）
+      </span>
+      <span className="text-muted">
+        半年涨跌 <span className={cn('num font-medium', (risk.halfYearChangePct ?? 0) > 0 ? 'text-bull' : (risk.halfYearChangePct ?? 0) < 0 ? 'text-bear' : 'text-foreground')}>{fmt(risk.halfYearChangePct)}</span>
+        · 最大回撤 <span className="num text-bear">{fmt(risk.maxDrawdownPct)}</span>
+      </span>
+      <span className="text-muted">
+        市值{' '}
+        <span className={cn('num font-medium', risk.microCap ? 'text-warning' : 'text-foreground')}>
+          {risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`}
+        </span>
+        {risk.capClass && (
+          <span className={cn('ml-1 rounded px-1 py-px text-[10px]', risk.microCap ? 'bg-warning/15 text-warning' : 'bg-elevated text-muted')}>
+            {risk.capClass}
+          </span>
+        )}
+      </span>
+      <span
+        className={cn(
+          'rounded px-1 py-px text-[10px] font-medium',
+          risk.broken ? 'bg-bear/15 text-bear' : 'bg-bull/10 text-bull',
+        )}
+        title={signals.length ? signals.join('；') : undefined}
+      >
+        {risk.broken ? `已破位${signals.length ? `（${signals.length} 项）` : ''}` : '未破位'}
+      </span>
+      <span
+        className={cn(
+          'rounded px-1 py-px text-[10px] font-medium',
+          (risk.negativeCount ?? 0) > 0 ? 'bg-warning/15 text-warning' : 'bg-bull/10 text-bull',
+        )}
+        title={[...(risk.negativeAnnouncements ?? []), ...(risk.negativeNews ?? [])].join('\n') || undefined}
+      >
+        利空命中 {risk.negativeCount ?? 0} 条
+      </span>
+      {(risk.limitUpDays ?? 0) > 0 && (
+        <span className="text-muted">
+          半年涨停约 <span className="num text-bull">{risk.limitUpDays}</span> 天
+        </span>
       )}
     </div>
   )

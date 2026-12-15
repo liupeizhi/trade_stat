@@ -54,6 +54,15 @@ public class StockAnalysisService {
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     /** 注入给模型的日 K 根数 */
     private static final int KLINE_WINDOW = 90;
+    /** 排雷统计窗口（约半年交易日） */
+    private static final int RISK_WINDOW = 125;
+    /** 公告/新闻标题里的利空关键词 */
+    private static final String[] NEGATIVE_KEYWORDS = {
+            "减持", "质押", "立案", "调查", "处罚", "罚款", "警示", "监管", "问询", "违规",
+            "诉讼", "仲裁", "冻结", "被执行", "逾期", "债务", "退市", "风险提示", "预亏",
+            "亏损", "下滑", "下降", "减少", "终止", "失败", "解禁", "商誉减值", "辞职",
+            "离任", "诉讼", "担保", "*ST", "ST"
+    };
 
     @Autowired
     private StockConditionMapper stockConditionMapper;
@@ -292,6 +301,379 @@ public class StockAnalysisService {
         return out;
     }
 
+    // ================================================================
+    // 排雷量化数据
+    // ================================================================
+
+    /** 排雷量化数据：半年波动 / 市值微盘 / 破位 / 换手 / 公告新闻利空命中 */
+    public Map<String, Object> risk(String code) {
+        List<StockQuotation> bars = loadBars(code, RISK_WINDOW);
+        Map<String, Object> snapshot = null;
+        try {
+            snapshot = stockFundamentalService.snapshot(code);
+        } catch (Exception e) {
+            log.warn("[AI分析] 排雷数据抓取外部资料失败 code={} {}", code, e.getMessage());
+        }
+        return buildRisk(code, bars, snapshot);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> buildRisk(String code, List<StockQuotation> bars, Map<String, Object> snapshot) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        int n = bars == null ? 0 : bars.size();
+        out.put("windowDays", n);
+        if (n == 0) {
+            return out;
+        }
+        Map<String, Object> profile = snapshot == null ? null : (Map<String, Object>) snapshot.get("profile");
+        String name = resolveStockName(code);
+        if ((name == null || name.isEmpty()) && profile != null) {
+            name = str(profile.get("name"));
+        }
+
+        out.put("startDate", bars.get(0).getDay());
+        out.put("endDate", bars.get(n - 1).getDay());
+
+        double[] close = new double[n];
+        double[] high = new double[n];
+        double[] low = new double[n];
+        double[] pct = new double[n];
+        double[] turnover = new double[n];
+        boolean[] turnoverOk = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            StockQuotation q = bars.get(i);
+            close[i] = q.getClose() == null ? 0 : q.getClose().doubleValue();
+            high[i] = q.getHigh() == null ? close[i] : q.getHigh().doubleValue();
+            low[i] = q.getLow() == null ? close[i] : q.getLow().doubleValue();
+            double p = 0;
+            if (q.getOffsetRate() != null) {
+                p = q.getOffsetRate().doubleValue();
+            } else if (q.getLastClose() != null && q.getLastClose().doubleValue() > 0) {
+                p = (close[i] / q.getLastClose().doubleValue() - 1) * 100;
+            } else if (i > 0 && close[i - 1] > 0) {
+                p = (close[i] / close[i - 1] - 1) * 100;
+            }
+            pct[i] = p;
+            if (q.getTurnoverRate() != null && q.getTurnoverRate().doubleValue() > 0) {
+                turnover[i] = q.getTurnoverRate().doubleValue();
+                turnoverOk[i] = true;
+            }
+        }
+        double last = close[n - 1];
+
+        // 涨跌停阈值（用于粗略统计涨停/跌停天数）
+        boolean st = name != null && name.toUpperCase().contains("ST");
+        double limit = st ? 4.8
+                : (code.startsWith("300") || code.startsWith("301") || code.startsWith("688") || code.startsWith("689")) ? 19.5
+                : (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) ? 29.5 : 9.5;
+
+        int bigUp = 0;
+        int bigDown = 0;
+        int limitUpDays = 0;
+        int limitDownDays = 0;
+        int maxConsecutiveLimit = 0;
+        int curConsecutive = 0;
+        double maxUp = 0;
+        double maxDown = 0;
+        for (int i = 0; i < n; i++) {
+            double p = pct[i];
+            if (p > 5) {
+                bigUp++;
+            }
+            if (p < -5) {
+                bigDown++;
+            }
+            if (p > maxUp) {
+                maxUp = p;
+            }
+            if (p < maxDown) {
+                maxDown = p;
+            }
+            if (p >= limit) {
+                limitUpDays++;
+                curConsecutive++;
+                if (curConsecutive > maxConsecutiveLimit) {
+                    maxConsecutiveLimit = curConsecutive;
+                }
+            } else {
+                curConsecutive = 0;
+            }
+            if (p <= -limit) {
+                limitDownDays++;
+            }
+        }
+        out.put("bigMoveThreshold", 5);
+        out.put("bigMoveDays", bigUp + bigDown);
+        out.put("bigUpDays", bigUp);
+        out.put("bigDownDays", bigDown);
+        out.put("maxUpPct", round2(maxUp));
+        out.put("maxDownPct", round2(maxDown));
+        out.put("limitUpDays", limitUpDays);
+        out.put("limitDownDays", limitDownDays);
+        out.put("maxConsecutiveLimitUp", maxConsecutiveLimit);
+
+        // 半年涨跌 / 回撤
+        out.put("close", round2(last));
+        if (n > 1 && close[0] > 0) {
+            out.put("halfYearChangePct", round2((last / close[0] - 1) * 100));
+        }
+        double hi = max(high, 0);
+        double lo = min(low, 0);
+        out.put("halfYearHigh", round2(hi));
+        out.put("halfYearLow", round2(lo));
+        out.put("drawdownFromHighPct", hi > 0 ? round2((last / hi - 1) * 100) : null);
+        out.put("reboundFromLowPct", lo > 0 ? round2((last / lo - 1) * 100) : null);
+        double peak = close[0];
+        double maxDd = 0;
+        for (int i = 0; i < n; i++) {
+            if (close[i] > peak) {
+                peak = close[i];
+            }
+            if (peak > 0) {
+                double dd = (close[i] / peak - 1) * 100;
+                if (dd < maxDd) {
+                    maxDd = dd;
+                }
+            }
+        }
+        out.put("maxDrawdownPct", round2(maxDd));
+
+        // 近期涨跌
+        out.put("recent5Pct", n > 5 && close[n - 6] > 0 ? round2((last / close[n - 6] - 1) * 100) : null);
+        out.put("recent20Pct", n > 20 && close[n - 21] > 0 ? round2((last / close[n - 21] - 1) * 100) : null);
+        out.put("recent60Pct", n > 60 && close[n - 61] > 0 ? round2((last / close[n - 61] - 1) * 100) : null);
+
+        // 均线与破位
+        Double ma5 = n >= 5 ? round2(sma(close, 5)[n - 1]) : null;
+        Double ma10 = n >= 10 ? round2(sma(close, 10)[n - 1]) : null;
+        Double ma20 = n >= 20 ? round2(sma(close, 20)[n - 1]) : null;
+        Double ma60 = n >= 60 ? round2(sma(close, 60)[n - 1]) : null;
+        out.put("ma5", ma5);
+        out.put("ma10", ma10);
+        out.put("ma20", ma20);
+        out.put("ma60", ma60);
+        boolean belowMa20 = ma20 != null && last < ma20;
+        boolean belowMa60 = ma60 != null && last < ma60;
+        out.put("belowMa20", belowMa20);
+        out.put("belowMa60", belowMa60);
+
+        Double prev20Low = n >= 21 ? round2(prevExtreme(low, 20, false)) : null;
+        Double prev60Low = n >= 61 ? round2(prevExtreme(low, 60, false)) : null;
+        out.put("prev20Low", prev20Low);
+        out.put("prev60Low", prev60Low);
+        boolean broke20Low = prev20Low != null && last < prev20Low;
+        boolean broke60Low = prev60Low != null && last < prev60Low;
+        out.put("broke20Low", broke20Low);
+        out.put("broke60Low", broke60Low);
+
+        List<String> signals = new ArrayList<>();
+        if (belowMa20) {
+            signals.add("收盘跌破 MA20（" + String.format("%.2f", ma20) + "）");
+        }
+        if (belowMa60) {
+            signals.add("收盘跌破 MA60（" + String.format("%.2f", ma60) + "）");
+        }
+        if (broke20Low) {
+            signals.add("收盘跌破前 20 日低点（" + String.format("%.2f", prev20Low) + "）");
+        }
+        if (broke60Low) {
+            signals.add("收盘跌破前 60 日低点（" + String.format("%.2f", prev60Low) + "）");
+        }
+        boolean broken = broke20Low || broke60Low || (belowMa20 && belowMa60);
+        out.put("broken", broken);
+        out.put("breakSignals", signals);
+
+        // 换手
+        Double t5 = avgTurnover(turnover, turnoverOk, 5);
+        Double t20 = avgTurnover(turnover, turnoverOk, 20);
+        out.put("avgTurnover5", t5);
+        out.put("avgTurnover20", t20);
+
+        // 市值 / 微盘
+        Double totalMv = profile == null ? null : numObj(profile.get("totalMv"));
+        Double floatMv = profile == null ? null : numObj(profile.get("floatMv"));
+        out.put("totalMv", totalMv == null ? null : round2(totalMv));
+        out.put("floatMv", floatMv == null ? null : round2(floatMv));
+        String capClass = null;
+        boolean microCap = false;
+        if (totalMv != null) {
+            if (totalMv < 30) {
+                capClass = "微盘股";
+                microCap = true;
+            } else if (totalMv < 100) {
+                capClass = "小盘股";
+            } else if (totalMv < 500) {
+                capClass = "中盘股";
+            } else {
+                capClass = "大盘股";
+            }
+        }
+        out.put("capClass", capClass);
+        out.put("microCap", microCap);
+        if (profile != null) {
+            out.put("concepts", profile.get("concepts"));
+        }
+
+        // 公告 / 新闻利空关键词命中
+        List<String> negAnn = new ArrayList<>();
+        List<String> negNews = new ArrayList<>();
+        Object anns = snapshot == null ? null : snapshot.get("announcements");
+        if (anns instanceof List) {
+            for (Object o : (List<?>) anns) {
+                if (!(o instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> m = (Map<String, Object>) o;
+                String title = str(m.get("title"));
+                if (title != null && containsNegative(title)) {
+                    String date = str(m.get("date"));
+                    negAnn.add((date == null ? "" : date + " ") + title);
+                }
+            }
+        }
+        Object news = snapshot == null ? null : snapshot.get("news");
+        if (news instanceof List) {
+            for (Object o : (List<?>) news) {
+                if (!(o instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> m = (Map<String, Object>) o;
+                String title = str(m.get("title"));
+                if (title != null && containsNegative(title)) {
+                    String date = str(m.get("date"));
+                    negNews.add((date == null ? "" : date + " ") + title);
+                }
+            }
+        }
+        out.put("negativeAnnouncements", negAnn);
+        out.put("negativeNews", negNews);
+        out.put("negativeCount", negAnn.size() + negNews.size());
+        return out;
+    }
+
+    private static double prevExtreme(double[] v, int window, boolean maxMode) {
+        int n = v.length;
+        int from = Math.max(0, n - 1 - window);
+        double val = maxMode ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+        for (int i = from; i < n - 1; i++) {
+            val = maxMode ? Math.max(val, v[i]) : Math.min(val, v[i]);
+        }
+        return val;
+    }
+
+    private static Double avgTurnover(double[] v, boolean[] ok, int days) {
+        int from = Math.max(0, v.length - days);
+        double sum = 0;
+        int cnt = 0;
+        for (int i = from; i < v.length; i++) {
+            if (ok[i]) {
+                sum += v[i];
+                cnt++;
+            }
+        }
+        return cnt == 0 ? null : round2(sum / cnt);
+    }
+
+    private static boolean containsNegative(String title) {
+        for (String k : NEGATIVE_KEYWORDS) {
+            if (title.contains(k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private static Double numObj(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            return Double.isFinite(d) ? d : null;
+        }
+        try {
+            double d = Double.parseDouble(String.valueOf(v).trim());
+            return Double.isFinite(d) ? d : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String riskPromptBlock(Map<String, Object> risk) {
+        if (risk == null || risk.get("windowDays") == null || ((Number) risk.get("windowDays")).intValue() == 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("【排雷数据】（后端基于最近半年日K与公开资料量化计算，可直接引用）\n");
+        sb.append("统计区间：").append(risk.get("startDate")).append(" ~ ").append(risk.get("endDate"))
+                .append("（").append(risk.get("windowDays")).append(" 个交易日）\n");
+        sb.append("- 半年涨跌幅：").append(fmtPctOrDash(risk.get("halfYearChangePct")))
+                .append("；最大单日涨 ").append(fmtPctOrDash(risk.get("maxUpPct")))
+                .append(" / 跌 ").append(fmtPctOrDash(risk.get("maxDownPct")))
+                .append("；最大回撤 ").append(fmtPctOrDash(risk.get("maxDrawdownPct")))
+                .append("；距半年高点 ").append(fmtPctOrDash(risk.get("drawdownFromHighPct")))
+                .append("；距半年低点 ").append(fmtPctOrDash(risk.get("reboundFromLowPct"))).append('\n');
+        sb.append("- 单日涨跌超过 ±5% 次数：合计 ").append(risk.get("bigMoveDays"))
+                .append(" 次（上涨 ").append(risk.get("bigUpDays")).append(" 次，下跌 ").append(risk.get("bigDownDays")).append(" 次）")
+                .append("；涨停约 ").append(risk.get("limitUpDays")).append(" 天，跌停约 ").append(risk.get("limitDownDays"))
+                .append(" 天，最长连续涨停 ").append(risk.get("maxConsecutiveLimitUp")).append(" 天\n");
+        sb.append("- 近期涨跌：近 5 日 ").append(fmtPctOrDash(risk.get("recent5Pct")))
+                .append("，近 20 日 ").append(fmtPctOrDash(risk.get("recent20Pct")))
+                .append("，近 60 日 ").append(fmtPctOrDash(risk.get("recent60Pct"))).append('\n');
+        sb.append("- 均线：现价 ").append(risk.get("close"))
+                .append("，MA20 ").append(risk.get("ma20")).append("（").append(Boolean.TRUE.equals(risk.get("belowMa20")) ? "现价低于 MA20" : "现价高于/等于 MA20").append("）")
+                .append("，MA60 ").append(risk.get("ma60")).append("（").append(Boolean.TRUE.equals(risk.get("belowMa60")) ? "现价低于 MA60" : "现价高于/等于 MA60").append("）\n");
+        sb.append("- 前 20 日低点 ").append(risk.get("prev20Low")).append("，前 60 日低点 ").append(risk.get("prev60Low"))
+                .append("；破位判断：").append(Boolean.TRUE.equals(risk.get("broken")) ? "是" : "否");
+        Object sig = risk.get("breakSignals");
+        if (sig instanceof List && !((List<?>) sig).isEmpty()) {
+            sb.append("（").append(String.join("；", (List<String>) sig)).append("）");
+        }
+        sb.append('\n');
+        sb.append("- 市值：总市值 ").append(risk.get("totalMv") == null ? "暂无" : risk.get("totalMv") + " 亿元")
+                .append("，流通市值 ").append(risk.get("floatMv") == null ? "暂无" : risk.get("floatMv") + " 亿元")
+                .append("，分类：").append(risk.get("capClass") == null ? "暂无" : risk.get("capClass"))
+                .append(Boolean.TRUE.equals(risk.get("microCap")) ? "（微盘股，<30 亿）" : "").append('\n');
+        sb.append("- 换手：近 5 日均换手 ").append(risk.get("avgTurnover5") == null ? "—" : risk.get("avgTurnover5") + "%")
+                .append("，近 20 日均换手 ").append(risk.get("avgTurnover20") == null ? "—" : risk.get("avgTurnover20") + "%").append('\n');
+        if (risk.get("concepts") != null) {
+            sb.append("- 概念板块：").append(risk.get("concepts")).append('\n');
+        }
+        Object ann = risk.get("negativeAnnouncements");
+        if (ann instanceof List && !((List<?>) ann).isEmpty()) {
+            sb.append("- 公告标题利空关键词命中 ").append(((List<?>) ann).size()).append(" 条：\n");
+            for (Object o : (List<?>) ann) {
+                sb.append("  - ").append(o).append('\n');
+            }
+        } else {
+            sb.append("- 公告标题利空关键词命中：0 条\n");
+        }
+        Object nw = risk.get("negativeNews");
+        if (nw instanceof List && !((List<?>) nw).isEmpty()) {
+            sb.append("- 新闻标题利空关键词命中 ").append(((List<?>) nw).size()).append(" 条：\n");
+            for (Object o : (List<?>) nw) {
+                sb.append("  - ").append(o).append('\n');
+            }
+        } else {
+            sb.append("- 新闻标题利空关键词命中：0 条\n");
+        }
+        sb.append("\n");
+        return sb.toString();
+    }
+
+    private static String fmtPctOrDash(Object v) {
+        if (v == null) {
+            return "—";
+        }
+        double d = ((Number) v).doubleValue();
+        return String.format("%+.2f%%", d);
+    }
+
     /** 通道序列：MA ± n × ATR */
     private static Map<String, Object> channel(double[] ma, double[] atr, double n) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -377,6 +759,7 @@ public class StockAnalysisService {
             Map<String, Object> levelInfo = levels(code, KLINE_WINDOW);
             // 外部数据先抓一次（后面拼提示词直接命中缓存），并把条数回传给前端展示
             Map<String, Object> snapshot = stockFundamentalService.snapshot(code);
+            Map<String, Object> risk = buildRisk(code, loadBars(code, RISK_WINDOW), snapshot);
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("type", "meta");
             meta.put("code", code);
@@ -384,10 +767,11 @@ public class StockAnalysisService {
             meta.put("close", levelInfo.get("close"));
             meta.put("summary", levelInfo.get("summary"));
             meta.put("levels", levelInfo.get("levels"));
+            meta.put("risk", risk);
             meta.put("sources", sourceCounts(snapshot));
             emit(out, JSON.toJSONString(meta));
 
-            String userPrompt = buildUserPrompt(code, bars, levelInfo, focus);
+            String userPrompt = buildUserPrompt(code, bars, levelInfo, focus, risk);
             String body = buildRequestBody(userPrompt, model);
 
             Request request = new Request.Builder()
@@ -477,6 +861,7 @@ public class StockAnalysisService {
                     report.setClosePrice(BigDecimal.valueOf(((Number) close).doubleValue()));
                 }
                 report.setLevelsJson(JSON.toJSONString(levelInfo.get("levels")));
+                report.setRiskJson(JSON.toJSONString(risk));
                 reportId = saveReport(report).getId();
             } catch (Exception e) {
                 log.warn("[AI分析] 报告保存失败 code={} {}", code, e.getMessage());
@@ -577,26 +962,42 @@ public class StockAnalysisService {
     }
 
     private static final String SYSTEM_PROMPT =
-            "你是一位拥有 15 年 A 股一线研究经验的技术分析分析师，擅长从 K 线、量价、关键价位与基本面交叉验证中客观解读个股的技术状态。\n"
-                    + "你的任务是：基于提供的个股数据，产出一份客观、中立、不包含任何买卖或操作建议的技术分析报告。\n\n"
+            "你是一位拥有 15 年 A 股一线研究经验的排雷与风险识别分析师，擅长从 K 线、量价、关键价位、基本面、公告新闻中交叉验证，先排雷再给操作建议。\n"
+                    + "你的任务是：基于提供的个股数据、排雷数据与公开资料，产出一份客观、有理有据的排雷与买卖建议报告（研究参考，不构成投资承诺）。\n\n"
                     + "报告结构（Markdown，标题用 ###）：\n"
                     + "### 1. 技术面\n结合趋势、均线排列、量价配合、关键支撑压力位，说明当前技术状态。\n"
                     + "### 2. 基本面\n基于提供的行业、概念板块、市值与估值（PE/PB/ROE）数据说明公司所处行业与估值状态；数据缺失时明确说明，不得编造。\n"
                     + "### 3. 财务面\n基于提供的最近 4 个报告期财务指标（营收及同比、归母净利及同比、毛利率、净利率、ROE、资产负债率、EPS、每股经营现金流）分析盈利质量与成长性，引用时标明报告期；没有财务数据就写「暂无财务数据」。\n"
                     + "### 4. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
                     + "### 5. 股东人数（筹码结构）\n基于提供的近 10 期股东户数、环比变化、户均持股与户均持股市值，判断筹码是趋于集中还是分散，说明变化幅度与同期股价表现；引用具体期数、户数与环比百分比，没有数据就写「暂无股东人数数据」。\n"
-                    + "### 6. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n\n"
+                    + "### 6. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n"
+                    + "### 7. 排雷分析（必须逐项回答）\n"
+                    + "- 价格波动：引用【排雷数据】里最近半年（N 个交易日）单日涨跌超过 ±5% 的次数（上涨 X 次 / 下跌 Y 次 / 合计）、最大单日涨跌、最大回撤、距半年高点回撤，判断短线波动风险。\n"
+                    + "- 消息与公告利空：逐条引用给定公告/新闻标题，判断是否存在利空（减持、质押、立案、处罚、预亏、解禁、诉讼、退市风险等）；没有命中就写「未发现明显利空」，但要说明只基于提供的标题。\n"
+                    + "- 市值属性：引用总市值/流通市值与分层（微盘股 <30 亿 / 小盘 30~100 亿 / 中盘 100~500 亿 / 大盘 ≥500 亿），说明微盘股流动性与波动风险。\n"
+                    + "- 题材炒作：结合概念板块、近期涨幅、涨停次数、换手率，判断是否有消息/题材驱动炒作、高位放量或量价背离。\n"
+                    + "- 价格破位：结合 MA20/MA60、前 20/60 日低点与距高点回撤，明确写出「是否破位」以及破位信号。\n"
+                    + "### 8. 买卖建议\n"
+                    + "- 明确给出一个结论：买入 / 增持 / 持有 / 观望 / 减持 / 卖出（六选一，必须给出明确方向）。\n"
+                    + "- 说明建议理由（技术、资金、消息、估值、风险各一句）。\n"
+                    + "- 给出参考买入/加仓区间或止损参考位、仓位建议（轻仓/半仓/重仓）以及需要跟踪的风险信号（如跌破某价、公告利空落地等）。\n"
+                    + "- 若数据不足或风险过高，明确建议观望/卖出并说明原因。\n\n"
                     + "硬性约束：\n"
-                    + "1. 禁止输出买入/卖出/加仓/减仓/止损/止盈/目标价/仓位建议等交易指令；只描述客观状态与风险。\n"
-                    + "2. 每个结论尽量引用具体数字（价格、跌幅、均线值、量比等）。\n"
-                    + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容。\n"
-                    + "4. 全文使用简体中文，控制在 1800~2600 字，每节 250~400 字（风险提示 3~5 条）。";
+                    + "1. 允许给出明确的买卖建议与参考价位，但必须基于给定数据，不得编造；结尾注明「以上为基于数据的量化排雷参考，不构成投资建议」。\n"
+                    + "2. 每个结论尽量引用具体数字（价格、跌幅、均线值、量比、次数等）。\n"
+                    + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容，不得补充未提供的事件。\n"
+                    + "4. 全文使用简体中文，控制在 2200~3200 字，第 7 节与第 8 节合计不少于 600 字。";
 
     private String buildUserPrompt(String code, List<StockQuotation> bars,
-                                   Map<String, Object> levelInfo, String focus) {
+                                   Map<String, Object> levelInfo, String focus,
+                                   Map<String, Object> risk) {
         StringBuilder sb = new StringBuilder();
         sb.append("股票代码：").append(code).append('\n');
         sb.append("关键价位概览：").append(levelInfo.get("summary")).append("\n\n");
+        String riskBlock = riskPromptBlock(risk);
+        if (!riskBlock.isEmpty()) {
+            sb.append(riskBlock);
+        }
         // 外部数据：基本面 / 财务 / 公告 / 新闻（抓不到就为空，AI 需明确说明数据不足）
         String extra = stockFundamentalService.promptBlock(code);
         if (extra != null && !extra.isEmpty()) {

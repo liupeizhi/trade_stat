@@ -1,4 +1,4 @@
-import type { AnalysisReport } from '@/lib/api'
+import type { AnalysisReport, AnalysisRisk } from '@/lib/api'
 
 /**
  * AI 个股分析流式客户端（NDJSON）。
@@ -24,6 +24,7 @@ export type AnalyzeEvent =
       close: number | null
       summary: string
       levels: unknown
+      risk?: AnalysisRisk
       sources?: AnalysisSources
     }
   | { type: 'delta'; content: string }

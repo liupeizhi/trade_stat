@@ -3,11 +3,14 @@ package com.doorway.tradememo.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.mapper.ConceptMemberMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.text.DecimalFormat;
@@ -15,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Collections;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -45,9 +49,16 @@ public class StockFundamentalService {
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(9, TimeUnit.SECONDS)
+            .protocols(java.util.Collections.singletonList(Protocol.HTTP_1_1))
             .build();
 
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<String, CacheEntry>();
+
+    @Autowired
+    private ConceptMemberMapper conceptMemberMapper;
+
+    @Autowired
+    private QuoteBatchService quoteBatchService;
 
     private static class CacheEntry {
         final long time = System.currentTimeMillis();
@@ -270,7 +281,7 @@ public class StockFundamentalService {
         return data;
     }
 
-    /** 基本面 + 实时估值：push2 行情接口 */
+    /** 基本面 + 实时估值：push2 行情接口（stock/get 失败时用 ulist 兜底，概念缺失时用本地概念成分兜底） */
     private Map<String, Object> fetchProfile(String code) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         try {
@@ -283,41 +294,101 @@ public class StockFundamentalService {
                     break;
                 }
             }
-            if (json == null) {
-                return out;
-            }
-            JSONObject d = json.getJSONObject("data");
-            if (d == null) {
-                return out;
-            }
-            putIfValue(out, "name", cleanName(d.getString("f58")));
-            putIfValue(out, "industry", dash(d.getString("f127")));
-            putIfValue(out, "region", dash(d.getString("f128")));
-            putIfValue(out, "concepts", dash(d.getString("f129")));
-            // 元 → 亿元
-            Double totalMv = scale(d.get("f116"), 1e8);
-            Double floatMv = scale(d.get("f117"), 1e8);
-            if (totalMv != null) {
-                out.put("totalMv", totalMv);
-            }
-            if (floatMv != null) {
-                out.put("floatMv", floatMv);
-            }
-            // 接口里 PE / PB 放大了 100 倍
-            Double pe = scale(d.get("f162"), 100);
-            Double pb = scale(d.get("f167"), 100);
-            if (pe != null) {
-                out.put("pe", pe);
-            }
-            if (pb != null) {
-                out.put("pb", pb);
-            }
-            Double roe = toDouble(d.get("f173"));
-            if (roe != null) {
-                out.put("roe", round2(roe));
+            if (json != null) {
+                JSONObject d = json.getJSONObject("data");
+                if (d != null) {
+                    putIfValue(out, "name", cleanName(d.getString("f58")));
+                    putIfValue(out, "industry", dash(d.getString("f127")));
+                    putIfValue(out, "region", dash(d.getString("f128")));
+                    putIfValue(out, "concepts", dash(d.getString("f129")));
+                    // 元 → 亿元
+                    Double totalMv = scale(d.get("f116"), 1e8);
+                    Double floatMv = scale(d.get("f117"), 1e8);
+                    if (totalMv != null) {
+                        out.put("totalMv", totalMv);
+                    }
+                    if (floatMv != null) {
+                        out.put("floatMv", floatMv);
+                    }
+                    // 接口里 PE / PB 放大了 100 倍
+                    Double pe = scale(d.get("f162"), 100);
+                    Double pb = scale(d.get("f167"), 100);
+                    if (pe != null) {
+                        out.put("pe", pe);
+                    }
+                    if (pb != null) {
+                        out.put("pb", pb);
+                    }
+                    Double roe = toDouble(d.get("f173"));
+                    if (roe != null) {
+                        out.put("roe", round2(roe));
+                    }
+                }
             }
         } catch (Exception e) {
             log.debug("[AI分析] 基本面抓取失败 code={} {}", code, e.getMessage());
+        }
+
+        // 兜底：stock/get 被限流时用 QuoteBatchService（东财 ulist → 腾讯 → 同花顺）取名称 / 市值 / PE / PB / 行业
+        if (!out.containsKey("totalMv") || !out.containsKey("name")) {
+            try {
+                Map<String, Map<String, Object>> quotes = quoteBatchService.fetch(Collections.singletonList(code));
+                Map<String, Object> q = quotes == null ? null : quotes.get(code);
+                if (q != null) {
+                    if (!out.containsKey("name") && q.get("quoteName") != null) {
+                        putIfValue(out, "name", cleanName(String.valueOf(q.get("quoteName"))));
+                    }
+                    if (!out.containsKey("industry") && q.get("industry") != null) {
+                        putIfValue(out, "industry", dash(String.valueOf(q.get("industry"))));
+                    }
+                    if (!out.containsKey("totalMv")) {
+                        Double mv = toDouble(q.get("marketCap"));
+                        if (mv != null && mv > 0) {
+                            out.put("totalMv", round2(mv / 1e8));
+                        }
+                    }
+                    if (!out.containsKey("floatMv")) {
+                        Double mv = toDouble(q.get("floatCap"));
+                        if (mv != null && mv > 0) {
+                            out.put("floatMv", round2(mv / 1e8));
+                        }
+                    }
+                    if (!out.containsKey("pe")) {
+                        Double pe = toDouble(q.get("pe"));
+                        if (pe != null && pe > 0) {
+                            out.put("pe", round2(pe));
+                        }
+                    }
+                    if (!out.containsKey("pb")) {
+                        Double pb = toDouble(q.get("pb"));
+                        if (pb != null && pb > 0) {
+                            out.put("pb", round2(pb));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[AI分析] 批量行情兜底失败 code={} {}", code, e.getMessage());
+            }
+        }
+
+        // 概念板块：东财缺失时用本地概念成分表兜底（concept_member + concept_daily 名称）
+        if (!out.containsKey("concepts")) {
+            try {
+                List<String> names = conceptMemberMapper.listConceptNamesByStock(code);
+                if (names != null && !names.isEmpty()) {
+                    List<String> clean = new ArrayList<String>();
+                    for (String n : names) {
+                        if (n != null && !n.trim().isEmpty()) {
+                            clean.add(n.trim());
+                        }
+                    }
+                    if (!clean.isEmpty()) {
+                        out.put("concepts", String.join("、", clean));
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[AI分析] 本地概念兜底失败 code={} {}", code, e.getMessage());
+            }
         }
         return out;
     }

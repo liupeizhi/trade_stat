@@ -30,5 +30,8 @@ public class StockAnalysisReport {
     /** 生成时的关键价位快照（JSON） */
     private String levelsJson;
 
+    /** 生成时的排雷量化数据快照（JSON） */
+    private String riskJson;
+
     private Date createdTime;
 }

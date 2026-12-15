@@ -35,6 +35,11 @@ public interface ConceptMemberMapper {
             "</script>"})
     java.util.List<com.doorway.tradememo.domain.ConceptMember> listByConcepts(@Param("codes") java.util.List<String> codes);
 
+    @Select("select distinct d.name from concept_member m"
+            + " join (select code, max(name) as name from concept_daily group by code) d on d.code = m.concept_code"
+            + " where m.stock_code = #{code} order by d.name")
+    java.util.List<String> listConceptNamesByStock(@Param("code") String code);
+
     @Select({"<script>",
             "select concept_code as conceptCode, count(*) as cnt from concept_member where concept_code in ",
             "<foreach item='it' collection='codes' open='(' separator=',' close=')'>#{it}</foreach>",

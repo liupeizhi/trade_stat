@@ -44,6 +44,12 @@ public class StockAnalysisController {
         return new CommonResponse<>(stockAnalysisService.levels(code, days == null ? 120 : days));
     }
 
+    @ApiOperation(value = "排雷量化数据（半年波动 / 微盘 / 破位 / 利空命中）")
+    @GetMapping("/risk")
+    public CommonResponse<Map<String, Object>> risk(@RequestParam("code") String code) {
+        return new CommonResponse<>(stockAnalysisService.risk(code));
+    }
+
     @ApiOperation(value = "近期分红送转/除权事件")
     @GetMapping("/corporate_actions")
     public CommonResponse<List<StockCorporateAction>> corporateActions(

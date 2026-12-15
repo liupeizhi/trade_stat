@@ -141,7 +141,7 @@ public class QuoteBatchService {
     private Map<String, Map<String, Object>> fetchEastMoneyBatch(String host, String secids) {
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
         String url = host + "?secids=" + secids
-                + "&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f17,f18,f20,f21"
+                + "&fields=f2,f3,f5,f6,f8,f9,f10,f12,f14,f15,f16,f17,f18,f20,f21,f23,f100"
                 + "&ut=fa5fd1943c7b386f172d6893dbfba10b";
         Request request = new Request.Builder()
                 .url(url)
@@ -181,6 +181,12 @@ public class QuoteBatchService {
                 q.put("preClose", round(dbl(o, "f18") / 100));
                 q.put("marketCap", dbl(o, "f20"));
                 q.put("floatCap", dbl(o, "f21"));
+                double pe = dbl(o, "f9");
+                double pb = dbl(o, "f23");
+                q.put("pe", pe > 0 ? round(pe / 100) : null);
+                q.put("pb", pb > 0 ? round(pb / 100) : null);
+                String industry = o.getString("f100");
+                q.put("industry", industry == null || industry.isEmpty() ? null : industry);
                 out.put(code, q);
             }
         } catch (Exception e) {
