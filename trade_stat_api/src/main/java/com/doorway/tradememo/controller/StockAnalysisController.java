@@ -6,6 +6,7 @@ import com.doorway.tradememo.resp.CommonResponse;
 import com.doorway.tradememo.service.impl.StockAnalysisService;
 import com.doorway.tradememo.service.impl.CorporateActionService;
 import com.doorway.tradememo.service.impl.StockFundamentalService;
+import com.doorway.tradememo.service.impl.StockSentimentService;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,9 @@ public class StockAnalysisController {
     @Autowired
     private CorporateActionService corporateActionService;
 
+    @Autowired
+    private StockSentimentService stockSentimentService;
+
     @ApiOperation(value = "关键价位（支撑/压力/枢轴/斐波那契/整数关口 + 布林带/ATR 序列）")
     @GetMapping("/levels")
     public CommonResponse<Map<String, Object>> levels(@RequestParam("code") String code,
@@ -48,6 +52,16 @@ public class StockAnalysisController {
     @GetMapping("/risk")
     public CommonResponse<Map<String, Object>> risk(@RequestParam("code") String code) {
         return new CommonResponse<>(stockAnalysisService.risk(code));
+    }
+
+    @ApiOperation(value = "个股舆情：股吧评论抓取与多空比例")
+    @GetMapping("/sentiment")
+    public CommonResponse<Map<String, Object>> sentiment(@RequestParam("code") String code,
+                                                         @RequestParam(value = "refresh", defaultValue = "0") Integer refresh) {
+        if (refresh != null && refresh == 1) {
+            stockSentimentService.invalidate(code);
+        }
+        return new CommonResponse<>(stockSentimentService.snapshot(code));
     }
 
     @ApiOperation(value = "近期分红送转/除权事件")

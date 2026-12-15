@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
-import { api, type AnalysisReport, type AnalysisRisk } from '@/lib/api'
+import { api, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -19,6 +19,7 @@ import {
 } from '@/components/AnalysisKChart'
 import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
 import { ShareholderPanel } from '@/components/ShareholderPanel'
+import { SentimentPanel } from '@/components/SentimentPanel'
 import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
@@ -30,6 +31,7 @@ interface Task {
   summary: string
   close: number | null
   risk?: AnalysisRisk
+  sentiment?: AnalysisSentiment
   sources?: AnalysisSources
 }
 
@@ -194,7 +196,7 @@ export default function AiAnalysis() {
           if (ev.type === 'meta') {
             setTask((t) =>
               t
-                ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close, risk: ev.risk, sources: ev.sources }
+                ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close, risk: ev.risk, sentiment: ev.sentiment, sources: ev.sources }
                 : t,
             )
           } else if (ev.type === 'delta') {
@@ -243,7 +245,7 @@ export default function AiAnalysis() {
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">AI 分析</h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 财务 / 消息面 / 股东人数 / 排雷 / 买卖建议），自动注入半年波动、市值分层、公告新闻利空、行业估值与财务指标
+            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 财务 / 消息面 / 股东人数 / 排雷 / 舆情 / 买卖建议），自动注入半年波动、市值分层、公告新闻利空、股吧多空比例
           </div>
         </div>
 
@@ -451,6 +453,7 @@ export default function AiAnalysis() {
             )}
           </Card>
           <ShareholderPanel code={symbol} />
+          <SentimentPanel code={symbol} />
           </div>
 
           <HistoryPanel
@@ -562,8 +565,13 @@ export default function AiAnalysis() {
           )}
 
           {(() => {
-            const risk = task?.risk ?? parseRiskJson(viewing?.riskJson)
+            const risk = task?.risk ?? parseJson<AnalysisRisk>(viewing?.riskJson)
             return risk && risk.windowDays ? <RiskStrip risk={risk} /> : null
+          })()}
+
+          {(() => {
+            const sentiment = task?.sentiment ?? parseJson<AnalysisSentiment>(viewing?.sentimentJson)
+            return sentiment && (sentiment.total ?? 0) > 0 ? <SentimentStrip sentiment={sentiment} /> : null
           })()}
 
           {(task?.summary || viewing?.summary) && (
@@ -629,13 +637,46 @@ export default function AiAnalysis() {
 }
 
 
-function parseRiskJson(raw?: string | null): AnalysisRisk | null {
+function parseJson<T>(raw?: string | null): T | null {
   if (!raw) return null
   try {
-    return JSON.parse(raw) as AnalysisRisk
+    return JSON.parse(raw) as T
   } catch {
     return null
   }
+}
+
+/** 舆情摘要条：多空比例 + 平台条数 */
+function SentimentStrip({ sentiment }: { sentiment: AnalysisSentiment }) {
+  const platforms = (sentiment.platforms ?? []).filter((p) => p.available && p.count > 0)
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-base/20 px-4 py-1.5 text-[11px]">
+      <span className="font-medium text-secondary">舆情数据</span>
+      <span className="text-muted">
+        看多 <span className="num font-medium text-bull">{sentiment.bullish}</span> / 中性{' '}
+        <span className="num text-foreground">{sentiment.neutral}</span> / 看空{' '}
+        <span className="num font-medium text-bear">{sentiment.bearish}</span>
+        <span className="ml-1 text-[10px]">（{sentiment.bullPct}% / {sentiment.neutralPct}% / {sentiment.bearPct}%）</span>
+      </span>
+      <span
+        className={cn(
+          'rounded px-1 py-px text-[10px] font-medium',
+          sentiment.label.includes('多')
+            ? 'bg-bull/15 text-bull'
+            : sentiment.label.includes('空')
+              ? 'bg-bear/15 text-bear'
+              : 'bg-elevated text-muted',
+        )}
+      >
+        多空比 {sentiment.bullRatio}% · {sentiment.label}
+      </span>
+      {platforms.map((p) => (
+        <span key={p.key} className="text-muted">
+          {p.name} <span className="num text-secondary">{p.count}</span> 条
+        </span>
+      ))}
+    </div>
+  )
 }
 
 /** 排雷量化数据摘要条：半年波动 / 市值分层 / 破位 / 利空命中 */

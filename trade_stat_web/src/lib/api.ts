@@ -801,6 +801,53 @@ export interface AnalysisRisk {
   negativeNews?: string[]
 }
 
+export interface SentimentPost {
+  platform: string
+  platformName: string
+  title: string
+  author?: string | null
+  time?: string | null
+  clicks?: number | string | null
+  replies?: number | string | null
+  sentiment: 'bull' | 'bear' | 'neutral' | string
+  url?: string | null
+}
+
+export interface SentimentPlatform {
+  key: string
+  name: string
+  available: boolean
+  count: number
+  bullish?: number
+  bearish?: number
+  neutral?: number
+  bullRatio?: number
+  clicks?: number | string | null
+  message?: string | null
+}
+
+export interface AnalysisSentiment {
+  code: string
+  updatedAt?: string
+  total: number
+  bullish: number
+  bearish: number
+  neutral: number
+  bullPct: number
+  bearPct: number
+  neutralPct: number
+  bullRatio: number
+  label: string
+  platforms?: SentimentPlatform[]
+  keywords?: {
+    bullish?: Array<{ word: string; count: number }>
+    bearish?: Array<{ word: string; count: number }>
+  }
+  samples?: SentimentPost[]
+  posts?: SentimentPost[]
+  message?: string | null
+}
+
 export interface AnalysisReport {
   id: string
   code: string
@@ -811,6 +858,7 @@ export interface AnalysisReport {
   closePrice?: number | null
   levelsJson?: string | null
   riskJson?: string | null
+  sentimentJson?: string | null
   createdTime?: string | null
 }
 
@@ -1311,6 +1359,8 @@ export const api = {
   stockLevels: (code: string, days = 120) =>
     request<StockLevels>(`stock_analysis/levels?code=${encodeURIComponent(code)}&days=${days}`),
   analysisReports: (limit = 100) => request<AnalysisReport[]>(`stock_analysis/reports?limit=${limit}`),
+  stockSentiment: (code: string, refresh = false) =>
+    request<AnalysisSentiment>(`stock_analysis/sentiment?code=${encodeURIComponent(code)}${refresh ? '&refresh=1' : ''}`),
   saveAnalysisReport: (payload: Partial<AnalysisReport>) =>
     request<AnalysisReport>('stock_analysis/reports', {
       method: 'POST',

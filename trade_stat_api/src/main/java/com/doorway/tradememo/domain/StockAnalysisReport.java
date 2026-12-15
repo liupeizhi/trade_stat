@@ -33,5 +33,8 @@ public class StockAnalysisReport {
     /** 生成时的排雷量化数据快照（JSON） */
     private String riskJson;
 
+    /** 生成时的舆情量化数据快照（JSON） */
+    private String sentimentJson;
+
     private Date createdTime;
 }

@@ -80,6 +80,9 @@ public class StockAnalysisService {
     private StockFundamentalService stockFundamentalService;
 
     @Autowired
+    private StockSentimentService stockSentimentService;
+
+    @Autowired
     private QuotationChainService quotationChainService;
 
     @Autowired
@@ -760,6 +763,7 @@ public class StockAnalysisService {
             // 外部数据先抓一次（后面拼提示词直接命中缓存），并把条数回传给前端展示
             Map<String, Object> snapshot = stockFundamentalService.snapshot(code);
             Map<String, Object> risk = buildRisk(code, loadBars(code, RISK_WINDOW), snapshot);
+            Map<String, Object> sentiment = stockSentimentService.snapshot(code);
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("type", "meta");
             meta.put("code", code);
@@ -768,10 +772,11 @@ public class StockAnalysisService {
             meta.put("summary", levelInfo.get("summary"));
             meta.put("levels", levelInfo.get("levels"));
             meta.put("risk", risk);
+            meta.put("sentiment", sentiment);
             meta.put("sources", sourceCounts(snapshot));
             emit(out, JSON.toJSONString(meta));
 
-            String userPrompt = buildUserPrompt(code, bars, levelInfo, focus, risk);
+            String userPrompt = buildUserPrompt(code, bars, levelInfo, focus, risk, sentiment);
             String body = buildRequestBody(userPrompt, model);
 
             Request request = new Request.Builder()
@@ -862,6 +867,7 @@ public class StockAnalysisService {
                 }
                 report.setLevelsJson(JSON.toJSONString(levelInfo.get("levels")));
                 report.setRiskJson(JSON.toJSONString(risk));
+                report.setSentimentJson(JSON.toJSONString(sentiment));
                 reportId = saveReport(report).getId();
             } catch (Exception e) {
                 log.warn("[AI分析] 报告保存失败 code={} {}", code, e.getMessage());
@@ -977,26 +983,34 @@ public class StockAnalysisService {
                     + "- 市值属性：引用总市值/流通市值与分层（微盘股 <30 亿 / 小盘 30~100 亿 / 中盘 100~500 亿 / 大盘 ≥500 亿），说明微盘股流动性与波动风险。\n"
                     + "- 题材炒作：结合概念板块、近期涨幅、涨停次数、换手率，判断是否有消息/题材驱动炒作、高位放量或量价背离。\n"
                     + "- 价格破位：结合 MA20/MA60、前 20/60 日低点与距高点回撤，明确写出「是否破位」以及破位信号。\n"
-                    + "### 8. 买卖建议\n"
+                    + "### 8. 舆情分析\n"
+                    + "- 引用【舆情数据】里的多空统计：看多/中性/看空条数与占比、多空比（看多/(看多+看空)）与倾向（看多/偏多/中性/偏空/看空），对比东方财富股吧与新浪股吧两个平台的差异。\n"
+                    + "- 归纳高频看多/看空关键词，并引用 2~4 条代表性帖子标题说明情绪特征；只能引用给定标题，不得编造评论。\n"
+                    + "- 结合股价位置、消息面与换手率判断：当前舆情是过热、低迷还是分歧，是否存在反向情绪信号（散户一致看多往往对应高位风险，极度悲观可能对应底部区域）。\n"
+                    + "### 9. 买卖建议\n"
                     + "- 明确给出一个结论：买入 / 增持 / 持有 / 观望 / 减持 / 卖出（六选一，必须给出明确方向）。\n"
-                    + "- 说明建议理由（技术、资金、消息、估值、风险各一句）。\n"
+                    + "- 说明建议理由（技术、资金、消息、估值、风险、舆情各一句）。\n"
                     + "- 给出参考买入/加仓区间或止损参考位、仓位建议（轻仓/半仓/重仓）以及需要跟踪的风险信号（如跌破某价、公告利空落地等）。\n"
                     + "- 若数据不足或风险过高，明确建议观望/卖出并说明原因。\n\n"
                     + "硬性约束：\n"
                     + "1. 允许给出明确的买卖建议与参考价位，但必须基于给定数据，不得编造；结尾注明「以上为基于数据的量化排雷参考，不构成投资建议」。\n"
                     + "2. 每个结论尽量引用具体数字（价格、跌幅、均线值、量比、次数等）。\n"
                     + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容，不得补充未提供的事件。\n"
-                    + "4. 全文使用简体中文，控制在 2200~3200 字，第 7 节与第 8 节合计不少于 600 字。";
+                    + "4. 全文使用简体中文，控制在 2600~3800 字，第 7 节（排雷）、第 8 节（舆情）与第 9 节（买卖建议）合计不少于 900 字。";
 
     private String buildUserPrompt(String code, List<StockQuotation> bars,
                                    Map<String, Object> levelInfo, String focus,
-                                   Map<String, Object> risk) {
+                                   Map<String, Object> risk, Map<String, Object> sentiment) {
         StringBuilder sb = new StringBuilder();
         sb.append("股票代码：").append(code).append('\n');
         sb.append("关键价位概览：").append(levelInfo.get("summary")).append("\n\n");
         String riskBlock = riskPromptBlock(risk);
         if (!riskBlock.isEmpty()) {
             sb.append(riskBlock);
+        }
+        String sentimentBlock = stockSentimentService.promptBlock(sentiment);
+        if (!sentimentBlock.isEmpty()) {
+            sb.append(sentimentBlock);
         }
         // 外部数据：基本面 / 财务 / 公告 / 新闻（抓不到就为空，AI 需明确说明数据不足）
         String extra = stockFundamentalService.promptBlock(code);
