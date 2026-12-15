@@ -875,6 +875,9 @@ export interface SentimentPlatform {
   neutral?: number
   bullRatio?: number
   clicks?: number | string | null
+  votesBull?: number | string | null
+  votesBear?: number | string | null
+  voteSection?: string | null
   message?: string | null
 }
 

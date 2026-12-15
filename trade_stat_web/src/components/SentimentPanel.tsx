@@ -65,7 +65,7 @@ export function SentimentPanel({ code }: { code: string }) {
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5">
         <MessageSquare size={14} className="text-accent" />
         <span className="text-[12.5px] font-medium">舆情分析</span>
-        <span className="text-[11px] text-muted">东方财富股吧 + 新浪股吧</span>
+        <span className="text-[11px] text-muted">东方财富股吧 + 新浪股吧 + 腾讯自选股</span>
         {s && s.total > 0 && (
           <>
             <span className={cn('rounded-full px-2 py-0.5 text-[10.5px] font-medium', labelTone(s.label))}>
@@ -143,22 +143,28 @@ export function SentimentPanel({ code }: { code: string }) {
             {/* 平台拆分 */}
             <div className="space-y-1.5">
               {(s.platforms ?? []).map((p) => (
-                <div
-                  key={p.key}
-                  className="flex items-center gap-2 rounded-input border border-border/60 bg-base/20 px-2.5 py-1.5 text-[11px]"
-                >
-                  <span className="w-[86px] shrink-0 text-secondary">{p.name}</span>
-                  {p.available ? (
-                    <>
-                      <span className="num text-muted">{p.count} 条</span>
-                      <span className="ml-auto flex items-center gap-2">
-                        <span className="num text-bull">多 {p.bullish ?? 0}</span>
-                        <span className="num text-bear">空 {p.bearish ?? 0}</span>
-                        <span className="num text-muted">{p.bullRatio ?? 50}%</span>
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-muted">{p.message ?? '暂无数据'}</span>
+                <div key={p.key} className="rounded-input border border-border/60 bg-base/20 px-2.5 py-1.5 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="w-[86px] shrink-0 text-secondary">{p.name}</span>
+                    {p.available ? (
+                      <>
+                        <span className="num text-muted">{p.count} 条</span>
+                        <span className="ml-auto flex items-center gap-2">
+                          <span className="num text-bull">多 {p.bullish ?? 0}</span>
+                          <span className="num text-bear">空 {p.bearish ?? 0}</span>
+                          <span className="num text-muted">{p.bullRatio ?? 50}%</span>
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted">{p.message ?? '暂无数据'}</span>
+                    )}
+                  </div>
+                  {p.votesBull != null && (
+                    <div className="mt-1 flex items-center gap-2 border-t border-border/40 pt-1 text-[10px] text-muted">
+                      <span>官方多空投票{p.voteSection ? `（${p.voteSection}）` : ''}</span>
+                      <span className="num text-bull">看多 {fmtInt(p.votesBull)}</span>
+                      <span className="num text-bear">看空 {fmtInt(p.votesBear)}</span>
+                    </div>
                   )}
                 </div>
               ))}
@@ -196,7 +202,7 @@ export function SentimentPanel({ code }: { code: string }) {
             <div className="mt-3 border-t border-border/60 pt-2.5">
               <div className="mb-1.5 flex items-center gap-2 text-[11px] text-muted">
                 <span>代表性评论</span>
-                <span>按互动量取前 {samples.length} 条</span>
+                <span>多平台精选 · 按发布时间倒序 · {samples.length} 条</span>
               </div>
               <div className="space-y-1">
                 {samples.map((post, idx) => {

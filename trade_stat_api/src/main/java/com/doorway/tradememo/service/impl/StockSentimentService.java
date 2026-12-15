@@ -107,7 +107,7 @@ public class StockSentimentService {
             return "【舆情数据】暂未抓取到股吧评论" + (msg == null ? "" : "（" + msg + "）") + "\n\n";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("【舆情数据】（来源：东方财富股吧 + 新浪股吧近期帖子标题，共 ").append(total)
+        sb.append("【舆情数据】（来源：东方财富股吧 + 新浪股吧 + 腾讯自选股近期帖子，共 ").append(total)
                 .append(" 条；后端按关键词分类多空，仅供参考）\n");
         sb.append("- 多空统计：看多 ").append(intVal(snap.get("bullish"))).append(" 条（")
                 .append(fmtPct(snap.get("bullPct"))).append("）、中性 ").append(intVal(snap.get("neutral"))).append(" 条（")
@@ -173,6 +173,9 @@ public class StockSentimentService {
         posts.addAll(em);
         List<Map<String, Object>> sina = fetchSina(code);
         posts.addAll(sina);
+        List<Map<String, Object>> tencent = fetchTencent(code);
+        posts.addAll(tencent);
+        Map<String, Object> txVotes = fetchTencentVotes(code);
 
         // 关键词分类 + 关键词频次
         Map<String, Integer> bullKw = new LinkedHashMap<>();
@@ -228,6 +231,23 @@ public class StockSentimentService {
             p.put("message", "暂无数据或接口受限");
             platforms.add(p);
         }
+        if (!tencent.isEmpty()) {
+            Map<String, Object> tp = platformStat("tencent", "腾讯自选股", tencent, "", true);
+            if (txVotes != null) {
+                tp.put("votesBull", txVotes.get("kanduo"));
+                tp.put("votesBear", txVotes.get("kankong"));
+                tp.put("voteSection", txVotes.get("section"));
+            }
+            platforms.add(tp);
+        } else {
+            Map<String, Object> p = new LinkedHashMap<>();
+            p.put("key", "tencent");
+            p.put("name", "腾讯自选股");
+            p.put("available", false);
+            p.put("count", 0);
+            p.put("message", "暂无数据或接口受限");
+            platforms.add(p);
+        }
         int total = posts.size();
         int directional = bull + bear;
         int bullRatio = directional == 0 ? 50 : (int) Math.round(bull * 100.0 / directional);
@@ -238,6 +258,7 @@ public class StockSentimentService {
         List<Map<String, Object>> samples = new ArrayList<>();
         samples.addAll(topByEngagement(em, 10));
         samples.addAll(topByEngagement(sina, 5));
+        samples.addAll(topByEngagement(tencent, 5));
         samples.sort((a, b) -> String.valueOf(b.get("time")).compareTo(String.valueOf(a.get("time"))));
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -260,7 +281,7 @@ public class StockSentimentService {
         out.put("samples", samples);
         out.put("posts", posts);
         if (total == 0) {
-            out.put("message", "东方财富股吧 / 新浪股吧均未获取到帖子");
+            out.put("message", "东方财富股吧 / 新浪股吧 / 腾讯自选股均未获取到帖子");
         }
         return out;
     }
@@ -355,6 +376,109 @@ public class StockSentimentService {
     private static final Pattern SINA_CLICK = Pattern.compile("<td><span class=\"red\">([^<]+)</span></td>\\s*<td><span class=\"red\">([^<]+)</span></td>");
     private static final Pattern SINA_TIME = Pattern.compile("<td>([^<]+)</td>\\s*$");
 
+    /** 腾讯自选股：webRssService 评论列表（固定 10 条），content 在 subject_dict 里 */
+    private List<Map<String, Object>> fetchTencent(String code) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        String sid = txCode(code);
+        String url = "https://proxy.finance.qq.com/group/newstockgroup/webRssService/getWebRssList2?login_type=no"
+                + "&_appName=web&stock_id=" + sid + "&openid=anonymous";
+        JSONObject json = getTencentJson(url);
+        JSONObject data = json == null ? null : json.getJSONObject("data");
+        JSONArray rssList = data == null ? null : data.getJSONArray("rss_list");
+        JSONObject subjectDict = data == null ? null : data.getJSONObject("subject_dict");
+        if (rssList == null || subjectDict == null) {
+            return out;
+        }
+        for (int i = 0; i < rssList.size(); i++) {
+            JSONObject r = rssList.getJSONObject(i);
+            if (r == null) {
+                continue;
+            }
+            String subjectId = r.getString("subject_id");
+            if (subjectId == null) {
+                continue;
+            }
+            Object subjRaw = subjectDict.get(subjectId);
+            if (!(subjRaw instanceof JSONObject)) {
+                if (subjRaw instanceof Map) {
+                    subjRaw = new JSONObject((Map<String, Object>) subjRaw);
+                } else {
+                    continue;
+                }
+            }
+            JSONObject subj = (JSONObject) subjRaw;
+            String title = subj.getString("content");
+            if (title == null) {
+                title = subj.getString("title");
+            }
+            if (title == null) {
+                continue;
+            }
+            // 去掉不可见控制字符和 "[sh600519 贵州茅台]" 前缀
+            String cleanTitle = title.replaceAll("[\\u0000-\\u001f]", " ")
+                    .replaceAll("^\\s*\\[[^\\]]*\\]\\s*", "")
+                    .replaceAll("\\s+", " ").trim();
+            if (cleanTitle.isEmpty()) {
+                continue;
+            }
+            if (cleanTitle.length() > 160) {
+                cleanTitle = cleanTitle.substring(0, 160) + "…";
+            }
+            Map<String, Object> p = new LinkedHashMap<>();
+            p.put("platform", "tencent");
+            p.put("platformName", "腾讯自选股");
+            p.put("title", cleanTitle);
+            p.put("author", r.getString("user_name") != null ? r.getString("user_name") : subj.getString("user_name"));
+            p.put("time", normalizeTxTime(r.getString("created_at") != null ? r.getString("created_at") : subj.getString("created_at")));
+            p.put("clicks", r.getLongValue("like_num"));
+            p.put("replies", r.getLongValue("comment_cnt"));
+            p.put("url", "https://gu.qq.com/" + sid + "/gp");
+            out.add(p);
+        }
+        return out;
+    }
+
+    /** 腾讯自选股看多看空投票（近两个月） */
+    private Map<String, Object> fetchTencentVotes(String code) {
+        String sid = txCode(code);
+        String url = "https://proxy.finance.qq.com/group/newstockgroup/webRssService/getAttitudeCount?login_type=no"
+                + "&_appName=web&code=" + sid + "&openid=anonymous";
+        JSONObject json = getTencentJson(url);
+        JSONObject data = json == null ? null : json.getJSONObject("data");
+        if (data == null) {
+            return null;
+        }
+        if (data.getLong("kanduo") == null && data.getLong("kankong") == null) {
+            return null;
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("kanduo", data.getLongValue("kanduo"));
+        m.put("kankong", data.getLongValue("kankong"));
+        m.put("section", data.getString("section"));
+        return m;
+    }
+
+    private static String txCode(String code) {
+        if (code == null) {
+            return "";
+        }
+        String prefix = code.startsWith("6") ? "sh"
+                : (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) ? "bj" : "sz";
+        return prefix + code;
+    }
+
+    /** ISO 时间 2026-12-15T15:10:36+08:00 → 2026-12-15 15:10:36 */
+    private static String normalizeTxTime(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        if (t.length() >= 19 && t.charAt(10) == 'T') {
+            return t.substring(0, 10) + " " + t.substring(11, 19);
+        }
+        return t;
+    }
+
     /** 新浪股吧：服务端渲染 HTML（GBK），30 条/页 */
     private List<Map<String, Object>> fetchSina(String code) {
         List<Map<String, Object>> out = new ArrayList<>();
@@ -408,6 +532,27 @@ public class StockSentimentService {
             sleep(80);
         }
         return out;
+    }
+
+    /** 腾讯自选股接口对 Referer 有校验，必须是 gu.qq.com */
+    private JSONObject getTencentJson(String url) {
+        Request request = new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://gu.qq.com/")
+                .header("Origin", "https://gu.qq.com")
+                .get()
+                .build();
+        try (Response resp = client.newCall(request).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) {
+                return null;
+            }
+            String text = new String(resp.body().bytes(), Charset.forName("UTF-8")).trim();
+            return JSON.parseObject(text);
+        } catch (Exception e) {
+            log.debug("[舆情] 腾讯请求失败 url={} err={}", url, e.getMessage());
+            return null;
+        }
     }
 
     private JSONObject getJson(String url) {
