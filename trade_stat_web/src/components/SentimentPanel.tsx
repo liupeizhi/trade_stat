@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { MessageSquare, RefreshCw, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { Clock, MessageSquare, RefreshCw, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { api, type AnalysisSentiment, type SentimentPost } from '@/lib/api'
 import { Card } from '@/components/ui'
 import { cn } from '@/lib/cn'
@@ -213,10 +213,13 @@ export function SentimentPanel({ code }: { code: string }) {
                         <div className="truncate text-foreground" title={post.title}>
                           {post.title}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted">
                           <span>{post.platformName}</span>
                           {post.author && <span>@{post.author}</span>}
-                          {post.time && <span className="num">{post.time}</span>}
+                          <span className="num inline-flex items-center gap-1 text-muted">
+                            <Clock size={9} />
+                            发布时间 {post.time ?? '—'}
+                          </span>
                         </div>
                       </div>
                       <div className="num text-right text-[10px] text-muted">

@@ -234,14 +234,11 @@ public class StockSentimentService {
         String label = bullRatio >= 65 ? "看多" : bullRatio >= 55 ? "偏多" : bullRatio > 45 ? "中性"
                 : bullRatio > 35 ? "偏空" : "看空";
 
-        // 代表性帖子：按互动量排序取前 15 条
-        List<Map<String, Object>> samples = new ArrayList<>(posts);
-        samples.sort((a, b) -> Double.compare(
-                numVal(b.get("clicks")) + numVal(b.get("replies")) * 10,
-                numVal(a.get("clicks")) + numVal(a.get("replies")) * 10));
-        if (samples.size() > 15) {
-            samples = new ArrayList<>(samples.subList(0, 15));
-        }
+        // 代表性帖子：两个平台各取互动量靠前的（东财 10 条 + 新浪 5 条），按发布时间倒序展示
+        List<Map<String, Object>> samples = new ArrayList<>();
+        samples.addAll(topByEngagement(em, 10));
+        samples.addAll(topByEngagement(sina, 5));
+        samples.sort((a, b) -> String.valueOf(b.get("time")).compareTo(String.valueOf(a.get("time"))));
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("code", code);
@@ -266,6 +263,14 @@ public class StockSentimentService {
             out.put("message", "东方财富股吧 / 新浪股吧均未获取到帖子");
         }
         return out;
+    }
+
+    private static List<Map<String, Object>> topByEngagement(List<Map<String, Object>> posts, int n) {
+        List<Map<String, Object>> list = new ArrayList<>(posts);
+        list.sort((a, b) -> Double.compare(
+                numVal(b.get("clicks")) + numVal(b.get("replies")) * 10,
+                numVal(a.get("clicks")) + numVal(a.get("replies")) * 10));
+        return list.size() > n ? new ArrayList<>(list.subList(0, n)) : list;
     }
 
     private Map<String, Object> platformStat(String key, String name, List<Map<String, Object>> posts,
@@ -348,7 +353,7 @@ public class StockSentimentService {
     private static final Pattern SINA_TITLE = Pattern.compile("linkblack f14\">([^<]+)</a>");
     private static final Pattern SINA_AUTHOR = Pattern.compile("<div class=\"author\"><a[^>]*>([^<]+)</a>");
     private static final Pattern SINA_CLICK = Pattern.compile("<td><span class=\"red\">([^<]+)</span></td>\\s*<td><span class=\"red\">([^<]+)</span></td>");
-    private static final Pattern SINA_TIME = Pattern.compile("<td>([^<]+)</td>\\s*</tr>");
+    private static final Pattern SINA_TIME = Pattern.compile("<td>([^<]+)</td>\\s*$");
 
     /** 新浪股吧：服务端渲染 HTML（GBK），30 条/页 */
     private List<Map<String, Object>> fetchSina(String code) {
@@ -389,7 +394,7 @@ public class StockSentimentService {
                 p.put("clicks", clicks);
                 p.put("replies", replies);
                 Matcher tim = SINA_TIME.matcher(row);
-                p.put("time", tim.find() ? tim.group(1).trim() : null);
+                p.put("time", tim.find() ? normalizeSinaTime(tim.group(1).trim()) : null);
                 Matcher tidm = SINA_TID.matcher(row);
                 if (tidm.find()) {
                     p.put("url", "https://guba.sina.com.cn/?s=thread&tid=" + tidm.group(1));
@@ -481,6 +486,54 @@ public class StockSentimentService {
 
     private static String clean(String s) {
         return s.replaceAll("\\s+", " ").trim();
+    }
+
+    /** 新浪股吧时间：今天13:59 / 昨天22:10 / 12-15 10:20 → 统一成 yyyy-MM-dd HH:mm */
+    private static String normalizeSinaTime(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        String t = raw.trim();
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        if (t.startsWith("今天")) {
+            String hm = t.substring(2).trim();
+            return today + (hm.isEmpty() ? "" : " " + padTime(hm));
+        }
+        if (t.startsWith("昨天")) {
+            String hm = t.substring(2).trim();
+            return today.minusDays(1) + (hm.isEmpty() ? "" : " " + padTime(hm));
+        }
+        Matcher md = Pattern.compile("^(\\d{1,2})-(\\d{1,2})\\s+(\\d{1,2}:\\d{2})$").matcher(t);
+        if (md.matches()) {
+            String mm = md.group(1).length() == 1 ? "0" + md.group(1) : md.group(1);
+            String dd = md.group(2).length() == 1 ? "0" + md.group(2) : md.group(2);
+            return today.getYear() + "-" + mm + "-" + dd + " " + padTime(md.group(3));
+        }
+        Matcher cn = Pattern.compile("^(\\d{1,2})月(\\d{1,2})日(?:\\s+(\\d{1,2}:\\d{2}))?$").matcher(t);
+        if (cn.matches()) {
+            String mm = cn.group(1).length() == 1 ? "0" + cn.group(1) : cn.group(1);
+            String dd = cn.group(2).length() == 1 ? "0" + cn.group(2) : cn.group(2);
+            String date = today.getYear() + "-" + mm + "-" + dd;
+            return cn.group(3) == null ? date : date + " " + padTime(cn.group(3));
+        }
+        Matcher mdOnly = Pattern.compile("^(\\d{1,2})-(\\d{1,2})$").matcher(t);
+        if (mdOnly.matches()) {
+            String mm = mdOnly.group(1).length() == 1 ? "0" + mdOnly.group(1) : mdOnly.group(1);
+            String dd = mdOnly.group(2).length() == 1 ? "0" + mdOnly.group(2) : mdOnly.group(2);
+            return today.getYear() + "-" + mm + "-" + dd;
+        }
+        if (t.matches("\\d{1,2}:\\d{2}")) {
+            return today + " " + padTime(t);
+        }
+        return t;
+    }
+
+    private static String padTime(String hm) {
+        String[] parts = hm.split(":");
+        if (parts.length != 2) {
+            return hm;
+        }
+        return (parts[0].length() == 1 ? "0" + parts[0] : parts[0]) + ":" + parts[1];
     }
 
     private static int intVal(Object v) {
