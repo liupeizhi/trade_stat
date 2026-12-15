@@ -679,11 +679,12 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 | 成分股表 | `concept_member`（`concept_code + stock_code` 唯一）：概念成员持久化，读取优先走库（24h 内不重复回源） |
 | 成分股行情 | 成员从库里取，价格/涨跌幅用批量行情（东财 ulist → 腾讯兜底，25 秒缓存） |
 | 实时快照 | 每次拉实时概览时顺带 upsert 当天快照（30 秒缓存），收盘后即为最终值 |
-| 限流兜底 | 东财 clist 被限流时，用 `ulist` 批量取板块指数（90.BKxxxx）的涨跌幅/成交额，只更新这两列（不会覆盖涨跌家数/领涨股） |
+| 限流兜底 | 东财 clist 被限流时，用 `ulist` 批量取板块指数（90.BKxxxx）的涨跌幅/成交额，只更新这两列（不会覆盖涨跌家数/领涨股）；底表用概念数最多的一天（避免部分快照越滚越少），每批多镜像（push2/push2delay/push2his）各重试 2 次 |
 | 定时任务 | `ConceptSnapshotTask` 每个交易日 **15:30** 落当日快照（任务管理页可手动执行） |
-| 历史回填 | `POST /concept_analysis/backfill?days=30`：逐个概念拉板块日 K（pct/成交额），只补 pct 不动完整快照 |
+| 历史回填 | `POST /concept_analysis/backfill?days=30`：逐个概念拉板块日 K（pct/成交额），只补 pct 不动完整快照；东财限流时自动用库里的概念清单兜底，并附带本地聚合回填 |
+| 本地聚合回填 | `POST /concept_analysis/backfill_local?days=30`：用 `concept_member` 成分股 + `stock_daily_kline` 日K 计算概念每日涨幅（等权平均）与成交额（求和），`insert ignore` **只补缺失的 (day, code) 行**，不覆盖已有东财真实快照；`ConceptSnapshotTask` 15:30 快照后也会自动补当天缺失概念 |
 | 成分股回填 | `POST /concept_analysis/members/backfill?limit=100&force=0`：**分批**回填（默认只补缺失、每批 100 个）；单概念 `POST /concept_analysis/members/refresh?code=` |
-| 自动回填 | `ConceptMemberBackfillTask` 每 20 分钟补 100 个缺失概念（放慢到 700ms/个、连续失败暂停 10 秒），限流恢复后自动补完 |
+| 自动回填 | `ConceptMemberBackfillTask` 每 20 分钟补 100 个缺失概念（放慢到 700ms/个、连续失败暂停 10 秒），限流恢复后自动补完；当前已覆盖 576/576 个概念、约 8.4 万条成分 |
 | 读取策略 | 板块概览默认读最新快照（`refresh=1` 才回源）；成分股优先读 `concept_member`，外部接口失败时仍可展示已有成员 |
 | RPS | `GET /concept_analysis/rps?days=12` 读最近 N 天快照按日排序 |
 | AI 轮动 | `POST /concept_analysis/rps/analyze` NDJSON 流（meta/delta/error/done） |

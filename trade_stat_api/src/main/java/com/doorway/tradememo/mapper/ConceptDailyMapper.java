@@ -53,6 +53,22 @@ public interface ConceptDailyMapper {
     @Select("select max(day) from concept_daily")
     String maxDay();
 
+    /** 概念数量最多的一天（用于 ulist 兜底时拿全量概念代码，避免用部分快照做底） */
+    @Select("select day from concept_daily group by day order by count(*) desc, day desc limit 1")
+    String fullestDay();
+
+    @Select("select code, max(name) as name from concept_daily group by code")
+    List<java.util.Map<String, Object>> allNames();
+
+    /** 只插入缺失的 (day, code) 行，不覆盖已有真实快照 */
+    @Insert({"<script>",
+            "insert ignore into concept_daily (day, code, name, pct, amount) values",
+            "<foreach collection='list' item='it' separator=','>",
+            " (#{it.day}, #{it.code}, #{it.name}, #{it.pct}, #{it.amount})",
+            "</foreach>",
+            "</script>"})
+    int insertPctIgnoreBatch(@Param("list") List<ConceptDaily> list);
+
     /** 不晚于指定日期的最近一个有快照的交易日 */
     @Select("select max(day) from concept_daily where day <= #{day}")
     String nearestDay(@Param("day") String day);

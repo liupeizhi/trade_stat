@@ -66,6 +66,13 @@ public class ConceptAnalysisController {
                 req.getDays() == null ? 12 : req.getDays(), req.getFocus(), out);
     }
 
+    @ApiOperation(value = "本地聚合回填概念历史（成分股日K聚合，只补缺失行）")
+    @PostMapping("/backfill_local")
+    public CommonResponse<Map<String, Object>> backfillLocal(
+            @RequestParam(value = "days", defaultValue = "30") Integer days) {
+        return new CommonResponse<>(conceptAnalysisService.backfillLocal(days == null ? 30 : days));
+    }
+
     @ApiOperation(value = "回填概念历史（逐个概念拉板块日K）")
     @PostMapping("/backfill")
     public CommonResponse<Map<String, Object>> backfill(

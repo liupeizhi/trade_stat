@@ -39,6 +39,13 @@ public class ConceptSnapshotTask {
 
     private void doSnapshot() {
         Map<String, Object> data = conceptAnalysisService.overview(null, true);
-        log.info("定时任务：概念快照完成 date={} 概念数={}", data.get("date"), data.get("total"));
+        Object local = null;
+        try {
+            // 东财限流导致部分概念缺失时，用成分股日K聚合补齐缺失的 (day, code)
+            local = conceptAnalysisService.backfillLocal(1);
+        } catch (Exception e) {
+            log.warn("定时任务：概念快照本地补齐失败 {}", e.getMessage());
+        }
+        log.info("定时任务：概念快照完成 date={} 概念数={} local={}", data.get("date"), data.get("total"), local);
     }
 }

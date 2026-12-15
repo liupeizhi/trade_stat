@@ -8,6 +8,7 @@ import com.doorway.tradememo.domain.ConceptDaily;
 import com.doorway.tradememo.domain.ConceptMember;
 import com.doorway.tradememo.mapper.ConceptDailyMapper;
 import com.doorway.tradememo.mapper.ConceptMemberMapper;
+import com.doorway.tradememo.mapper.StockDailyKlineMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -90,6 +91,9 @@ public class ConceptAnalysisService {
 
     @Autowired
     private ConceptMemberMapper memberMapper;
+
+    @Autowired
+    private StockDailyKlineMapper klineMapper;
 
     @Autowired
     private QuoteBatchService quoteBatchService;
@@ -333,7 +337,10 @@ public class ConceptAnalysisService {
      * 涨跌家数与领涨股依赖 clist，拿不到时留空（前端显示 —）。
      */
     private Map<String, Object> fetchBoardOverviewViaUlist() {
-        String latest = dailyMapper.maxDay();
+        String latest = dailyMapper.fullestDay();
+        if (latest == null) {
+            latest = dailyMapper.maxDay();
+        }
         if (latest == null) {
             return null;
         }
@@ -360,14 +367,23 @@ public class ConceptAnalysisService {
                 }
                 secids.append("90.").append(codes.get(i));
             }
-            String url = "https://push2.eastmoney.com/api/qt/ulist.np/get?secids=" + secids
-                    + "&fields=f2,f3,f6,f12,f14&ut=fa5fd1943c7b386f172d6893dbfba10b";
-            JSONObject root = getJson(url);
-            if (root == null) {
-                root = getJson(url.replace("push2.", "push2his."));
+            JSONArray diff = null;
+            for (String host : new String[]{"push2", "push2delay", "push2his"}) {
+                if (diff != null && !diff.isEmpty()) {
+                    break;
+                }
+                String url = "https://" + host + ".eastmoney.com/api/qt/ulist.np/get?secids=" + secids
+                        + "&fields=f2,f3,f6,f12,f14&ut=fa5fd1943c7b386f172d6893dbfba10b";
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    JSONObject root = getJson(url);
+                    JSONObject data = root == null ? null : root.getJSONObject("data");
+                    diff = data == null ? null : data.getJSONArray("diff");
+                    if (diff != null && !diff.isEmpty()) {
+                        break;
+                    }
+                    sleep(150);
+                }
             }
-            JSONObject data = root == null ? null : root.getJSONObject("data");
-            JSONArray diff = data == null ? null : data.getJSONArray("diff");
             if (diff != null) {
                 for (int i = 0; i < diff.size(); i++) {
                     JSONObject o = diff.getJSONObject(i);
@@ -376,6 +392,8 @@ public class ConceptAnalysisService {
                         quotes.put(c, o);
                     }
                 }
+            } else {
+                log.warn("[概念分析] ulist 批次失败 {}-{}", from, to);
             }
             from = to;
             sleep(80);
@@ -775,6 +793,22 @@ public class ConceptAnalysisService {
         Map<String, Object> live = fetchLiveOverview();
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> concepts = (List<Map<String, Object>>) live.get("concepts");
+        if (CollectionUtils.isEmpty(concepts)) {
+            // 东财 clist 被限流时，用库里概念代码/名称兜底
+            String fullDay = dailyMapper.fullestDay();
+            if (fullDay != null) {
+                concepts = new ArrayList<>();
+                for (ConceptDaily c : dailyMapper.listByDay(fullDay)) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("code", c.getCode());
+                    m.put("name", c.getName());
+                    concepts.add(m);
+                }
+            }
+        }
+        if (concepts == null) {
+            concepts = new ArrayList<>();
+        }
         String end = LocalDate.now().toString().replace("-", "");
         String start = LocalDate.now().minusDays(n * 2L + 10).toString().replace("-", "");
         log.info("[概念分析] 回填开始 概念数={} 区间={}~{}", concepts.size(), start, end);
@@ -825,12 +859,96 @@ public class ConceptAnalysisService {
         if (!buf.isEmpty()) {
             dailyMapper.upsertPctBatch(buf);
         }
+        // 东财板块日K不可用/部分缺失时，用成分股日K聚合兜底补缺失的 (day, code)
+        Map<String, Object> local = null;
+        try {
+            local = backfillLocal(n);
+        } catch (Exception e) {
+            log.warn("[概念分析] 本地聚合回填失败 {}", e.getMessage());
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("concepts", conceptCount);
         out.put("rows", rowCount);
+        out.put("emptyKlines", emptyKlines);
+        out.put("local", local);
         out.put("days", dailyMapper.recentDays(60).size());
-        log.info("[概念分析] 历史回填完成 概念={} 行数={} 空K线={}", conceptCount, rowCount, emptyKlines);
+        log.info("[概念分析] 历史回填完成 概念={} 行数={} 空K线={} local={}", conceptCount, rowCount, emptyKlines, local);
         return out;
+    }
+
+    /**
+     * 本地聚合回填：用 concept_member 成分股 + stock_daily_kline 日K 计算概念每日涨幅/成交额，
+     * 只插入缺失的 (day, code) 行（insert ignore），不覆盖已有东财真实快照。
+     */
+    public Map<String, Object> backfillLocal(int days) {
+        int n = Math.max(1, Math.min(days <= 0 ? 30 : days, 120));
+        LocalDate today = LocalDate.now();
+        String end = today.toString();
+        String cutoff = today.minusDays(n - 1L).toString();
+        String calcStart = today.minusDays(n + 25L).toString();
+        List<Map<String, Object>> agg = klineMapper.conceptPctByDay(calcStart, cutoff, end);
+        Map<String, String> names = new LinkedHashMap<>();
+        for (Map<String, Object> r : dailyMapper.allNames()) {
+            Object c = r.get("code");
+            Object nm = r.get("name");
+            if (c != null && nm != null) {
+                names.put(String.valueOf(c), String.valueOf(nm));
+            }
+        }
+        List<ConceptDaily> rows = new ArrayList<>();
+        int skipped = 0;
+        for (Map<String, Object> r : agg) {
+            String day = r.get("day") == null ? null : String.valueOf(r.get("day"));
+            String code = r.get("code") == null ? null : String.valueOf(r.get("code"));
+            if (day == null || code == null || day.length() < 10) {
+                skipped++;
+                continue;
+            }
+            day = day.substring(0, 10);
+            if (day.compareTo(cutoff) < 0) {
+                continue;
+            }
+            Double pct = toDbl(r.get("pct"));
+            if (pct == null) {
+                skipped++;
+                continue;
+            }
+            Double amount = toDbl(r.get("amount"));
+            ConceptDaily d = new ConceptDaily();
+            d.setDay(day);
+            d.setCode(code);
+            d.setName(names.getOrDefault(code, code));
+            d.setPct(BigDecimal.valueOf(pct).setScale(3, java.math.RoundingMode.HALF_UP));
+            d.setAmount(amount == null ? null : BigDecimal.valueOf(amount).setScale(2, java.math.RoundingMode.HALF_UP));
+            rows.add(d);
+        }
+        int inserted = 0;
+        for (int i = 0; i < rows.size(); i += 300) {
+            inserted += dailyMapper.insertPctIgnoreBatch(rows.subList(i, Math.min(i + 300, rows.size())));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("computed", rows.size());
+        out.put("inserted", inserted);
+        out.put("skipped", skipped);
+        out.put("days", dailyMapper.recentDays(60).size());
+        log.info("[概念分析] 本地聚合回填完成 computed={} inserted={} skipped={}", rows.size(), inserted, skipped);
+        return out;
+    }
+
+    private static Double toDbl(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            return Double.isFinite(d) ? d : null;
+        }
+        try {
+            double d = Double.parseDouble(String.valueOf(v).trim());
+            return Double.isFinite(d) ? d : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private List<String[]> fetchBoardKline(String code, String beg, String end) {

@@ -91,6 +91,18 @@ public interface StockDailyKlineMapper {
             + " where rn <= 20 and volume is not null group by code")
     List<Map<String, Object>> screenVolumeFlow(@Param("day") String day);
 
+    /** 用成分股日K计算概念每日涨幅（等权平均）与成交额（求和），用于概念历史/缺失日回填 */
+    @Select("select m.concept_code as code, x.day as day, avg(x.pct) as pct, sum(x.amount) as amount"
+            + " from (select day, code, amount,"
+            + "  (close / lag(close) over (partition by code order by day) - 1) * 100 as pct"
+            + "  from stock_daily_kline where day between #{startDay} and #{endDay}) x"
+            + " join concept_member m on m.stock_code = x.code"
+            + " where x.day >= #{fromDay} and x.pct is not null"
+            + " group by m.concept_code, x.day")
+    List<Map<String, Object>> conceptPctByDay(@Param("startDay") String startDay,
+                                              @Param("fromDay") String fromDay,
+                                              @Param("endDay") String endDay);
+
     @Select("select code, amount from stock_daily_kline where day=#{day}")
     List<Map<String, Object>> amountByDay(@Param("day") String day);
 
