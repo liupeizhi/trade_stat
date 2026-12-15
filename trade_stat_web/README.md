@@ -752,7 +752,7 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 |---|---|
 | 自然语言选股 | 输入条件（如「今天放量上涨、站上60日均线、总市值50到300亿、换手率3%到15%、不是ST」）→ 大模型解析为结构化规则 → 全市场确定性筛选 → （可选）大模型复核候选股 |
 | AI 复核候选股 | 勾选后，把规则命中排序前 40 只连同基础指标交给大模型复核，剔除追高/风险标的，给出最多 20 只入选名单、每只理由与整体判断；未勾选则只跑确定性规则（约 1~2 秒） |
-| 预置条件 | 10 个默认条件卡片，点击即按该条件筛选：均线多头 / 放量突破 / 60日新高 / 强势回踩MA20 / 小市值活跃 / 微盘博弈 / 低换手慢牛 / 超跌反弹 / 大盘蓝筹 / 排雷稳健 |
+| 预置条件 | 11 个默认条件卡片，点击即按该条件筛选：均线多头 / 放量突破 / 60日新高 / 强势回踩MA20 / **均线走平拐头** / 小市值活跃 / 微盘博弈 / 低换手慢牛 / 超跌反弹 / 大盘蓝筹 / 排雷稳健 |
 | 结果展示 | 命中数量（全市场 X 只 → 命中 Y 只）、条件理解、规则标签、AI 复核结论；表格列：名称/代码/板块标签/状态标签（均线多头、60日新高、破位、微盘、ST、放量）、现价、涨跌幅、换手、量比、成交额、总市值、距MA20、近20日、行业、AI 入选标记与理由；点行看 K 线 |
 | 数据来源 | 本地日K `stock_daily_kline`（MA5/10/20/60、60日高低、5/20/60日涨跌）+ `stock_daily_metric`（涨跌幅、换手率、量比、总市值/流通市值）+ `market_stock_universe`（名称）+ `industry_member`（行业）+ `concept_member`（概念过滤） |
 
@@ -762,9 +762,10 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 |---|---|
 | `GET /screener/presets` | 预置条件列表（含规则与中文规则摘要） |
 | `POST /screener/run` | 入参 `{ presetId \| query \| rules, aiReview }`；返回 `{ day, universe, matched, explain, rules, ruleSummary, rows, aiSummary, aiPickedCount }` |
-| 规则字段 | 数值区间：`pctMin/Max`、`turnoverMin/Max`、`volRatioMin/Max`、`amountMin/Max`(亿)、`totalMvMin/Max`(亿)、`floatMvMin/Max`、`priceMin/Max`、`gain5/20/60Min/Max`(%)、`ma20DevMin/Max`、`ma60DevMin/Max`、`dd60Min/Max`(%回撤)；布尔：`maBullish`、`newHigh60`、`newLow60`、`excludeSt`（默认 true）、`excludeBroken`、`excludeNewLow60`；数组：`aboveMa` / `belowMa`；字符串：`industry`、`concept`、`sortBy`、`sortDesc`；整数：`limit`（1~100） |
+| 规则字段 | 数值区间：`pctMin/Max`、`turnoverMin/Max`、`volRatioMin/Max`、`amountMin/Max`(亿)、`totalMvMin/Max`(亿)、`floatMvMin/Max`、`priceMin/Max`、`gain5/20/60Min/Max`(%)、`ma20DevMin/Max`、`ma60DevMin/Max`、`dd60Min/Max`(%回撤)、`vol5ChangeMin/Max`(近5日均量较前5日变化%)、`upDownVolRatioMin/Max`(近20日上涨日/下跌日成交量比)；布尔：`maBullish`、`newHigh60`、`newLow60`、`excludeSt`（默认 true）、`excludeBroken`、`excludeNewLow60`、`ma20FlatOrTurnUp`（MA20 刚走平或刚拐头向上）；数组：`aboveMa` / `belowMa`；字符串：`industry`、`concept`、`sortBy`、`sortDesc`；整数：`limit`（1~100） |
 | 全市场特征 | 每次请求基于最新交易日一次性计算约 5580 只股票的特征并缓存 60 秒；AI 解析/复核失败不影响规则筛选（复核失败会返回 `aiReviewError` 提示） |
 | 指标表扩展 | `stock_daily_metric` 新增 `total_mv`、`float_mv`（亿元），随 15:40 市场看板快照写入，供市值类条件使用 |
+| 均线走平拐头口径 | MA20 日斜率在 ±0.08% 内且 5 日斜率在 ±0.4% 内视为「走平」；前一日斜率 <0 且当日斜率 ≥0 视为「刚拐头向上」；5 日均量对比前 5 日按有成交量的交易日顺延（跳过停牌/0 成交量）；涨跌量比 = 近 20 日上涨日成交量之和 ÷ 下跌日成交量之和 |
 
 ## 连板梯队（分析 → 连板梯队）
 

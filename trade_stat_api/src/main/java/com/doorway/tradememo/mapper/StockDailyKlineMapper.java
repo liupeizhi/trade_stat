@@ -44,7 +44,7 @@ public interface StockDailyKlineMapper {
             + " order by u.code limit #{limit}")
     List<String> codesNeedingHistory(@Param("limit") int limit);
 
-    /** 选股器全市场特征：最新价/成交额/均线/60日高低/5-20-60日涨跌基数 */
+    /** 选股器全市场特征：最新价/成交额/均线/60日高低/5-20-60日涨跌基数 + MA20 历史值 */
     @Select("select code,"
             + " max(case when rn = 1 then close end) close,"
             + " max(case when rn = 1 then amount end) amount,"
@@ -57,6 +57,9 @@ public interface StockDailyKlineMapper {
             + " max(case when rn = 6 then close end) close5,"
             + " max(case when rn = 21 then close end) close20,"
             + " max(case when rn = 61 then close end) close61,"
+            + " avg(case when rn between 2 and 21 then close end) ma20Prev,"
+            + " avg(case when rn between 3 and 22 then close end) ma20Prev2,"
+            + " avg(case when rn between 6 and 25 then close end) ma20Prev5,"
             + " count(case when rn <= 60 then 1 end) cnt"
             + " from (select code, close, high, low, amount,"
             + "  row_number() over (partition by code order by day desc) rn"
@@ -64,6 +67,29 @@ public interface StockDailyKlineMapper {
             + "  and day > date_sub(#{day}, interval 200 day)) x"
             + " where rn <= 61 group by code")
     List<Map<String, Object>> screenFeatures(@Param("day") String day);
+
+    /** 选股器：近 5 日均量 vs 前 5 日均量（按有成交量的交易日顺延，跳过停牌/0 成交量） */
+    @Select("select code,"
+            + " avg(case when rn <= 5 then volume end) vol5,"
+            + " avg(case when rn between 6 and 10 then volume end) volPrev5"
+            + " from (select code, volume,"
+            + "  row_number() over (partition by code order by day desc) rn"
+            + "  from stock_daily_kline where day <= #{day}"
+            + "  and day > date_sub(#{day}, interval 200 day) and volume > 0) y"
+            + " where rn <= 10 group by code")
+    List<Map<String, Object>> screenVolumeAverage(@Param("day") String day);
+
+    /** 选股器：近 20 日上涨日成交量之和 / 下跌日成交量之和 */
+    @Select("select code,"
+            + " sum(case when rn <= 20 and close > prev_close then volume else 0 end) upVol,"
+            + " sum(case when rn <= 20 and close < prev_close then volume else 0 end) downVol"
+            + " from (select code, close, volume,"
+            + "  lead(close) over (partition by code order by day desc) prev_close,"
+            + "  row_number() over (partition by code order by day desc) rn"
+            + "  from stock_daily_kline where day <= #{day}"
+            + "  and day > date_sub(#{day}, interval 200 day)) x"
+            + " where rn <= 20 and volume is not null group by code")
+    List<Map<String, Object>> screenVolumeFlow(@Param("day") String day);
 
     @Select("select code, amount from stock_daily_kline where day=#{day}")
     List<Map<String, Object>> amountByDay(@Param("day") String day);

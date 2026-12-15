@@ -557,6 +557,9 @@ export interface ScreenerRow {
   ma20Dev?: number | null
   gain20?: number | null
   gain60?: number | null
+  vol5Change?: number | null
+  upDownVolRatio?: number | null
+  ma20State?: string | null
   newHigh60?: boolean
   broken?: boolean
   industry?: string | null

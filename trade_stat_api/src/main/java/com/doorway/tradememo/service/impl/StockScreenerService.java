@@ -102,6 +102,10 @@ public class StockScreenerService {
                 rule("gain20Min", 10, "gain20Max", 60, "ma20DevMin", -2, "ma20DevMax", 3,
                         "turnoverMin", 2, "turnoverMax", 15, "amountMin", 2,
                         "excludeSt", true, "excludeBroken", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("ma_turn_up", "均线走平拐头", "20日涨幅0%~15%，60日涨幅不超过25%，近5日均量较前5日增长10%~80%，距MA20 0%~8%，MA20刚走平或拐头向上，上涨/下跌量比>1.2，排除ST",
+                rule("gain20Min", 0, "gain20Max", 15, "gain60Max", 25, "vol5ChangeMin", 10, "vol5ChangeMax", 80,
+                        "ma20DevMin", 0, "ma20DevMax", 8, "ma20FlatOrTurnUp", true, "upDownVolRatioMin", 1.2,
+                        "excludeSt", true, "sortBy", "amount", "limit", 50)));
         out.add(preset("small_active", "小市值活跃", "总市值30~100亿，换手率≥5%，涨幅≥1%，成交额≥1亿，排除ST",
                 rule("totalMvMin", 30, "totalMvMax", 100, "turnoverMin", 5, "pctMin", 1, "amountMin", 1,
                         "excludeSt", true, "sortBy", "turnoverRate", "limit", 50)));
@@ -351,6 +355,28 @@ public class StockScreenerService {
                 names.put(u.getCode(), u.getName());
             }
         }
+        Map<String, Map<String, Object>> volAvg = new LinkedHashMap<>();
+        try {
+            for (Map<String, Object> r : klineMapper.screenVolumeAverage(day)) {
+                Object c = r.get("code");
+                if (c != null) {
+                    volAvg.put(String.valueOf(c), r);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[选股器] 均量查询失败 {}", e.getMessage());
+        }
+        Map<String, Map<String, Object>> flow = new LinkedHashMap<>();
+        try {
+            for (Map<String, Object> r : klineMapper.screenVolumeFlow(day)) {
+                Object c = r.get("code");
+                if (c != null) {
+                    flow.put(String.valueOf(c), r);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[选股器] 涨跌量比查询失败 {}", e.getMessage());
+        }
         Map<String, String> industries = new LinkedHashMap<>();
         try {
             for (IndustryMember im : industryMemberMapper.listAll()) {
@@ -398,10 +424,51 @@ public class StockScreenerService {
             Double c61 = num(k.get("close61"));
             f.put("gain5", cnt >= 6 && c5 != null && c5 > 0 ? round((close / c5 - 1) * 100, 2) : null);
             f.put("gain20", cnt >= 21 && c20 != null && c20 > 0 ? round((close / c20 - 1) * 100, 2) : null);
-            f.put("gain60", cnt >= 61 && c61 != null && c61 > 0 ? round((close / c61 - 1) * 100, 2) : null);
+            f.put("gain60", cnt >= 60 && c61 != null && c61 > 0 ? round((close / c61 - 1) * 100, 2) : null);
             f.put("ma20Dev", cnt >= 20 && ma20 != null && ma20 > 0 ? round((close / ma20 - 1) * 100, 2) : null);
             f.put("ma60Dev", cnt >= 60 && ma60 != null && ma60 > 0 ? round((close / ma60 - 1) * 100, 2) : null);
             f.put("dd60", cnt >= 60 && hi60 != null && hi60 > 0 ? round((close / hi60 - 1) * 100, 2) : null);
+
+            // MA20 状态：刚走平 / 刚拐头向上 / 上行 / 下行
+            Double ma20Prev = num(k.get("ma20Prev"));
+            Double ma20Prev2 = num(k.get("ma20Prev2"));
+            Double ma20Prev5 = num(k.get("ma20Prev5"));
+            Double slope1 = cnt >= 21 && ma20 != null && ma20Prev != null && ma20Prev > 0
+                    ? round((ma20 / ma20Prev - 1) * 100, 3) : null;
+            Double prevSlope1 = cnt >= 22 && ma20Prev != null && ma20Prev2 != null && ma20Prev2 > 0
+                    ? round((ma20Prev / ma20Prev2 - 1) * 100, 3) : null;
+            Double slope5 = cnt >= 25 && ma20 != null && ma20Prev5 != null && ma20Prev5 > 0
+                    ? round((ma20 / ma20Prev5 - 1) * 100, 3) : null;
+            boolean ma20Flat = slope1 != null && slope5 != null && Math.abs(slope1) <= 0.08 && Math.abs(slope5) <= 0.4;
+            boolean ma20TurnUp = slope1 != null && prevSlope1 != null && prevSlope1 < 0 && slope1 >= 0;
+            String ma20State = ma20Flat ? "flat" : ma20TurnUp ? "turn_up" : (slope1 != null && slope1 > 0 ? "up" : "down");
+            boolean ma20FlatOrTurnUp = ma20Flat || ma20TurnUp;
+            f.put("ma20Slope1", slope1);
+            f.put("ma20PrevSlope1", prevSlope1);
+            f.put("ma20Slope5", slope5);
+            f.put("ma20State", ma20State);
+            f.put("ma20FlatOrTurnUp", ma20FlatOrTurnUp);
+
+            // 近 5 日均量变化（对比前 5 日，跳过停牌/0成交量交易日）
+            Map<String, Object> va = volAvg.get(code);
+            Double vol5 = va == null ? null : num(va.get("vol5"));
+            Double volPrev5 = va == null ? null : num(va.get("volPrev5"));
+            Double vol5Change = vol5 != null && volPrev5 != null && volPrev5 > 0
+                    ? round((vol5 / volPrev5 - 1) * 100, 2) : null;
+            f.put("vol5Change", vol5Change);
+
+            // 上涨日成交量 / 下跌日成交量（近 20 日）
+            Map<String, Object> fl = flow.get(code);
+            Double upVol = fl == null ? null : num(fl.get("upVol"));
+            Double downVol = fl == null ? null : num(fl.get("downVol"));
+            Double upDownVolRatio = null;
+            if (downVol != null && downVol > 0 && upVol != null) {
+                upDownVolRatio = round(upVol / downVol, 2);
+            } else if (upVol != null && upVol > 0) {
+                upDownVolRatio = 99.99;
+            }
+            f.put("upDownVolRatio", upDownVolRatio);
+
             boolean newHigh = cnt >= 60 && hi60 != null && close >= hi60 - 1e-6;
             boolean newLow = cnt >= 60 && lo60 != null && close <= lo60 + 1e-6;
             boolean maBull = cnt >= 60 && ma5 != null && ma10 != null && ma20 != null && ma60 != null
@@ -436,6 +503,14 @@ public class StockScreenerService {
             if (f.get("volRatio") != null && num(f.get("volRatio")) >= 1.5) {
                 tags.add("放量");
             }
+            if (ma20Flat) {
+                tags.add("MA20走平");
+            } else if (ma20TurnUp) {
+                tags.add("MA20拐头");
+            }
+            if (vol5Change != null && vol5Change >= 10) {
+                tags.add("5日量增");
+            }
             f.put("tags", tags);
             out.add(f);
         }
@@ -464,6 +539,9 @@ public class StockScreenerService {
         row.put("newHigh60", f.get("newHigh60"));
         row.put("broken", f.get("broken"));
         row.put("industry", f.get("industry"));
+        row.put("vol5Change", f.get("vol5Change"));
+        row.put("upDownVolRatio", f.get("upDownVolRatio"));
+        row.put("ma20State", f.get("ma20State"));
         row.put("tags", f.get("tags"));
         if (f.get("aiReason") != null) {
             row.put("aiReason", f.get("aiReason"));
@@ -511,7 +589,9 @@ public class StockScreenerService {
                 {"gain60", "gain60Min", "gain60Max"},
                 {"ma20Dev", "ma20DevMin", "ma20DevMax"},
                 {"ma60Dev", "ma60DevMin", "ma60DevMax"},
-                {"dd60", "dd60Min", "dd60Max"}
+                {"dd60", "dd60Min", "dd60Max"},
+                {"vol5Change", "vol5ChangeMin", "vol5ChangeMax"},
+                {"upDownVolRatio", "upDownVolRatioMin", "upDownVolRatioMax"}
         };
         for (String[] g : ranges) {
             Double min = num(r.get(g[1]));
@@ -546,6 +626,9 @@ public class StockScreenerService {
             return false;
         }
         if (Boolean.TRUE.equals(r.get("newLow60")) && !Boolean.TRUE.equals(f.get("newLow60"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("ma20FlatOrTurnUp")) && !Boolean.TRUE.equals(f.get("ma20FlatOrTurnUp"))) {
             return false;
         }
         return true;
@@ -603,7 +686,8 @@ public class StockScreenerService {
                 "amountMin", "amountMax", "totalMvMin", "totalMvMax", "floatMvMin", "floatMvMax",
                 "priceMin", "priceMax", "gain5Min", "gain5Max", "gain20Min", "gain20Max",
                 "gain60Min", "gain60Max", "ma20DevMin", "ma20DevMax", "ma60DevMin", "ma60DevMax",
-                "dd60Min", "dd60Max", "limit"
+                "dd60Min", "dd60Max", "vol5ChangeMin", "vol5ChangeMax",
+                "upDownVolRatioMin", "upDownVolRatioMax", "limit"
         };
         for (String k : keys) {
             allowed.add(k);
@@ -637,7 +721,8 @@ public class StockScreenerService {
                     }
                 }
             } else if ("maBullish".equals(k) || "newHigh60".equals(k) || "newLow60".equals(k)
-                    || "excludeSt".equals(k) || "excludeBroken".equals(k) || "excludeNewLow60".equals(k)) {
+                    || "excludeSt".equals(k) || "excludeBroken".equals(k) || "excludeNewLow60".equals(k)
+                    || "ma20FlatOrTurnUp".equals(k)) {
                 out.put(k, Boolean.TRUE.equals(v) || "true".equalsIgnoreCase(String.valueOf(v)));
             } else if ("industry".equals(k) || "concept".equals(k) || "sortBy".equals(k)) {
                 if (v != null && !String.valueOf(v).trim().isEmpty()) {
@@ -673,7 +758,9 @@ public class StockScreenerService {
                 {"gain60", "gain60Min", "gain60Max", "近60日", "%"},
                 {"ma20Dev", "ma20DevMin", "ma20DevMax", "距MA20", "%"},
                 {"ma60Dev", "ma60DevMin", "ma60DevMax", "距MA60", "%"},
-                {"dd60", "dd60Min", "dd60Max", "距60日高点", "%"}
+                {"dd60", "dd60Min", "dd60Max", "距60日高点", "%"},
+                {"vol5Change", "vol5ChangeMin", "vol5ChangeMax", "近5日均量变化", "%"},
+                {"upDownVolRatio", "upDownVolRatioMin", "upDownVolRatioMax", "涨跌量比", ""}
         };
         for (String[] f : fields) {
             Double min = num(r.get(f[1]));
@@ -713,6 +800,9 @@ public class StockScreenerService {
         }
         if (Boolean.TRUE.equals(r.get("newLow60"))) {
             out.add("创60日新低");
+        }
+        if (Boolean.TRUE.equals(r.get("ma20FlatOrTurnUp"))) {
+            out.add("MA20 刚走平或拐头向上");
         }
         if (r.get("industry") != null) {
             out.add("行业含「" + r.get("industry") + "」");
@@ -780,9 +870,11 @@ public class StockScreenerService {
                     + "- pctMin/pctMax 涨跌幅(%)；turnoverMin/turnoverMax 换手率(%)；volRatioMin/volRatioMax 量比；\n"
                     + "- amountMin/amountMax 成交额(亿元)；totalMvMin/totalMvMax 总市值(亿元)；floatMvMin/floatMvMax 流通市值(亿元)；\n"
                     + "- priceMin/priceMax 股价(元)；gain5Min/gain5Max 近5日涨幅(%)；gain20Min/gain20Max 近20日涨幅(%)；gain60Min/gain60Max 近60日涨幅(%)；\n"
-                    + "- ma20DevMin/ma20DevMax 现价相对MA20偏离(%)；ma60DevMin/ma60DevMax 现价相对MA60偏离(%)；dd60Min/dd60Max 现价相对60日最高回撤(%)（负值，如 -30 表示回撤至少30%）。\n"
+                    + "- ma20DevMin/ma20DevMax 现价相对MA20偏离(%)；ma60DevMin/ma60DevMax 现价相对MA60偏离(%)；dd60Min/dd60Max 现价相对60日最高回撤(%)（负值，如 -30 表示回撤至少30%）；\n"
+                    + "- vol5ChangeMin/vol5ChangeMax 近5日均量较前5日变化(%)；upDownVolRatioMin/upDownVolRatioMax 上涨日/下跌日成交量比。\n"
                     + "布尔字段：maBullish（均线多头 MA5>MA10>MA20>MA60）、newHigh60（创60日新高）、newLow60（创60日新低）、\n"
-                    + "excludeSt（排除ST，默认 true）、excludeBroken（排除同时跌破MA20与MA60的破位股）、excludeNewLow60。\n"
+                    + "excludeSt（排除ST，默认 true）、excludeBroken（排除同时跌破MA20与MA60的破位股）、excludeNewLow60、"
+                    + "ma20FlatOrTurnUp（MA20 刚走平或刚拐头向上）。\n"
                     + "数组字段：aboveMa（如 [\"ma5\",\"ma20\",\"ma60\"]，收盘站上这些均线）、belowMa。\n"
                     + "字符串字段：industry（所属行业包含，如 \"银行\"）、concept（所属概念包含，如 \"人工智能\"）、"
                     + "sortBy（amount/pct/turnoverRate/volRatio/totalMv/gain20/ma20Dev，默认 amount）、sortDesc（默认 true）。\n"

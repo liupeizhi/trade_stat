@@ -15,6 +15,9 @@ const TAG_CLS: Record<string, string> = {
   ST: 'bg-warning/15 text-warning',
   微盘: 'bg-warning/15 text-warning',
   放量: 'bg-accent/12 text-accent',
+  'MA20走平': 'bg-accent/12 text-accent',
+  'MA20拐头': 'bg-accent/12 text-accent',
+  '5日量增': 'bg-bull/10 text-bull',
 }
 
 function fmtPct(v?: number | null): string {
@@ -261,7 +264,7 @@ export default function StockScreener() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[980px] text-[12px]">
+                <table className="w-full min-w-[1120px] text-[12px]">
                   <thead className="text-[11px] text-muted">
                     <tr className="border-b border-border/60">
                       <th className="w-9 px-2 py-2 text-left font-normal">#</th>
@@ -270,6 +273,8 @@ export default function StockScreener() {
                       <th className="px-2 py-2 text-right font-normal">涨跌幅</th>
                       <th className="px-2 py-2 text-right font-normal">换手</th>
                       <th className="px-2 py-2 text-right font-normal">量比</th>
+                      <th className="px-2 py-2 text-right font-normal">5日量变</th>
+                      <th className="px-2 py-2 text-right font-normal">涨跌量比</th>
                       <th className="px-2 py-2 text-right font-normal">成交额</th>
                       <th className="px-2 py-2 text-right font-normal">总市值</th>
                       <th className="px-2 py-2 text-right font-normal">距MA20</th>
@@ -348,6 +353,12 @@ function ScreenerTableRow({
       </td>
       <td className="num px-2 py-2 text-right text-secondary">
         {row.volRatio == null ? '—' : row.volRatio.toFixed(2)}
+      </td>
+      <td className={cn('num px-2 py-2 text-right', pctTone(row.vol5Change))}>
+        {row.vol5Change == null ? '—' : fmtPct(row.vol5Change)}
+      </td>
+      <td className="num px-2 py-2 text-right text-secondary">
+        {row.upDownVolRatio == null ? '—' : row.upDownVolRatio >= 99 ? '∞' : row.upDownVolRatio.toFixed(2)}
       </td>
       <td className="num px-2 py-2 text-right text-secondary">{fmtAmount(row.amount)}</td>
       <td className="num px-2 py-2 text-right text-secondary">{fmtMv(row.totalMv)}</td>
