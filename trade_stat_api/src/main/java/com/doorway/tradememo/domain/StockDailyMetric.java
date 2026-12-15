@@ -12,4 +12,6 @@ public class StockDailyMetric {
     private BigDecimal pct;
     private BigDecimal turnoverRate;
     private BigDecimal volRatio;
+    private BigDecimal totalMv;
+    private BigDecimal floatMv;
 }

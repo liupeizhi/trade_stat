@@ -1,0 +1,1009 @@
+package com.doorway.tradememo.service.impl;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.domain.AiSetting;
+import com.doorway.tradememo.domain.ConceptDaily;
+import com.doorway.tradememo.domain.ConceptMember;
+import com.doorway.tradememo.domain.IndustryMember;
+import com.doorway.tradememo.domain.MarketUniverseRow;
+import com.doorway.tradememo.domain.StockDailyMetric;
+import com.doorway.tradememo.mapper.ConceptDailyMapper;
+import com.doorway.tradememo.mapper.ConceptMemberMapper;
+import com.doorway.tradememo.mapper.IndustryMemberMapper;
+import com.doorway.tradememo.mapper.MarketDashboardMapper;
+import com.doorway.tradememo.mapper.MarketUniverseMapper;
+import com.doorway.tradememo.mapper.StockDailyKlineMapper;
+import com.doorway.tradememo.mapper.StockDailyMetricMapper;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 选股器：基于全市场日K/指标快照对约 5600 只 A 股做条件筛选。
+ *
+ * - 预置条件：均线多头、放量突破、60日新高、强势回踩MA20、小市值活跃等
+ * - 自然语言条件：大模型解析为结构化规则 → 全市场确定性筛选 → （可选）大模型复核候选股
+ */
+@Slf4j
+@Service
+public class StockScreenerService {
+
+    private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
+
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build();
+
+    @Autowired
+    private StockDailyKlineMapper klineMapper;
+
+    @Autowired
+    private StockDailyMetricMapper metricMapper;
+
+    @Autowired
+    private MarketUniverseMapper universeMapper;
+
+    @Autowired
+    private MarketDashboardMapper dashboardMapper;
+
+    @Autowired
+    private IndustryMemberMapper industryMemberMapper;
+
+    @Autowired
+    private ConceptDailyMapper conceptDailyMapper;
+
+    @Autowired
+    private ConceptMemberMapper conceptMemberMapper;
+
+    @Autowired
+    private AiSettingService aiSettingService;
+
+    private volatile String featureDay;
+    private volatile long featureAt;
+    private volatile List<Map<String, Object>> featureCache = new ArrayList<>();
+
+    // ================================================================
+    // 预置条件
+    // ================================================================
+
+    public List<Map<String, Object>> presets() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        out.add(preset("ma_bull", "均线多头", "均线多头排列（MA5>MA10>MA20>MA60），站上MA20，成交额≥2亿，排除ST和破位",
+                rule("maBullish", true, "aboveMa", list("ma20"), "amountMin", 2, "totalMvMin", 30,
+                        "excludeSt", true, "excludeBroken", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("volume_breakout", "放量突破", "涨幅3%~9.8%，量比≥1.5，换手3%~15%，成交额≥5亿，站上MA20，排除ST",
+                rule("pctMin", 3, "pctMax", 9.8, "volRatioMin", 1.5, "turnoverMin", 3, "turnoverMax", 15,
+                        "amountMin", 5, "aboveMa", list("ma20"), "excludeSt", true, "sortBy", "volRatio", "limit", 50)));
+        out.add(preset("new_high_60", "60日新高", "收盘创60日新高，涨幅≥1%，成交额≥3亿，换手2%~15%，排除ST",
+                rule("newHigh60", true, "pctMin", 1, "amountMin", 3, "turnoverMin", 2, "turnoverMax", 15,
+                        "excludeSt", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("pullback_ma20", "强势回踩MA20", "近20日涨幅10%~60%，现价在MA20附近（-2%~+3%），换手2%~15%，成交额≥2亿，排除ST和破位",
+                rule("gain20Min", 10, "gain20Max", 60, "ma20DevMin", -2, "ma20DevMax", 3,
+                        "turnoverMin", 2, "turnoverMax", 15, "amountMin", 2,
+                        "excludeSt", true, "excludeBroken", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("small_active", "小市值活跃", "总市值30~100亿，换手率≥5%，涨幅≥1%，成交额≥1亿，排除ST",
+                rule("totalMvMin", 30, "totalMvMax", 100, "turnoverMin", 5, "pctMin", 1, "amountMin", 1,
+                        "excludeSt", true, "sortBy", "turnoverRate", "limit", 50)));
+        out.add(preset("micro_cap", "微盘博弈", "总市值<30亿，成交额≥1亿，涨幅0%~10%，换手率≥3%，排除ST",
+                rule("totalMvMax", 30, "amountMin", 1, "pctMin", 0, "pctMax", 10, "turnoverMin", 3,
+                        "excludeSt", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("low_turnover_trend", "低换手慢牛", "均线多头，换手0.5%~5%，近20日涨幅5%~30%，总市值≥50亿，成交额≥1亿，排除ST",
+                rule("maBullish", true, "turnoverMin", 0.5, "turnoverMax", 5, "gain20Min", 5, "gain20Max", 30,
+                        "totalMvMin", 50, "amountMin", 1, "excludeSt", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("oversold_rebound", "超跌反弹", "距60日高点回撤≥30%，站上MA5，量比≥1.2，涨幅≥1%，成交额≥1亿，排除ST",
+                rule("dd60Max", -30, "aboveMa", list("ma5"), "volRatioMin", 1.2, "pctMin", 1, "amountMin", 1,
+                        "excludeSt", true, "sortBy", "volRatio", "limit", 50)));
+        out.add(preset("blue_chip", "大盘蓝筹", "总市值≥500亿，成交额≥10亿，涨幅≥0%，换手0.3%~5%，排除ST",
+                rule("totalMvMin", 500, "amountMin", 10, "pctMin", 0, "turnoverMin", 0.3, "turnoverMax", 5,
+                        "excludeSt", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("steady_safe", "排雷稳健", "站上MA20和MA60，排除破位/ST/60日新低，涨幅0%~5%，换手1%~8%，成交额≥2亿，总市值≥30亿",
+                rule("aboveMa", list("ma20", "ma60"), "excludeBroken", true, "excludeNewLow60", true, "excludeSt", true,
+                        "pctMin", 0, "pctMax", 5, "turnoverMin", 1, "turnoverMax", 8, "amountMin", 2,
+                        "totalMvMin", 30, "sortBy", "amount", "limit", 50)));
+        for (Map<String, Object> p : out) {
+            p.put("ruleSummary", summarizeRules((Map<String, Object>) p.get("rules")));
+        }
+        return out;
+    }
+
+    private static Map<String, Object> preset(String id, String name, String desc, Map<String, Object> rules) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("name", name);
+        m.put("description", desc);
+        m.put("rules", rules);
+        return m;
+    }
+
+    private static Map<String, Object> rule(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < kv.length; i += 2) {
+            m.put(String.valueOf(kv[i]), kv[i + 1]);
+        }
+        return m;
+    }
+
+    private static List<String> list(String... vals) {
+        List<String> l = new ArrayList<>();
+        for (String v : vals) {
+            l.add(v);
+        }
+        return l;
+    }
+
+    // ================================================================
+    // 运行
+    // ================================================================
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> run(Map<String, Object> body) {
+        String presetId = str(body.get("presetId"));
+        String query = str(body.get("query"));
+        boolean aiReview = Boolean.TRUE.equals(body.get("aiReview"));
+        Map<String, Object> ruleInput = body.get("rules") instanceof Map
+                ? (Map<String, Object>) body.get("rules") : null;
+
+        String day = dashboardMapper.latestDay();
+        if (day == null || day.isEmpty()) {
+            day = klineMapper.maxDay();
+        }
+        if (day == null || day.isEmpty()) {
+            throw new IllegalArgumentException("暂无全市场日K/指标数据，请先刷新一次市场看板");
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("day", day);
+        out.put("query", query);
+
+        String explain = null;
+        Map<String, Object> rules;
+        String descForAi = query;
+
+        if (presetId != null && !presetId.isEmpty()) {
+            Map<String, Object> preset = findPreset(presetId);
+            if (preset == null) {
+                throw new IllegalArgumentException("未知预置条件: " + presetId);
+            }
+            rules = (Map<String, Object>) preset.get("rules");
+            explain = (String) preset.get("description");
+            descForAi = (String) preset.get("description");
+            out.put("presetId", presetId);
+            out.put("presetName", preset.get("name"));
+        } else if (ruleInput != null && !ruleInput.isEmpty()) {
+            rules = ruleInput;
+        } else if (query != null && !query.trim().isEmpty()) {
+            Map<String, Object> parsed = parseQueryWithAi(query.trim());
+            rules = (Map<String, Object>) parsed.get("rules");
+            explain = (String) parsed.get("explain");
+        } else {
+            throw new IllegalArgumentException("请输入选股条件，或选择一个预置条件");
+        }
+
+        // 归一化：避免 null / 非数字
+        JSONObject normalized = normalizeRules(rules);
+
+        List<Map<String, Object>> features = features(day);
+        out.put("universe", features.size());
+
+        // 概念/行业过滤集合
+        String concept = str(normalized.get("concept"));
+        Set<String> conceptCodes = null;
+        if (concept != null && !concept.trim().isEmpty()) {
+            conceptCodes = conceptMembers(concept.trim());
+        }
+        String industry = str(normalized.get("industry"));
+
+        List<Map<String, Object>> matched = new ArrayList<>();
+        for (Map<String, Object> f : features) {
+            if (matches(f, normalized, conceptCodes, industry)) {
+                matched.add(f);
+            }
+        }
+        String sortBy = str(normalized.get("sortBy"));
+        boolean sortDesc = normalized.get("sortDesc") == null || !Boolean.FALSE.equals(normalized.get("sortDesc"));
+        if (sortBy == null || sortBy.isEmpty()) {
+            sortBy = "amount";
+        }
+        final String sortKey = sortBy;
+        final boolean desc = sortDesc;
+        matched.sort((a, b) -> {
+            Double va = num(a.get(sortKey));
+            Double vb = num(b.get(sortKey));
+            if (va == null && vb == null) {
+                return String.valueOf(a.get("code")).compareTo(String.valueOf(b.get("code")));
+            }
+            if (va == null) {
+                return 1;
+            }
+            if (vb == null) {
+                return -1;
+            }
+            int cmp = desc ? Double.compare(vb, va) : Double.compare(va, vb);
+            return cmp != 0 ? cmp : String.valueOf(a.get("code")).compareTo(String.valueOf(b.get("code")));
+        });
+
+        int limit = 30;
+        Double limVal = num(normalized.get("limit"));
+        if (limVal != null) {
+            limit = (int) Math.max(1, Math.min(100, Math.round(limVal)));
+        }
+        int totalMatched = matched.size();
+
+        // AI 复核候选股（可选）：取排序前 40 只
+        Map<String, Object> aiReviewResult = null;
+        if (aiReview && totalMatched > 0 && aiConfigured()) {
+            try {
+                aiReviewResult = aiReviewCandidates(descForAi, explain, normalized, day, matched, Math.min(40, matched.size()));
+            } catch (Exception e) {
+                log.warn("[选股器] AI 复核失败 {}", e.getMessage());
+                out.put("aiReviewError", "AI 复核失败：" + e.getMessage());
+            }
+        }
+        if (aiReviewResult != null) {
+            Map<String, String> reasons = new LinkedHashMap<>();
+            Object picks = aiReviewResult.get("picks");
+            if (picks instanceof List) {
+                for (Object o : (List<?>) picks) {
+                    if (o instanceof Map) {
+                        Map<?, ?> p = (Map<?, ?>) o;
+                        Object c = p.get("code");
+                        if (c != null) {
+                            reasons.put(String.valueOf(c), p.get("reason") == null ? "" : String.valueOf(p.get("reason")));
+                        }
+                    }
+                }
+            }
+            // 入选的置顶（保持 AI 顺序），其余依次排在后面
+            if (!reasons.isEmpty()) {
+                List<Map<String, Object>> ordered = new ArrayList<>();
+                Set<String> used = new HashSet<>();
+                for (String code : reasons.keySet()) {
+                    for (Map<String, Object> f : matched) {
+                        if (code.equals(f.get("code"))) {
+                            Map<String, Object> copy = new LinkedHashMap<>(f);
+                            copy.put("aiReason", reasons.get(code));
+                            copy.put("aiPicked", true);
+                            ordered.add(copy);
+                            used.add(code);
+                            break;
+                        }
+                    }
+                }
+                for (Map<String, Object> f : matched) {
+                    if (!used.contains(String.valueOf(f.get("code")))) {
+                        ordered.add(f);
+                    }
+                }
+                matched = ordered;
+            }
+            out.put("aiSummary", aiReviewResult.get("summary"));
+            out.put("aiPickedCount", reasons.size());
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 0; i < Math.min(limit, matched.size()); i++) {
+            rows.add(toRow(matched.get(i)));
+        }
+
+        out.put("rules", normalized);
+        out.put("explain", explain);
+        out.put("ruleSummary", summarizeRulesFromJson(normalized));
+        out.put("matched", totalMatched);
+        out.put("limit", limit);
+        out.put("sortBy", sortBy);
+        out.put("rows", rows);
+        return out;
+    }
+
+    private Map<String, Object> findPreset(String id) {
+        for (Map<String, Object> p : presets()) {
+            if (id.equals(p.get("id"))) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    // ================================================================
+    // 全市场特征
+    // ================================================================
+
+    private List<Map<String, Object>> features(String day) {
+        if (day.equals(featureDay) && System.currentTimeMillis() - featureAt < 60_000L && !featureCache.isEmpty()) {
+            return featureCache;
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        Map<String, Map<String, Object>> kline = new LinkedHashMap<>();
+        for (Map<String, Object> r : klineMapper.screenFeatures(day)) {
+            Object c = r.get("code");
+            if (c != null) {
+                kline.put(String.valueOf(c), r);
+            }
+        }
+        Map<String, StockDailyMetric> metrics = new LinkedHashMap<>();
+        for (StockDailyMetric m : metricMapper.listByDay(day)) {
+            metrics.put(m.getCode(), m);
+        }
+        Map<String, String> names = new LinkedHashMap<>();
+        for (MarketUniverseRow u : universeMapper.listNames()) {
+            if (u.getCode() != null) {
+                names.put(u.getCode(), u.getName());
+            }
+        }
+        Map<String, String> industries = new LinkedHashMap<>();
+        try {
+            for (IndustryMember im : industryMemberMapper.listAll()) {
+                if (im.getStockCode() != null && !industries.containsKey(im.getStockCode())) {
+                    industries.put(im.getStockCode(), im.getIndustryName());
+                }
+            }
+        } catch (Exception ignore) {
+        }
+
+        for (Map.Entry<String, Map<String, Object>> e : kline.entrySet()) {
+            String code = e.getKey();
+            Map<String, Object> k = e.getValue();
+            StockDailyMetric mt = metrics.get(code);
+            Double close = num(k.get("close"));
+            Double amountYuan = num(k.get("amount"));
+            if (close == null || close <= 0 || amountYuan == null || amountYuan <= 0) {
+                continue;
+            }
+            String name = names.getOrDefault(code, code);
+            Map<String, Object> f = new LinkedHashMap<>();
+            f.put("code", code);
+            f.put("name", name);
+            f.put("price", round(close, 2));
+            f.put("pct", mt == null || mt.getPct() == null ? null : round(mt.getPct().doubleValue(), 2));
+            f.put("turnoverRate", mt == null || mt.getTurnoverRate() == null ? null : mt.getTurnoverRate().doubleValue());
+            f.put("volRatio", mt == null || mt.getVolRatio() == null ? null : mt.getVolRatio().doubleValue());
+            f.put("amount", round(amountYuan / 1e8, 2));
+            f.put("totalMv", mt == null || mt.getTotalMv() == null ? null : mt.getTotalMv().doubleValue());
+            f.put("floatMv", mt == null || mt.getFloatMv() == null ? null : mt.getFloatMv().doubleValue());
+            Double ma5 = num(k.get("ma5"));
+            Double ma10 = num(k.get("ma10"));
+            Double ma20 = num(k.get("ma20"));
+            Double ma60 = num(k.get("ma60"));
+            int cnt = num(k.get("cnt")) == null ? 0 : num(k.get("cnt")).intValue();
+            f.put("ma5", ma5 == null ? null : round(ma5, 2));
+            f.put("ma10", ma10 == null ? null : round(ma10, 2));
+            f.put("ma20", ma20 == null ? null : round(ma20, 2));
+            f.put("ma60", ma60 == null ? null : round(ma60, 2));
+            f.put("cnt", cnt);
+            Double hi60 = num(k.get("hi60"));
+            Double lo60 = num(k.get("lo60"));
+            Double c5 = num(k.get("close5"));
+            Double c20 = num(k.get("close20"));
+            Double c61 = num(k.get("close61"));
+            f.put("gain5", cnt >= 6 && c5 != null && c5 > 0 ? round((close / c5 - 1) * 100, 2) : null);
+            f.put("gain20", cnt >= 21 && c20 != null && c20 > 0 ? round((close / c20 - 1) * 100, 2) : null);
+            f.put("gain60", cnt >= 61 && c61 != null && c61 > 0 ? round((close / c61 - 1) * 100, 2) : null);
+            f.put("ma20Dev", cnt >= 20 && ma20 != null && ma20 > 0 ? round((close / ma20 - 1) * 100, 2) : null);
+            f.put("ma60Dev", cnt >= 60 && ma60 != null && ma60 > 0 ? round((close / ma60 - 1) * 100, 2) : null);
+            f.put("dd60", cnt >= 60 && hi60 != null && hi60 > 0 ? round((close / hi60 - 1) * 100, 2) : null);
+            boolean newHigh = cnt >= 60 && hi60 != null && close >= hi60 - 1e-6;
+            boolean newLow = cnt >= 60 && lo60 != null && close <= lo60 + 1e-6;
+            boolean maBull = cnt >= 60 && ma5 != null && ma10 != null && ma20 != null && ma60 != null
+                    && ma5 > ma10 && ma10 > ma20 && ma20 > ma60;
+            boolean broken = cnt >= 60 && ma20 != null && ma60 != null && close < ma20 && close < ma60;
+            boolean st = name != null && name.toUpperCase().contains("ST");
+            f.put("newHigh60", newHigh);
+            f.put("newLow60", newLow);
+            f.put("maBullish", maBull);
+            f.put("broken", broken);
+            f.put("st", st);
+            f.put("industry", industries.get(code));
+            List<String> tags = new ArrayList<>();
+            if (maBull) {
+                tags.add("均线多头");
+            }
+            if (newHigh) {
+                tags.add("60日新高");
+            }
+            if (newLow) {
+                tags.add("60日新低");
+            }
+            if (broken) {
+                tags.add("破位");
+            }
+            if (st) {
+                tags.add("ST");
+            }
+            if (mt != null && mt.getTotalMv() != null && mt.getTotalMv().doubleValue() < 30) {
+                tags.add("微盘");
+            }
+            if (f.get("volRatio") != null && num(f.get("volRatio")) >= 1.5) {
+                tags.add("放量");
+            }
+            f.put("tags", tags);
+            out.add(f);
+        }
+        featureDay = day;
+        featureAt = System.currentTimeMillis();
+        featureCache = out;
+        return out;
+    }
+
+    private Map<String, Object> toRow(Map<String, Object> f) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("code", f.get("code"));
+        row.put("name", f.get("name"));
+        row.put("price", f.get("price"));
+        row.put("pct", f.get("pct"));
+        row.put("turnoverRate", f.get("turnoverRate"));
+        row.put("volRatio", f.get("volRatio"));
+        row.put("amount", f.get("amount"));
+        row.put("totalMv", f.get("totalMv"));
+        row.put("floatMv", f.get("floatMv"));
+        row.put("ma20", f.get("ma20"));
+        row.put("ma60", f.get("ma60"));
+        row.put("ma20Dev", f.get("ma20Dev"));
+        row.put("gain20", f.get("gain20"));
+        row.put("gain60", f.get("gain60"));
+        row.put("newHigh60", f.get("newHigh60"));
+        row.put("broken", f.get("broken"));
+        row.put("industry", f.get("industry"));
+        row.put("tags", f.get("tags"));
+        if (f.get("aiReason") != null) {
+            row.put("aiReason", f.get("aiReason"));
+            row.put("aiPicked", true);
+        }
+        return row;
+    }
+
+    // ================================================================
+    // 规则匹配
+    // ================================================================
+
+    private boolean matches(Map<String, Object> f, JSONObject r, Set<String> conceptCodes, String industry) {
+        boolean excludeSt = r.get("excludeSt") == null || !Boolean.FALSE.equals(r.get("excludeSt"));
+        if (excludeSt && Boolean.TRUE.equals(f.get("st"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeBroken")) && Boolean.TRUE.equals(f.get("broken"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeNewLow60")) && Boolean.TRUE.equals(f.get("newLow60"))) {
+            return false;
+        }
+        if (industry != null && !industry.trim().isEmpty()) {
+            Object ind = f.get("industry");
+            if (ind == null || !String.valueOf(ind).contains(industry.trim())) {
+                return false;
+            }
+        }
+        if (conceptCodes != null) {
+            if (!conceptCodes.contains(String.valueOf(f.get("code")))) {
+                return false;
+            }
+        }
+        String[][] ranges = {
+                {"pct", "pctMin", "pctMax"},
+                {"turnoverRate", "turnoverMin", "turnoverMax"},
+                {"volRatio", "volRatioMin", "volRatioMax"},
+                {"amount", "amountMin", "amountMax"},
+                {"totalMv", "totalMvMin", "totalMvMax"},
+                {"floatMv", "floatMvMin", "floatMvMax"},
+                {"price", "priceMin", "priceMax"},
+                {"gain5", "gain5Min", "gain5Max"},
+                {"gain20", "gain20Min", "gain20Max"},
+                {"gain60", "gain60Min", "gain60Max"},
+                {"ma20Dev", "ma20DevMin", "ma20DevMax"},
+                {"ma60Dev", "ma60DevMin", "ma60DevMax"},
+                {"dd60", "dd60Min", "dd60Max"}
+        };
+        for (String[] g : ranges) {
+            Double min = num(r.get(g[1]));
+            Double max = num(r.get(g[2]));
+            if (min == null && max == null) {
+                continue;
+            }
+            Double val = num(f.get(g[0]));
+            if (!inRange(val, min, max)) {
+                return false;
+            }
+        }
+        List<String> above = strList(r.get("aboveMa"));
+        Double close = num(f.get("price"));
+        for (String ma : above) {
+            Double v = num(f.get(ma));
+            if (close == null || v == null || close < v) {
+                return false;
+            }
+        }
+        List<String> below = strList(r.get("belowMa"));
+        for (String ma : below) {
+            Double v = num(f.get(ma));
+            if (close == null || v == null || close >= v) {
+                return false;
+            }
+        }
+        if (Boolean.TRUE.equals(r.get("maBullish")) && !Boolean.TRUE.equals(f.get("maBullish"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("newHigh60")) && !Boolean.TRUE.equals(f.get("newHigh60"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("newLow60")) && !Boolean.TRUE.equals(f.get("newLow60"))) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean inRange(Double v, Double min, Double max) {
+        if (min == null && max == null) {
+            return true;
+        }
+        if (v == null) {
+            return false;
+        }
+        double eps = 1e-9;
+        if (min != null && v < min - eps) {
+            return false;
+        }
+        if (max != null && v > max + eps) {
+            return false;
+        }
+        return true;
+    }
+
+    private Set<String> conceptMembers(String keyword) {
+        Set<String> out = new HashSet<>();
+        String day = conceptDailyMapper.maxDay();
+        if (day == null) {
+            return out;
+        }
+        List<ConceptDaily> list = conceptDailyMapper.listByDay(day);
+        List<String> codes = new ArrayList<>();
+        for (ConceptDaily c : list) {
+            if (c.getName() != null && c.getName().contains(keyword)) {
+                codes.add(c.getCode());
+            }
+        }
+        if (codes.isEmpty()) {
+            return out;
+        }
+        for (ConceptMember m : conceptMemberMapper.listByConcepts(codes)) {
+            if (m.getStockCode() != null) {
+                out.add(m.getStockCode());
+            }
+        }
+        return out;
+    }
+
+    private static JSONObject normalizeRules(Map<String, Object> raw) {
+        JSONObject out = new JSONObject();
+        if (raw == null) {
+            return out;
+        }
+        Set<String> allowed = new HashSet<>();
+        String[] keys = {
+                "pctMin", "pctMax", "turnoverMin", "turnoverMax", "volRatioMin", "volRatioMax",
+                "amountMin", "amountMax", "totalMvMin", "totalMvMax", "floatMvMin", "floatMvMax",
+                "priceMin", "priceMax", "gain5Min", "gain5Max", "gain20Min", "gain20Max",
+                "gain60Min", "gain60Max", "ma20DevMin", "ma20DevMax", "ma60DevMin", "ma60DevMax",
+                "dd60Min", "dd60Max", "limit"
+        };
+        for (String k : keys) {
+            allowed.add(k);
+        }
+        for (Map.Entry<String, Object> e : raw.entrySet()) {
+            String k = e.getKey();
+            Object v = e.getValue();
+            if (v == null) {
+                continue;
+            }
+            if (k.endsWith("Min") || k.endsWith("Max") || "limit".equals(k)) {
+                Double d = num(v);
+                if (d != null) {
+                    if ("limit".equals(k)) {
+                        out.put(k, Long.valueOf(Math.round(d)));
+                    } else {
+                        out.put(k, d);
+                    }
+                }
+            } else if ("aboveMa".equals(k) || "belowMa".equals(k)) {
+                List<String> l = strList(v);
+                if (!l.isEmpty()) {
+                    JSONArray arr = new JSONArray();
+                    for (String s : l) {
+                        if (s.matches("ma(5|10|20|60)")) {
+                            arr.add(s);
+                        }
+                    }
+                    if (!arr.isEmpty()) {
+                        out.put(k, arr);
+                    }
+                }
+            } else if ("maBullish".equals(k) || "newHigh60".equals(k) || "newLow60".equals(k)
+                    || "excludeSt".equals(k) || "excludeBroken".equals(k) || "excludeNewLow60".equals(k)) {
+                out.put(k, Boolean.TRUE.equals(v) || "true".equalsIgnoreCase(String.valueOf(v)));
+            } else if ("industry".equals(k) || "concept".equals(k) || "sortBy".equals(k)) {
+                if (v != null && !String.valueOf(v).trim().isEmpty()) {
+                    out.put(k, String.valueOf(v).trim());
+                }
+            } else if ("sortDesc".equals(k)) {
+                out.put(k, !Boolean.FALSE.equals(v) && !"false".equalsIgnoreCase(String.valueOf(v)));
+            }
+        }
+        return out;
+    }
+
+    // ================================================================
+    // 规则摘要
+    // ================================================================
+
+    private static List<String> summarizeRules(Map<String, Object> rules) {
+        return summarizeRulesFromJson(normalizeRules(rules));
+    }
+
+    private static List<String> summarizeRulesFromJson(JSONObject r) {
+        List<String> out = new ArrayList<>();
+        String[][] fields = {
+                {"pct", "pctMin", "pctMax", "涨跌幅", "%"},
+                {"turnoverRate", "turnoverMin", "turnoverMax", "换手率", "%"},
+                {"volRatio", "volRatioMin", "volRatioMax", "量比", ""},
+                {"amount", "amountMin", "amountMax", "成交额", "亿"},
+                {"totalMv", "totalMvMin", "totalMvMax", "总市值", "亿"},
+                {"floatMv", "floatMvMin", "floatMvMax", "流通市值", "亿"},
+                {"price", "priceMin", "priceMax", "股价", "元"},
+                {"gain5", "gain5Min", "gain5Max", "近5日", "%"},
+                {"gain20", "gain20Min", "gain20Max", "近20日", "%"},
+                {"gain60", "gain60Min", "gain60Max", "近60日", "%"},
+                {"ma20Dev", "ma20DevMin", "ma20DevMax", "距MA20", "%"},
+                {"ma60Dev", "ma60DevMin", "ma60DevMax", "距MA60", "%"},
+                {"dd60", "dd60Min", "dd60Max", "距60日高点", "%"}
+        };
+        for (String[] f : fields) {
+            Double min = num(r.get(f[1]));
+            Double max = num(r.get(f[2]));
+            if (min == null && max == null) {
+                continue;
+            }
+            if (min != null && max != null) {
+                out.add(f[3] + " " + fmtNum(min) + f[4] + " ~ " + fmtNum(max) + f[4]);
+            } else if (min != null) {
+                out.add(f[3] + " ≥ " + fmtNum(min) + f[4]);
+            } else {
+                out.add(f[3] + " ≤ " + fmtNum(max) + f[4]);
+            }
+        }
+        List<String> above = strList(r.get("aboveMa"));
+        if (!above.isEmpty()) {
+            List<String> labels = new ArrayList<>();
+            for (String m : above) {
+                labels.add(m.toUpperCase());
+            }
+            out.add("站上 " + String.join("、", labels));
+        }
+        List<String> below = strList(r.get("belowMa"));
+        if (!below.isEmpty()) {
+            List<String> labels = new ArrayList<>();
+            for (String m : below) {
+                labels.add(m.toUpperCase());
+            }
+            out.add("跌破 " + String.join("、", labels));
+        }
+        if (Boolean.TRUE.equals(r.get("maBullish"))) {
+            out.add("均线多头（MA5>MA10>MA20>MA60）");
+        }
+        if (Boolean.TRUE.equals(r.get("newHigh60"))) {
+            out.add("创60日新高");
+        }
+        if (Boolean.TRUE.equals(r.get("newLow60"))) {
+            out.add("创60日新低");
+        }
+        if (r.get("industry") != null) {
+            out.add("行业含「" + r.get("industry") + "」");
+        }
+        if (r.get("concept") != null) {
+            out.add("概念含「" + r.get("concept") + "」");
+        }
+        if (r.get("excludeSt") == null || !Boolean.FALSE.equals(r.get("excludeSt"))) {
+            out.add("排除ST");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeBroken"))) {
+            out.add("排除破位");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeNewLow60"))) {
+            out.add("排除60日新低");
+        }
+        String sortBy = str(r.get("sortBy"));
+        if (sortBy != null && !sortBy.isEmpty()) {
+            out.add("按" + sortLabel(sortBy) + (Boolean.FALSE.equals(r.get("sortDesc")) ? "升序" : "降序"));
+        }
+        if (r.get("limit") != null) {
+            out.add("最多显示 " + fmtNum(num(r.get("limit"))) + " 只");
+        }
+        return out;
+    }
+
+    private static String sortLabel(String key) {
+        switch (key) {
+            case "pct":
+                return "涨跌幅";
+            case "turnoverRate":
+                return "换手率";
+            case "volRatio":
+                return "量比";
+            case "totalMv":
+                return "总市值";
+            case "gain20":
+                return "近20日涨幅";
+            case "gain5":
+                return "近5日涨幅";
+            case "ma20Dev":
+                return "距MA20";
+            default:
+                return "成交额";
+        }
+    }
+
+    // ================================================================
+    // AI 解析 / 复核
+    // ================================================================
+
+    private boolean aiConfigured() {
+        try {
+            AiSetting cfg = aiSettingService.resolveActive();
+            return cfg != null && cfg.getBaseUrl() != null && !cfg.getBaseUrl().trim().isEmpty()
+                    && cfg.getApiKey() != null && !cfg.getApiKey().trim().isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static final String PARSE_PROMPT =
+            "你是 A 股选股条件解析器。把用户的自然语言选股条件转换为 JSON 规则，只能使用以下字段（省略表示不限制）：\n"
+                    + "数值区间字段（Min/Max 成对使用，值为数字）：\n"
+                    + "- pctMin/pctMax 涨跌幅(%)；turnoverMin/turnoverMax 换手率(%)；volRatioMin/volRatioMax 量比；\n"
+                    + "- amountMin/amountMax 成交额(亿元)；totalMvMin/totalMvMax 总市值(亿元)；floatMvMin/floatMvMax 流通市值(亿元)；\n"
+                    + "- priceMin/priceMax 股价(元)；gain5Min/gain5Max 近5日涨幅(%)；gain20Min/gain20Max 近20日涨幅(%)；gain60Min/gain60Max 近60日涨幅(%)；\n"
+                    + "- ma20DevMin/ma20DevMax 现价相对MA20偏离(%)；ma60DevMin/ma60DevMax 现价相对MA60偏离(%)；dd60Min/dd60Max 现价相对60日最高回撤(%)（负值，如 -30 表示回撤至少30%）。\n"
+                    + "布尔字段：maBullish（均线多头 MA5>MA10>MA20>MA60）、newHigh60（创60日新高）、newLow60（创60日新低）、\n"
+                    + "excludeSt（排除ST，默认 true）、excludeBroken（排除同时跌破MA20与MA60的破位股）、excludeNewLow60。\n"
+                    + "数组字段：aboveMa（如 [\"ma5\",\"ma20\",\"ma60\"]，收盘站上这些均线）、belowMa。\n"
+                    + "字符串字段：industry（所属行业包含，如 \"银行\"）、concept（所属概念包含，如 \"人工智能\"）、"
+                    + "sortBy（amount/pct/turnoverRate/volRatio/totalMv/gain20/ma20Dev，默认 amount）、sortDesc（默认 true）。\n"
+                    + "整数字段：limit（返回数量 10~100，默认 30）。\n"
+                    + "只输出严格 JSON，不要 Markdown 代码块或其它文字，格式：{\"explain\":\"一句话说明理解的条件\",\"rules\":{...}}";
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseQueryWithAi(String query) {
+        if (!aiConfigured()) {
+            throw new IllegalArgumentException("AI 未配置，无法解析自然语言条件；请选择预置条件或配置 AI 设置");
+        }
+        JSONArray messages = new JSONArray();
+        JSONObject sys = new JSONObject();
+        sys.put("role", "system");
+        sys.put("content", PARSE_PROMPT);
+        messages.add(sys);
+        JSONObject user = new JSONObject();
+        user.put("role", "user");
+        user.put("content", query);
+        messages.add(user);
+
+        String content = chat(messages, 0.1);
+        JSONObject json = extractJson(content);
+        if (json == null) {
+            throw new IllegalArgumentException("AI 未能解析选股条件，请换一种说法或选择预置条件");
+        }
+        Map<String, Object> rules = json.getJSONObject("rules") == null
+                ? new LinkedHashMap<>() : (Map<String, Object>) (Map<?, ?>) json.getJSONObject("rules");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("rules", rules);
+        out.put("explain", json.getString("explain"));
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> aiReviewCandidates(String desc, String explain, JSONObject rules, String day,
+                                                   List<Map<String, Object>> candidates, int n) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("用户选股条件：").append(desc == null ? "" : desc).append('\n');
+        if (explain != null && !explain.isEmpty()) {
+            sb.append("规则解释：").append(explain).append('\n');
+        }
+        sb.append("全市场按条件初步筛出 ").append(candidates.size()).append(" 只，以下为候选（最多 ").append(n).append(" 只）：\n");
+        for (int i = 0; i < n; i++) {
+            Map<String, Object> f = candidates.get(i);
+            sb.append(i + 1).append(". ").append(f.get("code")).append(' ').append(f.get("name"))
+                    .append(" 价").append(f.get("price"))
+                    .append(" 涨").append(fmtOrDash(f.get("pct"))).append("%")
+                    .append(" 换手").append(fmtOrDash(f.get("turnoverRate"))).append("%")
+                    .append(" 量比").append(fmtOrDash(f.get("volRatio")))
+                    .append(" 成交额").append(fmtOrDash(f.get("amount"))).append("亿")
+                    .append(" 总市值").append(fmtOrDash(f.get("totalMv"))).append("亿")
+                    .append(" 20日").append(fmtOrDash(f.get("gain20"))).append("%")
+                    .append(" 距MA20").append(fmtOrDash(f.get("ma20Dev"))).append("%")
+                    .append(" 行业").append(f.get("industry") == null ? "—" : f.get("industry"));
+            Object tags = f.get("tags");
+            if (tags instanceof List && !((List<?>) tags).isEmpty()) {
+                sb.append(" 标签").append(tags);
+            }
+            sb.append('\n');
+        }
+        sb.append("\n请站在 A 股选股复核角度，从候选中挑出最符合用户条件的至多 20 只（可少于 20，宁缺毋滥），"
+                + "并结合排雷思维剔除明显风险标的。每条理由不超过 40 字。\n"
+                + "只输出严格 JSON：{\"summary\":\"对候选池的整体判断（100字内）\",\"picks\":[{\"code\":\"600519\",\"reason\":\"...\"}]}");
+
+        JSONArray messages = new JSONArray();
+        JSONObject sys = new JSONObject();
+        sys.put("role", "system");
+        sys.put("content", "你是严谨的 A 股选股复核助手，只依据给定候选数据做判断，不得编造数据。");
+        messages.add(sys);
+        JSONObject user = new JSONObject();
+        user.put("role", "user");
+        user.put("content", sb.toString());
+        messages.add(user);
+
+        String content = chat(messages, 0.2);
+        JSONObject json = extractJson(content);
+        if (json == null) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("summary", json.getString("summary"));
+        out.put("picks", json.getJSONArray("picks"));
+        return out;
+    }
+
+    private String chat(JSONArray messages, double temperature) {
+        AiSetting cfg = aiSettingService.resolveActive();
+        String url = cfg.getBaseUrl().trim();
+        if (url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        JSONObject body = new JSONObject();
+        body.put("model", cfg.getModel());
+        body.put("messages", messages);
+        body.put("temperature", temperature);
+        body.put("stream", false);
+
+        Request request = new Request.Builder()
+                .url(url + "/chat/completions")
+                .addHeader("Authorization", "Bearer " + cfg.getApiKey())
+                .post(RequestBody.create(JSON_TYPE, body.toJSONString()))
+                .build();
+        try (Response response = client.newCall(request).execute()) {
+            ResponseBody rb = response.body();
+            String text = rb == null ? "" : rb.string();
+            if (!response.isSuccessful()) {
+                throw new IllegalStateException("AI 接口返回 " + response.code() + "：" + shortText(text));
+            }
+            JSONObject root = JSON.parseObject(text);
+            JSONArray choices = root == null ? null : root.getJSONArray("choices");
+            if (choices == null || choices.isEmpty()) {
+                throw new IllegalStateException("AI 未返回内容");
+            }
+            JSONObject msg = choices.getJSONObject(0).getJSONObject("message");
+            return msg == null ? "" : msg.getString("content");
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("AI 请求失败：" + e.getMessage());
+        }
+    }
+
+    private static JSONObject extractJson(String content) {
+        if (content == null) {
+            return null;
+        }
+        String t = content.trim();
+        // 去掉 ```json ... ``` 围栏
+        Matcher fence = Pattern.compile("```(?:json)?\\s*([\\s\\S]*?)```").matcher(t);
+        if (fence.find()) {
+            t = fence.group(1).trim();
+        }
+        int from = t.indexOf('{');
+        int to = t.lastIndexOf('}');
+        if (from < 0 || to <= from) {
+            return null;
+        }
+        try {
+            return JSON.parseObject(t.substring(from, to + 1));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ================================================================
+    // 工具
+    // ================================================================
+
+    private static String shortText(String s) {
+        if (s == null) {
+            return "";
+        }
+        String t = s.replaceAll("\\s+", " ").trim();
+        return t.length() > 200 ? t.substring(0, 200) + "…" : t;
+    }
+
+    private static String fmtOrDash(Object v) {
+        if (v == null) {
+            return "—";
+        }
+        double d = ((Number) v).doubleValue();
+        if (Math.abs(d - Math.rint(d)) < 1e-9) {
+            return String.valueOf((long) d);
+        }
+        return String.format("%.2f", d);
+    }
+
+    private static String fmtNum(Double d) {
+        if (d == null) {
+            return "";
+        }
+        if (Math.abs(d - Math.rint(d)) < 1e-9) {
+            return String.valueOf(d.longValue());
+        }
+        return String.valueOf(d);
+    }
+
+    private static double round(double v, int digits) {
+        double p = Math.pow(10, digits);
+        return Math.round(v * p) / p;
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private static Double num(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            return Double.isFinite(d) ? d : null;
+        }
+        try {
+            double d = Double.parseDouble(String.valueOf(v).trim());
+            return Double.isFinite(d) ? d : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static List<String> strList(Object v) {
+        List<String> out = new ArrayList<>();
+        if (v == null) {
+            return out;
+        }
+        if (v instanceof List) {
+            for (Object o : (List<?>) v) {
+                if (o != null) {
+                    out.add(String.valueOf(o).trim().toLowerCase());
+                }
+            }
+        } else if (v instanceof String) {
+            for (String s : String.valueOf(v).split("[,，\\s]+")) {
+                if (!s.trim().isEmpty()) {
+                    out.add(s.trim().toLowerCase());
+                }
+            }
+        }
+        return out;
+    }
+}

@@ -44,6 +44,27 @@ public interface StockDailyKlineMapper {
             + " order by u.code limit #{limit}")
     List<String> codesNeedingHistory(@Param("limit") int limit);
 
+    /** 选股器全市场特征：最新价/成交额/均线/60日高低/5-20-60日涨跌基数 */
+    @Select("select code,"
+            + " max(case when rn = 1 then close end) close,"
+            + " max(case when rn = 1 then amount end) amount,"
+            + " avg(case when rn <= 5 then close end) ma5,"
+            + " avg(case when rn <= 10 then close end) ma10,"
+            + " avg(case when rn <= 20 then close end) ma20,"
+            + " avg(case when rn <= 60 then close end) ma60,"
+            + " max(case when rn <= 60 then high end) hi60,"
+            + " min(case when rn <= 60 then low end) lo60,"
+            + " max(case when rn = 6 then close end) close5,"
+            + " max(case when rn = 21 then close end) close20,"
+            + " max(case when rn = 61 then close end) close61,"
+            + " count(case when rn <= 60 then 1 end) cnt"
+            + " from (select code, close, high, low, amount,"
+            + "  row_number() over (partition by code order by day desc) rn"
+            + "  from stock_daily_kline where day <= #{day}"
+            + "  and day > date_sub(#{day}, interval 200 day)) x"
+            + " where rn <= 61 group by code")
+    List<Map<String, Object>> screenFeatures(@Param("day") String day);
+
     @Select("select code, amount from stock_daily_kline where day=#{day}")
     List<Map<String, Object>> amountByDay(@Param("day") String day);
 

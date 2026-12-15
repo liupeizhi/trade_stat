@@ -1210,6 +1210,10 @@ public class MarketDashboardService {
             m.setPct(bd(num(s.get("pct"))));
             m.setTurnoverRate(bd(num(s.get("turnoverRate"))));
             m.setVolRatio(bd(num(s.get("volRatio"))));
+            Double totalCap = num(s.get("marketCap"));
+            Double floatCap = num(s.get("floatCap"));
+            m.setTotalMv(totalCap == null || totalCap <= 0 ? null : bd(round(totalCap / 1e8, 2)));
+            m.setFloatMv(floatCap == null || floatCap <= 0 ? null : bd(round(floatCap / 1e8, 2)));
             rows.add(m);
         }
         for (int i = 0; i < rows.size(); i += 400) {

@@ -534,6 +534,55 @@ export interface DashboardLayoutItem {
   w: number
 }
 
+export interface ScreenerPreset {
+  id: string
+  name: string
+  description: string
+  rules: Record<string, unknown>
+  ruleSummary: string[]
+}
+
+export interface ScreenerRow {
+  code: string
+  name: string
+  price?: number | null
+  pct?: number | null
+  turnoverRate?: number | null
+  volRatio?: number | null
+  amount?: number | null
+  totalMv?: number | null
+  floatMv?: number | null
+  ma20?: number | null
+  ma60?: number | null
+  ma20Dev?: number | null
+  gain20?: number | null
+  gain60?: number | null
+  newHigh60?: boolean
+  broken?: boolean
+  industry?: string | null
+  tags?: string[]
+  aiPicked?: boolean
+  aiReason?: string
+}
+
+export interface ScreenerResult {
+  day: string
+  query?: string | null
+  presetId?: string
+  presetName?: string
+  explain?: string | null
+  rules: Record<string, unknown>
+  ruleSummary: string[]
+  universe: number
+  matched: number
+  limit: number
+  sortBy: string
+  rows: ScreenerRow[]
+  aiSummary?: string | null
+  aiPickedCount?: number
+  aiReviewError?: string | null
+}
+
 export interface DataSourceInfo {
   key: string
   name: string
@@ -1285,6 +1334,19 @@ export const api = {
     request<Array<MarketStockRow & { price?: number | null }>>(
       `market_dashboard/industry_stocks?code=${encodeURIComponent(code)}`,
     ),
+
+  // 选股器
+  screenerPresets: () => request<ScreenerPreset[]>('screener/presets'),
+  screenerRun: (payload: {
+    presetId?: string
+    query?: string
+    rules?: Record<string, unknown>
+    aiReview?: boolean
+  }) =>
+    request<ScreenerResult>('screener/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // 数据源管理
   dataSources: () => request<DataSourceInfo[]>('data_sources'),

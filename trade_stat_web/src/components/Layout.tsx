@@ -23,6 +23,7 @@ import {
   KeyRound,
   ListChecks,
   Database,
+  Filter,
   Gauge,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
@@ -45,6 +46,7 @@ const NAV = [
       { to: '/analysis/ai', label: 'AI 分析', icon: Sparkles },
       { to: '/analysis/limit-ladder', label: '连板梯队', icon: Flame },
       { to: '/analysis/concept', label: '概念分析', icon: Layers },
+      { to: '/analysis/screener', label: '选股器', icon: Filter },
     ],
   },
   {
