@@ -799,6 +799,35 @@ export const SESSION_TIMES: string[] = (() => {
 export const SESSION_LABELS = new Set(['09:30', '10:30', '11:30', '13:30', '14:30', '15:00'])
 
 /**
+ * 基线填充数据：把一条曲线按基准值拆成「上方」和「下方」两条填充用曲线。
+ * - 上方：max(v, base)，下方：min(v, base)（落在另一侧时贴着基线，面积为 0）
+ * - 相邻有效点之间的缺失分钟（如 5 分钟粒度/午休）线性插值补齐，避免 fill 变成一根根竖条
+ */
+export function buildBaselineFill(
+  data: Array<number | null>,
+  base: number,
+): { above: Array<number | null>; below: Array<number | null> } {
+  const above: Array<number | null> = data.map((v) => (v == null ? null : Math.max(v, base)))
+  const below: Array<number | null> = data.map((v) => (v == null ? null : Math.min(v, base)))
+  let prevIdx = -1
+  for (let i = 0; i < data.length; i++) {
+    const cur = data[i]
+    if (cur == null) continue
+    if (prevIdx >= 0 && i - prevIdx > 1) {
+      const pv = data[prevIdx] as number
+      const span = i - prevIdx
+      for (let k = prevIdx + 1; k < i; k++) {
+        const v = pv + (cur - pv) * ((k - prevIdx) / span)
+        above[k] = Math.max(v, base)
+        below[k] = Math.min(v, base)
+      }
+    }
+    prevIdx = i
+  }
+  return { above, below }
+}
+
+/**
  * 当前持仓：当日盈亏分时曲线。
  *
  * X 轴固定为完整交易时段（09:30-11:30 / 13:00-15:00）——
@@ -893,40 +922,7 @@ export function buildIntradayProfitOption(
   }
 
   // 零轴上方 → 红色填充，下方 → 绿色填充（面积基线为 0，与分时图昨收基线同一套逻辑）
-  const aboveFill: Array<number | null> = data.map((v) => (v != null && v > 0 ? v : null))
-  const belowFill: Array<number | null> = data.map((v) => (v != null && v < 0 ? v : null))
-  for (let i = 1; i < data.length; i++) {
-    const prev = data[i - 1]
-    const cur = data[i]
-    if (prev == null || cur == null) continue
-    if (prev < 0 && cur >= 0) {
-      if (aboveFill[i - 1] == null) aboveFill[i - 1] = 0
-      if (belowFill[i] == null) belowFill[i] = 0
-    } else if (prev >= 0 && cur < 0) {
-      if (belowFill[i - 1] == null) belowFill[i - 1] = 0
-      if (aboveFill[i] == null) aboveFill[i] = 0
-    }
-  }
-  // 午休/个别缺失分钟在两个相邻有效点同侧时插值补齐，避免填色竖条断口
-  for (let i = 1; i < data.length - 1; i++) {
-    if (data[i] != null) continue
-    let prev = i - 1
-    while (prev >= 0 && data[prev] == null && i - prev <= 2) prev--
-    let next = i + 1
-    while (next < data.length && data[next] == null && next - i <= 2) next++
-    const pv = prev >= 0 ? data[prev] : null
-    const nv = next < data.length ? data[next] : null
-    if (pv == null || nv == null) continue
-    const v = (pv + nv) / 2
-    if (pv > 0 && nv > 0) {
-      aboveFill[i] = v
-    } else if (pv < 0 && nv < 0) {
-      belowFill[i] = v
-    } else {
-      aboveFill[i] = 0
-      belowFill[i] = 0
-    }
-  }
+  const { above: aboveFill, below: belowFill } = buildBaselineFill(data, 0)
 
   return {
     animation: false,
