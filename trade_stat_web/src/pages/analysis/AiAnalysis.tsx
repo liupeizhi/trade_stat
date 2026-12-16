@@ -132,6 +132,7 @@ export default function AiAnalysis() {
   const [task, setTask] = useState<Task | null>(null)
   const [confirm, setConfirm] = useState<AnalysisReport | null>(null)
   const [viewing, setViewing] = useState<AnalysisReport | null>(null)
+  const [downloading, setDownloading] = useState<null | 'html' | 'doc'>(null)
   const abortRef = useRef<AbortController | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -250,10 +251,46 @@ export default function AiAnalysis() {
     summary: task?.summary || viewing?.summary || null,
     createdTime: task ? dayjs().format('YYYY-MM-DD HH:mm:ss') : viewing?.createdTime ?? null,
     content: reportContent,
+    levels: reportLevels,
     risk: reportRisk,
     sentiment: reportSentiment,
   }
-  const canDownload = !!reportContent && task?.status !== 'loading' && task?.status !== 'streaming' 
+  const canDownload = !!reportContent && task?.status !== 'loading' && task?.status !== 'streaming'
+
+  const handleDownloadReport = async (fmt: 'html' | 'doc') => {
+    if (!canDownload || !reportCode || downloading) return
+    setDownloading(fmt)
+    try {
+      const [levelsData, fundamentals] = await Promise.all([
+        qc
+          .fetchQuery({
+            queryKey: ['report-levels', reportCode],
+            queryFn: () => api.stockLevels(reportCode, 130),
+            staleTime: 5 * 60_000,
+          })
+          .catch(() => null),
+        qc
+          .fetchQuery({
+            queryKey: ['stock-fundamentals', reportCode],
+            queryFn: () => api.stockFundamentals(reportCode),
+            staleTime: 10 * 60_000,
+          })
+          .catch(() => null),
+      ])
+      const payload: ReportExportPayload = { ...reportExportPayload, levelsData, fundamentals }
+      if (fmt === 'html') {
+        await downloadReportHtml(payload)
+        toast('已下载 HTML 报告', 'success')
+      } else {
+        await downloadReportDoc(payload)
+        toast('已下载 DOC 报告', 'success')
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '下载失败', 'error')
+    } finally {
+      setDownloading(null)
+    }
+  }
 
   const deleteReport = async (r: AnalysisReport) => {
     try {
@@ -648,24 +685,20 @@ export default function AiAnalysis() {
               {canDownload && (
                 <>
                   <button
-                    onClick={() => {
-                      downloadReportHtml(reportExportPayload)
-                      toast('已下载 HTML 报告', 'success')
-                    }}
+                    onClick={() => handleDownloadReport('html')}
+                    disabled={downloading !== null}
                     title="下载为 HTML 文件（可用浏览器打开）"
-                    className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                    className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
                   >
-                    <Download size={12} /> HTML
+                    {downloading === 'html' ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} HTML
                   </button>
                   <button
-                    onClick={() => {
-                      downloadReportDoc(reportExportPayload)
-                      toast('已下载 DOC 报告', 'success')
-                    }}
+                    onClick={() => handleDownloadReport('doc')}
+                    disabled={downloading !== null}
                     title="下载为 Word 文档（.doc，可用 Word/WPS 打开）"
-                    className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                    className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
                   >
-                    <Download size={12} /> DOC
+                    {downloading === 'doc' ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} DOC
                   </button>
                 </>
               )}
