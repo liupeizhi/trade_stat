@@ -68,6 +68,28 @@ public class PositionController {
         return new CommonResponse<>(vo);
     }
 
+    @ApiOperation(value = "计算当日实时盈亏（录入买卖记录后点击：重算持仓 + 当日分时盈亏）")
+    @PostMapping("/compute_today")
+    public CommonResponse<java.util.Map<String, Object>> computeToday() {
+        IntradayProfitVO vo = intradayProfitService.computeToday();
+        try {
+            intradayProfitArchiveService.save(vo);
+        } catch (Exception e) {
+            // 归档失败不影响本次计算结果
+        }
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("day", vo.getDay());
+        out.put("status", vo.getStatus());
+        out.put("dayProfit", vo.getDayProfit());
+        out.put("currentProfit", vo.getCurrentProfit());
+        out.put("currentMarketValue", vo.getCurrentMarketValue());
+        out.put("positionCount", vo.getPositionCount());
+        out.put("updatedAt", vo.getUpdatedAt());
+        out.put("computedAt", java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        return new CommonResponse<>(out);
+    }
+
     @ApiOperation(value = "已归档的分时盈亏交易日（倒序）")
     @GetMapping("/intraday_profit/days")
     public CommonResponse<List<String>> intradayProfitDays(

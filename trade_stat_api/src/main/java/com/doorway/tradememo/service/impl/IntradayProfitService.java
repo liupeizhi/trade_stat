@@ -2,6 +2,7 @@ package com.doorway.tradememo.service.impl;
 
 import com.doorway.tradememo.domain.StockPosition;
 import com.doorway.tradememo.domain.TradeDetail;
+import com.doorway.tradememo.service.IPositionService;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.mapper.TradeDetailMapper;
 import com.doorway.tradememo.quotation.IntradayQuotationService;
@@ -62,6 +63,9 @@ public class IntradayProfitService {
 
     @Autowired
     private RealtimeQuoteService realtimeQuoteService;
+
+    @Autowired
+    private IPositionService positionService;
 
     /** 分时取数并行度：持仓较多时避免串行等 HTTP */
     private final ExecutorService fetchPool = Executors.newFixedThreadPool(6, r -> {
@@ -152,6 +156,67 @@ public class IntradayProfitService {
             }
             return f;
         }
+    }
+
+    /**
+     * 计算当日实时盈亏：按今日已录入的买卖记录重算持仓/当日持仓，再构建最新分时盈亏。
+     * 用于「当前持仓」页「计算当日盈亏」按钮（录入一批买入/卖出记录后即时生效）。
+     */
+    public IntradayProfitVO computeToday() {
+        String today = IntradayQuotationService.today();
+        String status = IntradayQuotationService.marketStatus();
+        if ("PRE_OPEN".equals(status)) {
+            throw new IllegalArgumentException("尚未开盘（09:30 后可用）");
+        }
+        java.time.DayOfWeek dow = LocalDate.now().getDayOfWeek();
+        if (dow == java.time.DayOfWeek.SATURDAY || dow == java.time.DayOfWeek.SUNDAY) {
+            throw new IllegalArgumentException("今天休市，无需计算当日盈亏；历史重算请到「系统设置 → 交易计算」");
+        }
+
+        List<StockPosition> positions = stockPositionMapper.getAll();
+        List<TradeDetail> todayTrades = loadTodayTrades(today);
+        Set<String> codes = new LinkedHashSet<>();
+        for (StockPosition p : positions) {
+            if (p.getCode() != null) {
+                codes.add(p.getCode());
+            }
+        }
+        for (TradeDetail td : todayTrades) {
+            if (td.getCode() != null) {
+                codes.add(td.getCode());
+            }
+        }
+        if (codes.isEmpty()) {
+            throw new IllegalArgumentException("当前没有持仓，也没有今日成交记录");
+        }
+
+        // 校验今天是否有真实行情（防止节假日/无行情时把今日持仓写成 dayProfit=0）
+        boolean anyToday = false;
+        try {
+            Map<String, RealtimeQuoteService.Snapshot> snaps = realtimeQuoteService.fetchAll(new ArrayList<>(codes));
+            if (snaps != null) {
+                for (RealtimeQuoteService.Snapshot sc : snaps.values()) {
+                    if (sc != null && today.equals(sc.getDay())) {
+                        anyToday = true;
+                        break;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[分时盈亏] 计算前行情校验失败: {}", e.getMessage());
+        }
+        if (!anyToday) {
+            throw new IllegalArgumentException("今天休市或暂无实时行情，无法计算当日盈亏");
+        }
+
+        // 1) 按「昨日持仓 + 今日全部成交」重算当前持仓与当日持仓（含当天清仓）
+        positionService.computeDayPosition(today);
+
+        // 2) 重新构建当日分时盈亏曲线
+        IntradayProfitVO vo = build();
+        log.info("[分时盈亏] 计算当日盈亏完成 day={} dayProfit={} 持仓数={} 今日成交={}",
+                vo.getDay(), vo.getDayProfit(), vo.getPositionCount(), todayTrades.size());
+        return vo;
     }
 
     public IntradayProfitVO build() {

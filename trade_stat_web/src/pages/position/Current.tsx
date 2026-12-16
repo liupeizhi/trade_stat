@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid, BarChart3, History } from 'lucide-react'
+import { Plus, Minus, Bell, RefreshCw, PieChart, LayoutGrid, BarChart3, History, Calculator } from 'lucide-react'
 import { api, type Position } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { fmtMoney, fmtMoneyComma } from '@/lib/format'
@@ -74,6 +74,8 @@ export default function Current() {
   const [chartFor, setChartFor] = useState<Row | null>(null)
   /** 手动刷新中（按钮转圈用） */
   const [refreshing, setRefreshing] = useState(false)
+  /** 计算当日盈亏中 */
+  const [computing, setComputing] = useState(false)
   /** 图表弹窗：仓位占比 / 盈亏分布 / 当日盈亏分布 */
   const [chartsModal, setChartsModal] = useState<null | 'hold' | 'profit' | 'today'>(null)
 
@@ -637,6 +639,30 @@ export default function Current() {
     }
   }, [qc, refreshing])
 
+  // 计算当日实时盈亏：按今日录入的买卖记录重算持仓 + 当日分时盈亏
+  const handleComputeToday = useCallback(async () => {
+    if (computing) return
+    setComputing(true)
+    try {
+      const res = await api.computeTodayProfit()
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: QK.currentPositions }),
+        qc.invalidateQueries({ queryKey: QK.intradayProfit }),
+        qc.invalidateQueries({ queryKey: ['intraday-profit-days'] }),
+        qc.invalidateQueries({ queryKey: ['intraday-profit-history'] }),
+      ])
+      const sign = res.dayProfit > 0 ? '+' : ''
+      toast(
+        `已计算当日盈亏：${sign}${fmtMoney(res.dayProfit)}（${res.positionCount} 只持仓）`,
+        'success',
+      )
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '计算当日盈亏失败', 'error')
+    } finally {
+      setComputing(false)
+    }
+  }, [qc, computing])
+
   return (
     <div className="flex flex-col gap-4">
       {/* 工具栏 */}
@@ -649,6 +675,15 @@ export default function Current() {
         <Button variant="primary" onClick={() => openTrade('sell')}>
           <Minus size={13} />
           卖出
+        </Button>
+        <Button
+          onClick={handleComputeToday}
+          disabled={computing}
+          aria-busy={computing}
+          title="按今日录入的买入/卖出记录，重新计算持仓与当日实时盈亏"
+        >
+          <Calculator size={13} className={computing ? 'animate-pulse' : undefined} />
+          {computing ? '计算中…' : '计算当日盈亏'}
         </Button>
         <Button onClick={() => setChartsModal('hold')} title="查看当前仓位占比">
           <PieChart size={13} />

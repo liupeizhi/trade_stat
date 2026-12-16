@@ -1121,6 +1121,17 @@ export const api = {
 
   // 持仓
   currentPositions: () => request<Position[]>('position/current_positions'),
+  computeTodayProfit: () =>
+    request<{
+      day: string
+      status: string
+      dayProfit: number
+      currentProfit: number
+      currentMarketValue: number
+      positionCount: number
+      updatedAt?: string | null
+      computedAt?: string
+    }>('position/compute_today', { method: 'POST' }),
 
   historyPositions: (params: {
     pageSize: number
