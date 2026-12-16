@@ -206,7 +206,10 @@ public class QuoteBatchService {
                     q.append(',');
                 }
                 String code = codes.get(i);
-                q.append(code.startsWith("6") ? "sh" : "sz").append(code);
+                // 北交所（4/8/92 开头）腾讯行情前缀是 bj，沪市 sh，其余 sz
+                String prefix = code.startsWith("6") ? "sh"
+                        : (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) ? "bj" : "sz";
+                q.append(prefix).append(code);
             }
             Request request = new Request.Builder()
                     .url("https://qt.gtimg.cn/q=" + q)

@@ -58,6 +58,15 @@ public class StockInfoSyncService {
     @Autowired
     private StockInfoMapper stockInfoMapper;
 
+    @Autowired
+    private HithinkClient hithinkClient;
+
+    @Autowired
+    private QuoteBatchService quoteBatchService;
+
+    /** 同花顺兜底快照的最少条数，低于该值视为不完整，放弃同步避免误标退市 */
+    private static final int HITHINK_MIN_SNAPSHOT = 3000;
+
     /**
      * 全量同步 A 股基础信息。
      *
@@ -182,6 +191,7 @@ public class StockInfoSyncService {
 
         // ===== 5. 清空搜索缓存，下次搜索自动重新加载 =====
         LocalCache.STOCK_KEYWORD_CACHE.invalidateAll();
+        LocalCache.STOCK_INFO_CACHE.invalidateAll();
 
         result.setCostMs(System.currentTimeMillis() - start);
         log.info("标的同步完成：快照 {} 只，新增 {}，更名 {}，退市 {}，恢复 {}，耗时 {}ms",
@@ -235,6 +245,81 @@ public class StockInfoSyncService {
      *   绝不用残缺快照去比对，否则会把大量正常股票误标为退市
      */
     private Map<String, RemoteStock> fetchSnapshot() {
+        Map<String, RemoteStock> result = fetchEastMoneySnapshot();
+        if (!result.isEmpty()) {
+            return result;
+        }
+        // 东财 clist 被限流/封禁时，用同花顺全市场快照兜底（名称同样包含最新更名/ST）
+        Map<String, RemoteStock> fallback = fetchHithinkSnapshot();
+        if (!fallback.isEmpty()) {
+            log.warn("东财快照不可用，已切换同花顺快照兜底：{} 只", fallback.size());
+            return fallback;
+        }
+        return result;
+    }
+
+    /**
+     * 行情快照兜底（东财 clist 被限流/封禁时使用）：
+     *   1. 同花顺全市场快照拿完整代码清单（含最新上市，但不含名称）；
+     *   2. 批量行情接口（东财 ulist → 腾讯 qt.gtimg.cn → 同花顺）批量取最新名称。
+     * 条数明显不足时放弃，避免把大量正常股票误标退市。
+     */
+    private Map<String, RemoteStock> fetchHithinkSnapshot() {
+        Map<String, RemoteStock> result = new LinkedHashMap<>();
+        if (!hithinkClient.enabled()) {
+            log.warn("同花顺数据源未启用，无法兜底同步");
+            return result;
+        }
+        List<JSONObject> items = hithinkClient.allMarketSnapshot();
+        List<String> codes = new ArrayList<>();
+        for (JSONObject item : items) {
+            String code = item.getString("ticker");
+            if (code != null && !code.trim().isEmpty()) {
+                codes.add(code.trim());
+            }
+        }
+        if (codes.size() < HITHINK_MIN_SNAPSHOT) {
+            log.warn("同花顺快照不完整（{} 只），放弃本次同步", codes.size());
+            return new LinkedHashMap<>();
+        }
+        Map<String, Map<String, Object>> quotes = quoteBatchService.fetch(codes);
+        int unnamed = 0;
+        for (JSONObject item : items) {
+            String code = item.getString("ticker");
+            if (code == null || code.trim().isEmpty()) {
+                continue;
+            }
+            code = code.trim();
+            Map<String, Object> q = quotes.get(code);
+            Object nameObj = q == null ? null : q.get("quoteName");
+            if (nameObj == null || String.valueOf(nameObj).trim().isEmpty()) {
+                unnamed++;
+                continue;
+            }
+            RemoteStock rs = new RemoteStock();
+            rs.code = code;
+            rs.name = normalizeName(String.valueOf(nameObj));
+            if (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) {
+                rs.market = "bj";
+            } else if (code.startsWith("6")) {
+                rs.market = "sh";
+            } else {
+                rs.market = "sz";
+            }
+            rs.type = deriveType(code, rs.market);
+            result.put(key(rs.code, rs.market), rs);
+        }
+        if (result.size() < HITHINK_MIN_SNAPSHOT) {
+            log.warn("兜底快照名称缺失过多：有效 {} / 候选 {}，放弃本次同步", result.size(), items.size());
+            return new LinkedHashMap<>();
+        }
+        if (unnamed > 0) {
+            log.warn("兜底快照有 {} 只未取到名称，已跳过", unnamed);
+        }
+        return result;
+    }
+
+    private Map<String, RemoteStock> fetchEastMoneySnapshot() {
         Map<String, RemoteStock> result = new LinkedHashMap<>();
         int page = 1;
         int total = -1;
