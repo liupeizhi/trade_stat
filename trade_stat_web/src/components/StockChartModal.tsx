@@ -685,7 +685,9 @@ function buildFiveDayOption(
   const baseCandidates = base != null ? [base] : []
   const hi = Math.max(...(valid.length ? valid : [0]), ...tradePrices, ...baseCandidates)
   const lo = Math.min(...(valid.length ? valid : [0]), ...tradePrices, ...baseCandidates)
-  const pad = Math.max((hi - lo) * 0.06, hi * 0.01, 0.01)
+  // 与分时图统一：按最高/最低自适应，上下各留 8% 边距（最高最低区间约占画面 86%）
+  const span5 = hi - lo
+  const pad = span5 > 0 ? span5 * 0.08 : Math.max(hi * 0.003, 0.01)
 
   // 基准线上方 → 红色填充，下方 → 绿色填充（缺失分钟线性插值补齐）
   const baselineFill = base != null ? buildBaselineFill(priceArr, base) : null

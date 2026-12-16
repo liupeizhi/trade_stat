@@ -924,6 +924,15 @@ export function buildIntradayProfitOption(
   // 零轴上方 → 红色填充，下方 → 绿色填充（面积基线为 0，与分时图昨收基线同一套逻辑）
   const { above: aboveFill, below: belowFill } = buildBaselineFill(data, 0)
 
+  // 纵轴与分时/五日图统一：按可见最高/最低（含 0 轴）自适应，上下各留 8% 边距
+  const validVals = data.filter((v): v is number => v != null)
+  const top = Math.max(0, ...(validVals.length ? validVals : [0]))
+  const bottom = Math.min(0, ...(validVals.length ? validVals : [0]))
+  const valueSpan = top - bottom
+  const valuePad = valueSpan > 0 ? valueSpan * 0.08 : Math.max(Math.abs(top) * 0.003, 1)
+  const yMin = bottom - valuePad
+  const yMax = top + valuePad
+
   return {
     animation: false,
     backgroundColor: 'transparent',
@@ -955,7 +964,8 @@ export function buildIntradayProfitOption(
     },
     yAxis: {
       type: 'value',
-      scale: true,
+      min: Number(yMin.toFixed(2)),
+      max: Number(yMax.toFixed(2)),
       ...axisCommon(p),
       axisLine: { show: false },
       axisLabel: { color: p.text, fontSize: 10, formatter: compactMoney },
