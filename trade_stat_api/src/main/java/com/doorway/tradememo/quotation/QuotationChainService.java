@@ -204,6 +204,18 @@ public class QuotationChainService {
         return min.compareTo(startBuffer) <= 0 && max.compareTo(endBuffer) >= 0;
     }
 
+    /**
+     * 强制回源刷新指定区间（忽略本地缓存覆盖判断），用于补齐本地日K尾部缺失的最近几天。
+     */
+    public List<StockQuotation> refreshRange(String code, String start, String end, int fqt) {
+        List<StockQuotation> remote = fetchWithFallback(code, start, end, fqt);
+        if (!CollectionUtils.isEmpty(remote)) {
+            saveQuietly(remote, fqt);
+        }
+        List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, end, fqt);
+        return CollectionUtils.isEmpty(merged) ? remote : merged;
+    }
+
     /** 按优先级依次尝试各数据源，任一返回非空即用 */
     private List<StockQuotation> fetchWithFallback(String code, String start, String end, int fqt) {
         return fetchWithFallback(orderedProviders(), code, start, end, fqt);

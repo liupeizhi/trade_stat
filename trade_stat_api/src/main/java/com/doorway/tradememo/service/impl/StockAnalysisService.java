@@ -32,6 +32,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -105,6 +106,10 @@ public class StockAnalysisService {
 
     @Value("${ai.timeout-ms:180000}")
     private int aiTimeoutMs;
+
+    /** 日 K 尾部强制刷新的节流表（code → 上次刷新时间） */
+    private final Map<String, Long> tailRefreshAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long TAIL_REFRESH_TTL_MS = 5 * 60_000L;
 
     private OkHttpClient client() {
         return new OkHttpClient.Builder()
@@ -1125,6 +1130,44 @@ public class StockAnalysisService {
         String start = LocalDate.now().minusDays(days * 2L + 30).toString();
         List<StockQuotation> bars = pickLocalBars(code, start, end);
 
+        // 本地有历史但尾部可能滞后/有缺口（很久没打开过的股票，行情只缓存到旧日期，
+        // 或者中间缺了几天）：按 5 分钟节流强制回源补最近一段并与本地合并，
+        // 避免 AI 分析 K 线图停在旧日期（如 12-01）或缺最近几天。
+        if (!bars.isEmpty()) {
+            long now = System.currentTimeMillis();
+            Long lastRefreshed = tailRefreshAt.get(code);
+            if (lastRefreshed == null || now - lastRefreshed > TAIL_REFRESH_TTL_MS) {
+                try {
+                    String lastDay = bars.get(bars.size() - 1).getDay();
+                    LocalDate tailBase = LocalDate.now().minusDays(15);
+                    if (lastDay != null && lastDay.length() >= 10) {
+                        LocalDate lastLocal = LocalDate.parse(lastDay);
+                        if (lastLocal.isBefore(tailBase)) {
+                            tailBase = lastLocal.minusDays(7);
+                        }
+                    }
+                    List<StockQuotation> tail = quotationChainService.refreshRange(code, tailBase.toString(), end, 0);
+                    if (!CollectionUtils.isEmpty(tail)) {
+                        java.util.TreeMap<String, StockQuotation> byDay = new java.util.TreeMap<>();
+                        for (StockQuotation q : bars) {
+                            if (q.getDay() != null) {
+                                byDay.put(q.getDay(), q);
+                            }
+                        }
+                        for (StockQuotation q : tail) {
+                            if (q.getDay() != null) {
+                                byDay.put(q.getDay(), q);
+                            }
+                        }
+                        bars = new ArrayList<>(byDay.values());
+                    }
+                } catch (Exception e) {
+                    log.warn("[AI分析] 补最新日K失败 code={} {}", code, e.getMessage());
+                }
+                tailRefreshAt.put(code, now);
+            }
+        }
+
         // 本地缓存没有（新上市 / 从未取过）或只有零星几根 → 即时按降级链拉取并落库，
         // 避免 AI 分析页对新股票显示「暂无日K数据」。
         if (bars.isEmpty() || bars.size() < 20) {
@@ -1156,6 +1199,19 @@ public class StockAnalysisService {
      */
     private List<StockQuotation> pickLocalBars(String code, String start, String end) {
         return stockConditionMapper.getByStartEndFqt(code, start, end, 0);
+    }
+
+    /** 当前应看到的最新交易日：09:15 前算上一个交易日，周末往前推 */
+    private static String expectedTradingDay() {
+        LocalDate d = LocalDate.now();
+        LocalTime t = LocalTime.now();
+        if (t.isBefore(LocalTime.of(9, 15))) {
+            d = d.minusDays(1);
+        }
+        while (d.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || d.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+            d = d.minusDays(1);
+        }
+        return d.toString();
     }
 
     private static Map<String, Object> level(double price, String label, String type) {
