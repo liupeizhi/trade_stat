@@ -21,7 +21,7 @@ import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
 import { ShareholderPanel } from '@/components/ShareholderPanel'
 import { SentimentPanel } from '@/components/SentimentPanel'
 import { ReportVisuals } from '@/components/ReportVisuals'
-import { downloadReportDoc, downloadReportHtml, type ReportExportPayload } from '@/lib/reportExport'
+import { downloadReportDocx, downloadReportHtml, type ReportExportPayload } from '@/lib/reportExport'
 import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
@@ -282,8 +282,8 @@ export default function AiAnalysis() {
         await downloadReportHtml(payload)
         toast('已下载 HTML 报告', 'success')
       } else {
-        await downloadReportDoc(payload)
-        toast('已下载 DOC 报告', 'success')
+        await downloadReportDocx(payload)
+        toast('已下载 Word 报告（.docx）', 'success')
       }
     } catch (e) {
       toast(e instanceof Error ? e.message : '下载失败', 'error')
@@ -695,10 +695,10 @@ export default function AiAnalysis() {
                   <button
                     onClick={() => handleDownloadReport('doc')}
                     disabled={downloading !== null}
-                    title="下载为 Word 文档（.doc，可用 Word/WPS 打开）"
+                    title="下载为 Word 文档（.docx，可用 Word/WPS 打开）"
                     className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
                   >
-                    {downloading === 'doc' ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} DOC
+                    {downloading === 'doc' ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Word
                   </button>
                 </>
               )}

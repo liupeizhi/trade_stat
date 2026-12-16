@@ -2,6 +2,7 @@ import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
 import { chartPalette, type ChartPalette } from '@/lib/colors'
 import { buildFinancialOption, buildPriceOption, buildSentimentOption } from '@/lib/reportChartOptions'
+import { createZip, type ZipEntry } from '@/lib/docxWriter'
 import type {
   AnalysisRisk,
   AnalysisSentiment,
@@ -488,4 +489,459 @@ export async function downloadReportHtml(payload: ReportExportPayload): Promise<
 export async function downloadReportDoc(payload: ReportExportPayload): Promise<void> {
   const html = await buildReportExportHtml(payload, true)
   triggerDownload(`${baseFileName(payload)}.doc`, html, 'application/msword;charset=utf-8')
+}
+
+
+// ======================================================================
+// 原生 DOCX 导出（OOXML，Word/WPS 原生格式，不依赖 HTML 伪装 .doc）
+// ======================================================================
+
+const PAGE_WIDTH_TWIPS = 9638
+
+function xmlEsc(s: string): string {
+  return escapeHtml(s || '').replace(/\u0000/g, '')
+}
+
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',')
+  if (comma < 0) return new Uint8Array()
+  try {
+    const bin = atob(dataUrl.slice(comma + 1))
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  } catch {
+    return new Uint8Array()
+  }
+}
+
+interface RunOpts {
+  bold?: boolean
+  color?: string
+  size?: number
+  code?: boolean
+}
+
+function docxRun(text: string, opts: RunOpts = {}): string {
+  if (!text) return ''
+  const props: string[] = []
+  if (opts.code) props.push('<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>')
+  if (opts.bold) props.push('<w:b/><w:bCs/>')
+  if (opts.color) props.push(`<w:color w:val="${opts.color}"/>`)
+  if (opts.size) props.push(`<w:sz w:val="${opts.size}"/><w:szCs w:val="${opts.size}"/>`)
+  return `<w:r>${props.length ? `<w:rPr>${props.join('')}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`
+}
+
+/** 行内 Markdown → 多个 Word run（加粗 / 行内代码 / 红涨绿跌 / 涨跌停着色） */
+function docxInline(text: string, opts: { size?: number; baseBold?: boolean; color?: string } = {}): string {
+  const re = /(\*\*([^*]+)\*\*)|(`([^`]+)`)|([+-]\d+(?:\.\d+)?%)|(涨停|跌停)/g
+  const out: string[] = []
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) {
+      out.push(docxRun(text.slice(last, m.index), { size: opts.size, bold: opts.baseBold, color: opts.color }))
+    }
+    if (m[1]) {
+      out.push(docxRun(m[2], { size: opts.size, bold: true, color: opts.color }))
+    } else if (m[3]) {
+      out.push(docxRun(m[4], { size: opts.size, code: true, bold: true, color: '2563EB' }))
+    } else if (m[5]) {
+      out.push(docxRun(m[5], { size: opts.size, bold: true, color: m[5].startsWith('+') ? 'D92D20' : '0E9F6E' }))
+    } else if (m[6]) {
+      out.push(docxRun(m[6], { size: opts.size, bold: true, color: m[6] === '涨停' ? 'D92D20' : '0E9F6E' }))
+    }
+    last = m.index + m[0].length
+  }
+  if (last < text.length) {
+    out.push(docxRun(text.slice(last), { size: opts.size, bold: opts.baseBold, color: opts.color }))
+  }
+  return out.join('') || docxRun('', { size: opts.size })
+}
+
+interface ParaOpts {
+  /** 左对齐 left / 居中 center / 右对齐 right */
+  align?: 'left' | 'center' | 'right'
+  before?: number
+  after?: number
+  line?: number
+  leftBorderColor?: string
+  leftBorderSize?: number
+  bottomBorderColor?: string
+  shading?: string
+  indentLeft?: number
+  hanging?: number
+  keepNext?: boolean
+}
+
+function docxPara(inner: string, opts: ParaOpts = {}): string {
+  const pPr: string[] = []
+  const spacing: string[] = []
+  if (opts.before != null) spacing.push(`w:before="${opts.before}"`)
+  if (opts.after != null) spacing.push(`w:after="${opts.after}"`)
+  if (opts.line != null) {
+    spacing.push(`w:line="${opts.line}" w:lineRule="auto"`)
+  } else {
+    spacing.push('w:line="360" w:lineRule="auto"')
+  }
+  pPr.push(`<w:spacing ${spacing.join(' ')}/>`)
+  if (opts.align && opts.align !== 'left') pPr.push(`<w:jc w:val="${opts.align}"/>`)
+  if (opts.keepNext) pPr.push('<w:keepNext/>')
+  if (opts.indentLeft != null) {
+    pPr.push(`<w:ind w:left="${opts.indentLeft}"${opts.hanging ? ` w:hanging="${opts.hanging}"` : ''}/>`)
+  }
+  const borders: string[] = []
+  if (opts.leftBorderColor) {
+    borders.push(
+      `<w:left w:val="single" w:sz="${opts.leftBorderSize ?? 18}" w:space="8" w:color="${opts.leftBorderColor}"/>`,
+    )
+  }
+  if (opts.bottomBorderColor) {
+    borders.push(`<w:bottom w:val="single" w:sz="4" w:space="4" w:color="${opts.bottomBorderColor}"/>`)
+  }
+  if (borders.length) pPr.push(`<w:pBdr>${borders.join('')}</w:pBdr>`)
+  if (opts.shading) pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${opts.shading}"/>`)
+  return `<w:p><w:pPr>${pPr.join('')}</w:pPr>${inner}</w:p>`
+}
+
+function docxHeading(text: string, level: number): string {
+  if (level >= 3) {
+    return docxPara(docxInline(text, { size: 27, baseBold: true, color: '111827' }), {
+      before: 260,
+      after: 120,
+      leftBorderColor: '2563EB',
+      leftBorderSize: 18,
+      keepNext: true,
+    })
+  }
+  return docxPara(docxInline(text, { size: level === 1 ? 36 : 30, baseBold: true, color: '111827' }), {
+    before: 280,
+    after: 140,
+    leftBorderColor: '2563EB',
+    leftBorderSize: 24,
+    keepNext: true,
+  })
+}
+
+function docxTable(rows: string[][]): string {
+  const ncol = Math.max(1, ...rows.map((r) => r.length))
+  const colW = Math.floor(PAGE_WIDTH_TWIPS / ncol)
+  const grid = Array.from({ length: ncol }, () => `<w:gridCol w:w="${colW}"/>`).join('')
+  const border = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
+    .map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>`)
+    .join('')
+  const trs = rows
+    .map((row, ri) => {
+      const cells = Array.from({ length: ncol }, (_, ci) => {
+        const text = row[ci] ?? ''
+        const para = docxPara(docxInline(text, { size: 18, baseBold: ri === 0 }), {
+          after: 0,
+          line: 260,
+        })
+        return `<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/>${
+          ri === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : ''
+        }<w:vAlign w:val="top"/></w:tcPr>${para}</w:tc>`
+      }).join('')
+      return `<w:tr>${ri === 0 ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells}</w:tr>`
+    })
+    .join('')
+  return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${border}</w:tblBorders><w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${trs}</w:tbl>${docxPara('', { after: 60, line: 240 })}`
+}
+
+function markdownToDocx(md: string): string {
+  const lines = (md || '').replace(/\r\n/g, '\n').split('\n')
+  const out: string[] = []
+  let i = 0
+  while (i < lines.length) {
+    const raw = lines[i]
+    const line = raw.trim()
+    if (!line) {
+      i++
+      continue
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      out.push(docxPara('', { before: 120, after: 120, bottomBorderColor: 'D1D5DB' }))
+      i++
+      continue
+    }
+    const h = line.match(/^(#{1,4})\s+(.+)$/)
+    if (h) {
+      out.push(docxHeading(h[2], h[1].length))
+      i++
+      continue
+    }
+    if (line.startsWith('>')) {
+      const arr: string[] = []
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        arr.push(lines[i].trim().replace(/^>\s?/, ''))
+        i++
+      }
+      out.push(
+        docxPara(docxInline(arr.join(' '), { size: 20, color: '4B5563' }), {
+          before: 80,
+          after: 120,
+          leftBorderColor: 'F59E0B',
+          leftBorderSize: 18,
+          shading: 'FFFBEB',
+          indentLeft: 160,
+        }),
+      )
+      continue
+    }
+    if (line.startsWith('|')) {
+      const tbl: string[] = []
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        tbl.push(lines[i].trim())
+        i++
+      }
+      const isTable = tbl.length >= 2 && tbl[1].split('|').every((c) => /^[\s-:]*$/.test(c))
+      if (isTable) {
+        const parseRow = (r: string) =>
+          r.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+        out.push(docxTable([parseRow(tbl[0]), ...tbl.slice(2).map(parseRow)]))
+        continue
+      }
+    }
+    if (/^[-*]\s+/.test(line)) {
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        const item = lines[i].replace(/^\s*[-*]\s+/, '')
+        out.push(
+          docxPara(`${docxRun('• ', { color: '2563EB', bold: true })}${docxInline(item)}`, {
+            after: 60,
+            line: 320,
+            indentLeft: 420,
+            hanging: 220,
+          }),
+        )
+        i++
+      }
+      continue
+    }
+    if (/^\d+\.\s+/.test(line)) {
+      let n = 1
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const item = lines[i].replace(/^\s*\d+\.\s+/, '')
+        out.push(
+          docxPara(`${docxRun(`${n}. `, { bold: true, color: '2563EB' })}${docxInline(item)}`, {
+            after: 60,
+            line: 320,
+            indentLeft: 420,
+            hanging: 220,
+          }),
+        )
+        n++
+        i++
+      }
+      continue
+    }
+    const para: string[] = []
+    while (i < lines.length) {
+      const t = lines[i].trim()
+      if (
+        !t ||
+        /^(#{1,4}\s|\||>\s?|[-*]\s+|\d+\.\s+)/.test(t) ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(t)
+      ) {
+        break
+      }
+      para.push(t)
+      i++
+    }
+    if (para.length) {
+      out.push(docxPara(para.map((x) => docxInline(x)).join('<w:r><w:br/></w:r>'), { after: 100 }))
+    }
+  }
+  return out.join('')
+}
+
+function riskStripPlain(risk?: AnalysisRisk | null): string {
+  if (!risk || !(risk.windowDays ?? 0)) return ''
+  const cap = risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`
+  return `排雷数据：半年 ±5% 波动 ${risk.bigMoveDays ?? 0} 次（涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}）｜半年涨跌 ${fmtPct(
+    risk.halfYearChangePct,
+  )}｜最大回撤 ${fmtPct(risk.maxDrawdownPct)}｜市值 ${cap}${risk.capClass ? ` ${risk.capClass}` : ''}｜${
+    risk.broken ? '已破位' : '未破位'
+  }｜利空命中 ${risk.negativeCount ?? 0} 条｜半年涨停约 ${risk.limitUpDays ?? 0} 天`
+}
+
+function sentimentStripPlain(sentiment?: AnalysisSentiment | null): string {
+  if (!sentiment || !(sentiment.total ?? 0)) return ''
+  const platforms = (sentiment.platforms ?? [])
+    .filter((p) => p.available && p.count > 0)
+    .map((p) => `${p.name} ${p.count} 条`)
+    .join(' ')
+  return `舆情数据：看多 ${sentiment.bullish} / 中性 ${sentiment.neutral} / 看空 ${sentiment.bearish}（${sentiment.bullPct}% / ${sentiment.neutralPct}% / ${sentiment.bearPct}%）｜多空比 ${sentiment.bullRatio}% · ${sentiment.label}${
+    platforms ? `｜${platforms}` : ''
+  }`
+}
+
+interface DocxMedia {
+  rId: string
+  fileName: string
+  bytes: Uint8Array
+}
+
+function docxImageParagraph(media: DocxMedia, widthIn: number, heightIn: number, docPrId: number): string {
+  const cx = Math.round(widthIn * 914400)
+  const cy = Math.round(heightIn * 914400)
+  const drawing = `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${docPrId}" name="Picture ${docPrId}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${media.fileName}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${media.rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
+  return docxPara(drawing, { align: 'center', before: 60, after: 160, line: 240 })
+}
+
+function kpiDocxTable(risk: AnalysisRisk): string {
+  const cells: Array<{ label: string; value: string; color?: string; sub?: string }> = [
+    { label: '半年涨跌', value: fmtPct(risk.halfYearChangePct), color: risk.halfYearChangePct && risk.halfYearChangePct > 0 ? 'D92D20' : risk.halfYearChangePct && risk.halfYearChangePct < 0 ? '0E9F6E' : '111827' },
+    { label: '最大回撤', value: fmtPct(risk.maxDrawdownPct), color: '0E9F6E' },
+    { label: '±5% 波动次数', value: `${risk.bigMoveDays ?? 0} 次`, sub: `涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}` },
+    { label: '总市值', value: risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`, sub: risk.capClass ?? undefined, color: risk.microCap ? 'D97706' : '111827' },
+    { label: '价格破位', value: risk.broken ? '已破位' : '未破位', color: risk.broken ? '0E9F6E' : 'D92D20', sub: risk.breakSignals?.length ? `${risk.breakSignals.length} 项信号` : '无破位信号' },
+    { label: '利空命中', value: `${risk.negativeCount ?? 0} 条`, color: (risk.negativeCount ?? 0) > 0 ? 'D97706' : 'D92D20', sub: `±5% 涨停约 ${risk.limitUpDays ?? 0} 天` },
+  ]
+  const cellXml = (c: { label: string; value: string; color?: string; sub?: string }) =>
+    `<w:tc><w:tcPr><w:tcW w:w="4819" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F9FAFB"/><w:vAlign w:val="top"/></w:tcPr>${docxPara(
+      docxRun(c.label, { size: 16, color: '6B7280' }),
+      { after: 20, line: 240 },
+    )}${docxPara(docxRun(c.value, { size: 24, bold: true, color: c.color ?? '111827' }), { after: 20, line: 260 })}${
+      c.sub ? docxPara(docxRun(c.sub, { size: 16, color: '9CA3AF' }), { after: 40, line: 240 }) : ''
+    }</w:tc>`
+  const rows: string[] = []
+  for (let i = 0; i < cells.length; i += 2) {
+    rows.push(`<w:tr>${cellXml(cells[i])}${cellXml(cells[i + 1])}</w:tr>`)
+  }
+  const border = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
+    .map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="E5E7EB"/>`)
+    .join('')
+  return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${border}</w:tblBorders><w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="4819"/><w:gridCol w:w="4819"/></w:tblGrid>${rows.join(
+    '',
+  )}</w:tbl>${docxPara('', { after: 60, line: 240 })}`
+}
+
+function buildDocxDocument(p: ReportExportPayload, images: ExportImages): { xml: string; media: DocxMedia[] } {
+  const media: DocxMedia[] = []
+  const body: string[] = []
+  let docPrId = 1
+  const addImage = (dataUrl: string, widthIn: number, heightIn: number): string => {
+    const bytes = dataUrlToBytes(dataUrl)
+    if (!bytes.length) return ''
+    const idx = media.length + 1
+    const m: DocxMedia = { rId: `rIdImg${idx}`, fileName: `image${idx}.png`, bytes }
+    media.push(m)
+    return docxImageParagraph(m, widthIn, heightIn, docPrId++)
+  }
+
+  const closeText = p.close != null ? `现价 ${Number(p.close).toFixed(2)}` : ''
+  const timeText = p.createdTime ? `生成时间 ${fmtTime(p.createdTime)}` : ''
+  body.push(docxPara(docxRun(`${p.title || p.code}（${p.code}）AI 个股分析报告`, { size: 40, bold: true, color: '111827' }), { after: 80, line: 300 }))
+  body.push(docxPara(docxRun([closeText, timeText, 'TradeStat AI 个股分析'].filter(Boolean).join(' · '), { size: 18, color: '6B7280' }), { after: 140, line: 260 }))
+
+  const riskText = riskStripPlain(p.risk)
+  if (riskText) {
+    body.push(docxPara(docxInline(riskText, { size: 18 }), { after: 70, line: 280, shading: 'F8FAFC', indentLeft: 120 }))
+  }
+  const sentText = sentimentStripPlain(p.sentiment)
+  if (sentText) {
+    body.push(docxPara(docxInline(sentText, { size: 18 }), { after: 70, line: 280, shading: 'F8FAFC', indentLeft: 120 }))
+  }
+  if (p.summary) {
+    body.push(
+      docxPara(docxInline(`关键价位摘要：${p.summary}`, { size: 19 }), {
+        after: 160,
+        line: 300,
+        leftBorderColor: '2563EB',
+        leftBorderSize: 24,
+        shading: 'F8FAFC',
+        indentLeft: 140,
+      }),
+    )
+  }
+
+  // 图表区（顺序与页面一致：走势 / 舆情 / 排雷 / 财务）
+  if (images.price) {
+    body.push(docxPara(docxRun('近半年走势与关键价位', { size: 22, bold: true, color: '374151' }), { before: 140, after: 40, keepNext: true }))
+    body.push(addImage(images.price, 6.5, (226 / 760) * 6.5))
+  }
+  if (images.sentiment && p.sentiment && (p.sentiment.total ?? 0) > 0) {
+    body.push(docxPara(docxRun('舆情多空比例', { size: 22, bold: true, color: '374151' }), { before: 140, after: 40, keepNext: true }))
+    body.push(addImage(images.sentiment, 3.5, (200 / 340) * 3.5))
+    const s = p.sentiment
+    body.push(
+      docxPara(
+        `${docxRun('看多 ', { size: 18, color: 'D92D20', bold: true })}${docxRun(String(s.bullish), { size: 18, color: 'D92D20', bold: true })}${docxRun(' · 中性 ', { size: 18, color: '6B7280' })}${docxRun(String(s.neutral), { size: 18, color: '6B7280' })}${docxRun(' · 看空 ', { size: 18, color: '0E9F6E', bold: true })}${docxRun(String(s.bearish), { size: 18, color: '0E9F6E', bold: true })}`,
+        { align: 'center', after: 40, line: 260 },
+      ),
+    )
+    const platforms = (s.platforms ?? [])
+      .map((pl) => `${pl.name.replace('股吧', '')} ${pl.available ? pl.count : '—'}`)
+      .join(' · ')
+    if (platforms) {
+      body.push(docxPara(docxRun(platforms, { size: 16, color: '9CA3AF' }), { align: 'center', after: 140, line: 260 }))
+    }
+  }
+  if (p.risk && (p.risk.windowDays ?? 0) > 0) {
+    body.push(docxPara(docxRun('排雷概览', { size: 22, bold: true, color: '374151' }), { before: 140, after: 60, keepNext: true }))
+    body.push(kpiDocxTable(p.risk))
+  }
+  if (images.financial && (p.fundamentals?.financials?.length ?? 0) > 0) {
+    body.push(docxPara(docxRun('财务趋势（最近 4 期）', { size: 22, bold: true, color: '374151' }), { before: 140, after: 40, keepNext: true }))
+    body.push(addImage(images.financial, 6.5, (200 / 620) * 6.5))
+  }
+
+  body.push(docxHeading('分析报告正文', 2))
+  body.push(markdownToDocx(p.content || ''))
+  body.push(
+    docxPara(docxRun('以上内容由 AI 基于公开数据与量化排雷/舆情指标生成，仅供研究参考，不构成投资建议。', { size: 16, color: '9CA3AF' }), {
+      before: 200,
+      after: 40,
+      align: 'center',
+      line: 260,
+    }),
+  )
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="720" w:footer="720" w:gutter="0"/><w:cols w:space="720"/></w:sectPr></w:body></w:document>`
+  return { xml: documentXml, media }
+}
+
+function buildDocxZip(p: ReportExportPayload, images: ExportImages): Uint8Array {
+  const { xml, media } = buildDocxDocument(p, images)
+  const encoder = new TextEncoder()
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`
+  const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Microsoft YaHei" w:hAnsi="Microsoft YaHei" w:eastAsia="Microsoft YaHei" w:cs="Arial"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:color w:val="1F2937"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="100" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`
+  const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${media
+    .map(
+      (m) =>
+        `<Relationship Id="${m.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.fileName}"/>`,
+    )
+    .join('')}</Relationships>`
+  const entries: ZipEntry[] = [
+    { name: '[Content_Types].xml', data: encoder.encode(contentTypes) },
+    { name: '_rels/.rels', data: encoder.encode(rootRels) },
+    { name: 'word/document.xml', data: encoder.encode(xml) },
+    { name: 'word/styles.xml', data: encoder.encode(styles) },
+    { name: 'word/_rels/document.xml.rels', data: encoder.encode(docRels) },
+    ...media.map((m) => ({ name: `word/media/${m.fileName}`, data: m.bytes })),
+  ]
+  return createZip(entries)
+}
+
+/** 下载原生 Word 文档（.docx） */
+export async function downloadReportDocx(payload: ReportExportPayload): Promise<void> {
+  const images = await renderExportCharts(payload)
+  const zip = buildDocxZip(payload, images)
+  const blob = new Blob([zip as unknown as BlobPart], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${baseFileName(payload)}.docx`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
