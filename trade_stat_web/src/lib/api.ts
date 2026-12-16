@@ -810,6 +810,17 @@ export interface AiSettingsPayload {
   active: { provider: string; baseUrl: string; model: string; hasKey: boolean }
 }
 
+export interface AiTestResult {
+  ok: boolean
+  provider?: string
+  baseUrl?: string
+  model?: string
+  status?: number | null
+  latencyMs?: number | null
+  message: string
+  reply?: string | null
+}
+
 export interface AnalysisRisk {
   windowDays?: number
   startDate?: string
@@ -1432,6 +1443,12 @@ export const api = {
     request<boolean>('ai/settings/active', {
       method: 'POST',
       body: JSON.stringify({ provider }),
+    }),
+  testAiSetting: (payload: { provider: string; baseUrl: string; apiKey: string; model: string }) =>
+    request<AiTestResult>('ai/settings/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 60_000,
     }),
 
   // AI 个股分析

@@ -56,6 +56,13 @@ public class AiSettingController {
         return new CommonResponse<>(true);
     }
 
+    @ApiOperation(value = "测试模型连接（可测未保存的表单值；apiKey 留空时用已保存的 Key）")
+    @PostMapping("/settings/test")
+    public CommonResponse<Map<String, Object>> test(@RequestBody SaveRequest req) {
+        return new CommonResponse<>(aiSettingService.testConnection(
+                req.getProvider(), req.getBaseUrl(), req.getApiKey(), req.getModel()));
+    }
+
     public static class SaveRequest {
         private String provider;
         private String baseUrl;

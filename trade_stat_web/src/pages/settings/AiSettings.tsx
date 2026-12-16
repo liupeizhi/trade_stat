@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, KeyRound, Loader2, Sparkles } from 'lucide-react'
-import { api, type AiProviderSetting } from '@/lib/api'
+import { Check, KeyRound, Loader2, Sparkles, Wifi } from 'lucide-react'
+import { api, type AiProviderSetting, type AiTestResult } from '@/lib/api'
 import { toast } from '@/components/Toast'
 import { Card } from '@/components/ui'
 import { cn } from '@/lib/cn'
@@ -69,6 +69,8 @@ export default function AiSettings() {
   const [model, setModel] = useState('')
   const [saving, setSaving] = useState(false)
   const [activating, setActivating] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<AiTestResult | null>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['ai-settings'],
@@ -90,6 +92,7 @@ export default function AiSettings() {
     setBaseUrl(s?.baseUrl || preset.baseUrl)
     setModel(s?.model || preset.models[0] || '')
     setApiKey('')
+    setTestResult(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider, data])
 
@@ -131,6 +134,43 @@ export default function AiSettings() {
       toast(e instanceof Error ? e.message : '设置失败', 'error')
     } finally {
       setActivating(false)
+    }
+  }
+
+  const testConnection = async () => {
+    if (!baseUrl.trim()) {
+      toast('请填写 Base URL', 'error')
+      return
+    }
+    if (!model.trim()) {
+      toast('请填写或选择模型', 'error')
+      return
+    }
+    if (!current?.hasKey && !apiKey.trim()) {
+      toast('请填写 API Key', 'error')
+      return
+    }
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const r = await api.testAiSetting({
+        provider,
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim(),
+        model: model.trim(),
+      })
+      setTestResult(r)
+      if (r.ok) {
+        toast(`连接成功（${r.latencyMs ?? 0}ms）`, 'success')
+      } else {
+        toast(r.message || '连接失败', 'error')
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '测试失败'
+      setTestResult({ ok: false, message: msg })
+      // request() 已弹出错误 toast，这里不重复弹
+    } finally {
+      setTesting(false)
     }
   }
 
@@ -192,7 +232,7 @@ export default function AiSettings() {
               <div className="mb-1 text-[12px] text-secondary">Base URL</div>
               <input
                 value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
+                onChange={(e) => { setBaseUrl(e.target.value); setTestResult(null) }}
                 placeholder="https://api.deepseek.com/v1"
                 className="num h-8 w-full rounded-input border border-border bg-elevated px-2.5 text-[12.5px] text-foreground outline-none transition-colors placeholder:text-muted focus:border-accent"
               />
@@ -210,7 +250,7 @@ export default function AiSettings() {
               <input
                 type="password"
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                onChange={(e) => { setApiKey(e.target.value); setTestResult(null) }}
                 autoComplete="off"
                 placeholder={current?.hasKey ? '留空则保留原 Key' : 'sk-...'}
                 className="num h-8 w-full rounded-input border border-border bg-elevated px-2.5 text-[12.5px] text-foreground outline-none transition-colors placeholder:text-muted focus:border-accent"
@@ -221,7 +261,7 @@ export default function AiSettings() {
               <div className="mb-1 text-[12px] text-secondary">模型</div>
               <input
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onChange={(e) => { setModel(e.target.value); setTestResult(null) }}
                 list={`models-${provider}`}
                 placeholder="输入或选择模型"
                 className="num h-8 w-full rounded-input border border-border bg-elevated px-2.5 text-[12.5px] text-foreground outline-none transition-colors placeholder:text-muted focus:border-accent"
@@ -236,7 +276,7 @@ export default function AiSettings() {
                   {preset.models.map((m) => (
                     <button
                       key={m}
-                      onClick={() => setModel(m)}
+                      onClick={() => { setModel(m); setTestResult(null) }}
                       className={cn(
                         'num rounded-btn border px-1.5 py-0.5 text-[11px] transition-colors',
                         model === m
@@ -252,6 +292,15 @@ export default function AiSettings() {
             </label>
 
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                onClick={testConnection}
+                disabled={testing || (!current?.hasKey && !apiKey.trim())}
+                title={!current?.hasKey && !apiKey.trim() ? '先填写 API Key' : '用当前表单配置发起一次最小请求'}
+                className="inline-flex h-8 items-center gap-1.5 rounded-btn border border-border px-3 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {testing ? <Loader2 size={13} className="animate-spin" /> : <Wifi size={13} />}
+                {testing ? '测试中…' : '测试连接'}
+              </button>
               <button
                 onClick={() => save(false)}
                 disabled={saving}
@@ -277,6 +326,34 @@ export default function AiSettings() {
                 </button>
               )}
             </div>
+
+            {testResult && (
+              <div
+                className={cn(
+                  'rounded-input border px-3 py-2 text-[12px] leading-relaxed',
+                  testResult.ok
+                    ? 'border-bull/40 bg-bull/10 text-bull'
+                    : 'border-danger/40 bg-danger/10 text-danger',
+                )}
+              >
+                <div className="font-medium">
+                  {testResult.ok ? '连接成功' : '连接失败'}
+                  {testResult.latencyMs != null && (
+                    <span className="num ml-2 font-normal opacity-80">{testResult.latencyMs}ms</span>
+                  )}
+                  {!testResult.ok && testResult.status != null && (
+                    <span className="num ml-2 font-normal opacity-80">HTTP {testResult.status}</span>
+                  )}
+                  {testResult.model && (
+                    <span className="ml-2 font-normal opacity-80">{testResult.model}</span>
+                  )}
+                </div>
+                <div className="mt-0.5 break-all">{testResult.message}</div>
+                {testResult.ok && testResult.reply && (
+                  <div className="mt-0.5 opacity-80">模型回复：{testResult.reply}</div>
+                )}
+              </div>
+            )}
           </div>
         </Card>
       </div>
