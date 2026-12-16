@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
+import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download } from 'lucide-react'
 import { api, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
@@ -21,6 +21,7 @@ import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
 import { ShareholderPanel } from '@/components/ShareholderPanel'
 import { SentimentPanel } from '@/components/SentimentPanel'
 import { ReportVisuals } from '@/components/ReportVisuals'
+import { downloadReportDoc, downloadReportHtml, type ReportExportPayload } from '@/lib/reportExport'
 import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
@@ -242,6 +243,17 @@ export default function AiAnalysis() {
   const reportRisk = task?.risk ?? parseJson<AnalysisRisk>(viewing?.riskJson)
   const reportSentiment = task?.sentiment ?? parseJson<AnalysisSentiment>(viewing?.sentimentJson)
   const reportLevels = task?.levels ?? parseJson<Record<string, PriceLevel[]>>(viewing?.levelsJson)
+  const reportExportPayload: ReportExportPayload = {
+    title: reportTitleName || reportCode,
+    code: reportCode,
+    close: task?.close ?? (viewing?.closePrice != null ? Number(viewing.closePrice) : null),
+    summary: task?.summary || viewing?.summary || null,
+    createdTime: task ? dayjs().format('YYYY-MM-DD HH:mm:ss') : viewing?.createdTime ?? null,
+    content: reportContent,
+    risk: reportRisk,
+    sentiment: reportSentiment,
+  }
+  const canDownload = !!reportContent && task?.status !== 'loading' && task?.status !== 'streaming' 
 
   const deleteReport = async (r: AnalysisReport) => {
     try {
@@ -633,6 +645,30 @@ export default function AiAnalysis() {
               {task ? (task.status === 'done' ? '报告已保存到历史' : '') : viewing ? viewing.createdTime ?? '' : ''}
             </div>
             <div className="flex items-center gap-2">
+              {canDownload && (
+                <>
+                  <button
+                    onClick={() => {
+                      downloadReportHtml(reportExportPayload)
+                      toast('已下载 HTML 报告', 'success')
+                    }}
+                    title="下载为 HTML 文件（可用浏览器打开）"
+                    className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                  >
+                    <Download size={12} /> HTML
+                  </button>
+                  <button
+                    onClick={() => {
+                      downloadReportDoc(reportExportPayload)
+                      toast('已下载 DOC 报告', 'success')
+                    }}
+                    title="下载为 Word 文档（.doc，可用 Word/WPS 打开）"
+                    className="inline-flex items-center gap-1 rounded-btn border border-border px-3 py-1.5 text-[12.5px] text-secondary transition-colors hover:bg-elevated hover:text-foreground"
+                  >
+                    <Download size={12} /> DOC
+                  </button>
+                </>
+              )}
               {(task?.status === 'done' || task?.status === 'error') && (
                 <button
                   onClick={() => startAnalyze(true)}
