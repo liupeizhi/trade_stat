@@ -15,6 +15,8 @@ export interface KLineChartProps {
   label?: string
   /** 买卖点标记（来自 trade_points，建仓点 O 已由调用方标记） */
   points?: TradePoint[]
+  /** 止损/止盈提醒价（水平虚线，仅 K 线图显示） */
+  alertLevels?: { stopLoss?: number | null; takeProfit?: number | null }
   /** 点击买卖点标记时回调（参数为被点中的点，含当日成交明细） */
   onPointClick?: (point: TradePoint) => void
   className?: string
@@ -68,6 +70,7 @@ export function KLineChart({
   maPeriods = [5, 10, 20],
   label = '日K',
   points,
+  alertLevels,
   onPointClick,
   className,
 }: KLineChartProps) {
@@ -140,6 +143,31 @@ export function KLineChart({
 
     // 均线只算一次：series 和 tooltip 共用
     const maSeries = maPeriods.map((n) => ({ n, values: ma(n) }))
+
+    // 止损 / 止盈水平虚线（只画在 K 线图上）
+    const alertMarkLineData: Array<Record<string, unknown>> = []
+    if (alertLevels?.stopLoss && alertLevels.stopLoss > 0) {
+      alertMarkLineData.push({
+        yAxis: alertLevels.stopLoss,
+        label: {
+          formatter: `止损 ${alertLevels.stopLoss.toFixed(2)}`,
+          color: palette.down,
+          position: 'insideEndTop',
+        },
+        lineStyle: { color: palette.down, opacity: 0.9, type: 'dashed', width: 1 },
+      })
+    }
+    if (alertLevels?.takeProfit && alertLevels.takeProfit > 0) {
+      alertMarkLineData.push({
+        yAxis: alertLevels.takeProfit,
+        label: {
+          formatter: `止盈 ${alertLevels.takeProfit.toFixed(2)}`,
+          color: palette.up,
+          position: 'insideEndTop',
+        },
+        lineStyle: { color: palette.up, opacity: 0.9, type: 'dashed', width: 1 },
+      })
+    }
 
     chart.setOption(
       {
@@ -274,6 +302,15 @@ export function KLineChart({
               borderColor: palette.up,
               borderColor0: palette.down,
             },
+            markLine: alertMarkLineData.length
+              ? {
+                  symbol: 'none',
+                  silent: true,
+                  label: { fontSize: 10 },
+                  lineStyle: { type: 'dashed', width: 1 },
+                  data: alertMarkLineData,
+                }
+              : undefined,
             markPoint: points?.length
               ? {
                   symbolSize: 34,
@@ -317,7 +354,7 @@ export function KLineChart({
       },
       true,
     )
-  }, [data, height, showVolume, maPeriods, label, palette, points])
+  }, [data, height, showVolume, maPeriods, label, palette, points, alertLevels])
 
   return (
     <div

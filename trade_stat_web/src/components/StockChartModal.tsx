@@ -195,16 +195,16 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const maPeriods = useMemo(() => MA_LIST.filter((n) => ma[n]), [ma])
 
   const intradayOption = useMemo(
-    () => (intradayData ? buildIntradayOption(intradayData, palette, 520, trades, levels) : null),
-    [intradayData, palette, trades, levels],
+    () => (intradayData ? buildIntradayOption(intradayData, palette, 520, trades) : null),
+    [intradayData, palette, trades],
   )
 
   const days5Option = useMemo(
     () =>
       days5Query.data?.length
-        ? buildFiveDayOption(days5Query.data, palette, 520, trades, levels)
+        ? buildFiveDayOption(days5Query.data, palette, 520, trades)
         : null,
-    [days5Query.data, palette, trades, levels],
+    [days5Query.data, palette, trades],
   )
 
   // 标题右侧的「现价 / 涨跌幅」
@@ -394,6 +394,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
             height={520}
             maPeriods={maPeriods}
             label={mode === 'week' ? '周K' : mode === 'month' ? '月K' : '日K'}
+            alertLevels={levels}
           />
         )}
       </div>
@@ -414,7 +415,6 @@ function buildIntradayOption(
   palette: ChartPalette,
   height: number,
   trades: TradeDetail[] = [],
-  levels?: AlertLevels,
 ): EChartsOption {
   const { times, prices, volumes, preClose } = data
 
@@ -438,12 +438,8 @@ function buildIntradayOption(
 
   const valid = priceAxis.filter((p): p is number => typeof p === 'number' && p > 0)
   const tradePrices = marks.map((m) => (m.value as number[])[1])
-  // 提醒价参与取值范围，否则止损/止盈线会落在视口外看不见
-  const levelPrices = [levels?.stopLoss, levels?.takeProfit].filter(
-    (v): v is number => typeof v === 'number' && v > 0,
-  )
-  const hi = Math.max(...valid, preClose, ...tradePrices, ...levelPrices)
-  const lo = Math.min(...valid, preClose, ...tradePrices, ...levelPrices)
+  const hi = Math.max(...valid, preClose, ...tradePrices)
+  const lo = Math.min(...valid, preClose, ...tradePrices)
   const span = hi - lo
   // 按最高/最低自适应，仅留 8% 边距：最高最低之间的区间占画面约 86%，
   // 不再强制以昨收为中心对称（单边行情时那会把一半画面留空）
@@ -588,7 +584,6 @@ function buildIntradayOption(
               },
               lineStyle: { color: palette.text, opacity: 0.7 },
             },
-            ...alertLines(levels, palette),
           ],
         },
       },
@@ -638,7 +633,6 @@ function buildFiveDayOption(
   palette: ChartPalette,
   height: number,
   trades: TradeDetail[] = [],
-  levels?: AlertLevels,
 ): EChartsOption {
   const DAY = SESSION_TIMES.length
   const priceArr: Array<number | null> = []
@@ -671,11 +665,8 @@ function buildFiveDayOption(
 
   const valid = priceArr.filter((p): p is number => typeof p === 'number')
   const tradePrices = marks.map((m) => (m.value as number[])[1])
-  const levelPrices = [levels?.stopLoss, levels?.takeProfit].filter(
-    (v): v is number => typeof v === 'number' && v > 0,
-  )
-  const hi = Math.max(...(valid.length ? valid : [0]), ...tradePrices, ...levelPrices)
-  const lo = Math.min(...(valid.length ? valid : [0]), ...tradePrices, ...levelPrices)
+  const hi = Math.max(...(valid.length ? valid : [0]), ...tradePrices)
+  const lo = Math.min(...(valid.length ? valid : [0]), ...tradePrices)
   const pad = Math.max((hi - lo) * 0.06, hi * 0.01, 0.01)
 
   const volBars = volArr.map((v, i) => {
@@ -799,7 +790,6 @@ function buildFiveDayOption(
               label: { show: false },
               lineStyle: { color: palette.axis, opacity: 0.9 },
             })),
-            ...alertLines(levels, palette),
           ],
         },
       },
@@ -828,34 +818,6 @@ function buildFiveDayOption(
       },
     ],
   }
-}
-
-/** 止损 / 止盈的水平虚线（虚线 + 右侧标注价格） */
-function alertLines(levels: AlertLevels | undefined, palette: ChartPalette) {
-  const out: Array<Record<string, unknown>> = []
-  if (levels?.stopLoss && levels.stopLoss > 0) {
-    out.push({
-      yAxis: levels.stopLoss,
-      label: {
-        formatter: `止损 ${levels.stopLoss.toFixed(2)}`,
-        color: palette.down,
-        position: 'insideEndTop',
-      },
-      lineStyle: { color: palette.down, opacity: 0.9 },
-    })
-  }
-  if (levels?.takeProfit && levels.takeProfit > 0) {
-    out.push({
-      yAxis: levels.takeProfit,
-      label: {
-        formatter: `止盈 ${levels.takeProfit.toFixed(2)}`,
-        color: palette.up,
-        position: 'insideEndTop',
-      },
-      lineStyle: { color: palette.up, opacity: 0.9 },
-    })
-  }
-  return out
 }
 
 /** 买卖点散点：三角形（买朝上、卖朝下）+ 文字标签，按分钟索引定位 */
