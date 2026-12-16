@@ -137,13 +137,23 @@ export function MarkdownRenderer({ content }: { content: string }) {
     if (hMatch) {
       const level = hMatch[1].length
       const text = hMatch[2]
-      const sizeCls = level === 1 ? 'text-[16px] leading-6' : level === 2 ? 'text-sm' : 'text-xs'
-      const mtCls = level <= 2 ? 'mt-6' : 'mt-5'
-      blocks.push(
-        <div key={key++} className={`${sizeCls} ${mtCls} mb-3 font-semibold text-foreground flex items-center gap-1.5`}>
-          {renderInline(text, `h-${key}`)}
-        </div>,
-      )
+      if (level >= 3) {
+        blocks.push(
+          <div key={key++} className="mt-7 mb-3 flex items-center gap-2 border-b border-border/50 pb-1.5">
+            <span className="h-3.5 w-1 shrink-0 rounded-full bg-accent" />
+            <span className="text-[13.5px] font-semibold tracking-wide text-foreground">
+              {renderInline(text, `h-${key}`)}
+            </span>
+          </div>,
+        )
+      } else {
+        const sizeCls = level === 1 ? 'text-[17px] leading-7' : 'text-[15px] leading-6'
+        blocks.push(
+          <div key={key++} className={`${sizeCls} mt-6 mb-3 font-semibold text-foreground flex items-center gap-1.5`}>
+            {renderInline(text, `h-${key}`)}
+          </div>,
+        )
+      }
       i++
       continue
     }
@@ -174,7 +184,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
         // 挤压会把标的/代码折成多行(600127.S / H), 改为按内容取宽 + 单元格不折行 + 横向滚动。
         const wide = ncol > 4
         blocks.push(
-          <div key={key++} className={`my-5 rounded-btn border border-border/30 ${wide ? 'overflow-x-auto' : 'overflow-hidden'}`}>
+          <div key={key++} className={`my-4 rounded-input border border-border/50 ${wide ? 'overflow-x-auto' : 'overflow-hidden'}`}>
             <table className={wide
               ? 'min-w-full w-max text-xs border-collapse table-auto'
               : 'w-full text-xs border-collapse table-fixed'}>
@@ -188,9 +198,9 @@ export function MarkdownRenderer({ content }: { content: string }) {
                 </colgroup>
               )}
               <thead>
-                <tr className="bg-elevated/50">
+                <tr className="bg-elevated/70">
                   {header.map((cell, ci) => (
-                    <th key={ci} className="px-2.5 py-1.5 text-left font-medium text-foreground border-b border-border/40 whitespace-nowrap">
+                    <th key={ci} className="px-3 py-2 text-left text-[11.5px] font-medium text-foreground border-b border-border/50 whitespace-nowrap">
                       {renderInline(cell, `th-${key}-${ci}`)}
                     </th>
                   ))}
@@ -200,7 +210,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
                 {body.map((row, ri) => (
                   <tr key={ri} className="border-b border-border/20 last:border-0 hover:bg-elevated/20">
                     {row.map((cell, ci) => (
-                      <td key={ci} className={`px-2.5 py-1.5 text-foreground align-top ${wide ? 'whitespace-nowrap' : 'break-words'}`}>
+                      <td key={ci} className={`px-3 py-2 text-[12px] leading-relaxed text-foreground/90 align-top ${wide ? 'whitespace-nowrap' : 'break-words'}`}>
                         {renderInline(cell, `td-${key}-${ri}-${ci}`)}
                       </td>
                     ))}
@@ -225,8 +235,8 @@ export function MarkdownRenderer({ content }: { content: string }) {
       blocks.push(
         <ul key={key++} className="my-4 space-y-2">
           {items.map((item, ii) => (
-            <li key={ii} className="flex items-start gap-2 text-sm text-foreground leading-relaxed">
-              <span className="mt-[7px] h-1 w-1 rounded-full bg-accent/60 shrink-0" />
+            <li key={ii} className="flex items-start gap-2 text-[13.5px] text-foreground leading-7">
+              <span className="mt-[10px] h-1.5 w-1.5 rounded-full bg-accent/70 shrink-0" />
               <span>{renderInline(item, `li-${key}-${ii}`)}</span>
             </li>
           ))}
@@ -259,7 +269,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
 
     // 普通段落
     blocks.push(
-      <p key={key++} className="my-3 text-sm text-foreground leading-relaxed">
+      <p key={key++} className="my-2.5 text-[13.5px] text-foreground/95 leading-7">
         {renderInline(trimmed, `p-${key}`)}
       </p>,
     )

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart } from 'lucide-react'
-import { api, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment } from '@/lib/api'
+import { api, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -20,6 +20,7 @@ import {
 import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
 import { ShareholderPanel } from '@/components/ShareholderPanel'
 import { SentimentPanel } from '@/components/SentimentPanel'
+import { ReportVisuals } from '@/components/ReportVisuals'
 import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
 type Phase = 'loading' | 'streaming' | 'done' | 'error'
@@ -32,6 +33,7 @@ interface Task {
   close: number | null
   risk?: AnalysisRisk
   sentiment?: AnalysisSentiment
+  levels?: Record<string, PriceLevel[]> | null
   sources?: AnalysisSources
 }
 
@@ -196,7 +198,16 @@ export default function AiAnalysis() {
           if (ev.type === 'meta') {
             setTask((t) =>
               t
-                ? { ...t, status: 'streaming', summary: ev.summary, close: ev.close, risk: ev.risk, sentiment: ev.sentiment, sources: ev.sources }
+                ? {
+                    ...t,
+                    status: 'streaming',
+                    summary: ev.summary,
+                    close: ev.close,
+                    risk: ev.risk,
+                    sentiment: ev.sentiment,
+                    levels: (ev.levels as Record<string, PriceLevel[]> | null | undefined) ?? null,
+                    sources: ev.sources,
+                  }
                 : t,
             )
           } else if (ev.type === 'delta') {
@@ -227,6 +238,10 @@ export default function AiAnalysis() {
   const reportOpen = !!task || !!viewing
   const reportContent = task ? task.content : (viewing?.content ?? '')
   const reportTitleName = task ? name || symbol : (viewing?.name || lookupName(codeMap, viewing?.code ?? '') || viewing?.code || '')
+  const reportCode = task ? symbol : viewing?.code ?? ''
+  const reportRisk = task?.risk ?? parseJson<AnalysisRisk>(viewing?.riskJson)
+  const reportSentiment = task?.sentiment ?? parseJson<AnalysisSentiment>(viewing?.sentimentJson)
+  const reportLevels = task?.levels ?? parseJson<Record<string, PriceLevel[]>>(viewing?.levelsJson)
 
   const deleteReport = async (r: AnalysisReport) => {
     try {
@@ -585,6 +600,14 @@ export default function AiAnalysis() {
           )}
 
           <div ref={bodyRef} className="max-h-[68vh] overflow-y-auto px-5 py-4">
+            {reportCode && (
+              <ReportVisuals
+                code={reportCode}
+                levels={reportLevels}
+                risk={reportRisk}
+                sentiment={reportSentiment}
+              />
+            )}
             {task?.status === 'loading' && !task.content ? (
               <div className="flex h-40 items-center justify-center text-sm text-muted">
                 <Loader2 size={16} className="mr-2 animate-spin" /> 正在准备数据…
