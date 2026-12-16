@@ -892,6 +892,42 @@ export function buildIntradayProfitOption(
     })
   }
 
+  // 零轴上方 → 红色填充，下方 → 绿色填充（面积基线为 0，与分时图昨收基线同一套逻辑）
+  const aboveFill: Array<number | null> = data.map((v) => (v != null && v > 0 ? v : null))
+  const belowFill: Array<number | null> = data.map((v) => (v != null && v < 0 ? v : null))
+  for (let i = 1; i < data.length; i++) {
+    const prev = data[i - 1]
+    const cur = data[i]
+    if (prev == null || cur == null) continue
+    if (prev < 0 && cur >= 0) {
+      if (aboveFill[i - 1] == null) aboveFill[i - 1] = 0
+      if (belowFill[i] == null) belowFill[i] = 0
+    } else if (prev >= 0 && cur < 0) {
+      if (belowFill[i - 1] == null) belowFill[i - 1] = 0
+      if (aboveFill[i] == null) aboveFill[i] = 0
+    }
+  }
+  // 午休/个别缺失分钟在两个相邻有效点同侧时插值补齐，避免填色竖条断口
+  for (let i = 1; i < data.length - 1; i++) {
+    if (data[i] != null) continue
+    let prev = i - 1
+    while (prev >= 0 && data[prev] == null && i - prev <= 2) prev--
+    let next = i + 1
+    while (next < data.length && data[next] == null && next - i <= 2) next++
+    const pv = prev >= 0 ? data[prev] : null
+    const nv = next < data.length ? data[next] : null
+    if (pv == null || nv == null) continue
+    const v = (pv + nv) / 2
+    if (pv > 0 && nv > 0) {
+      aboveFill[i] = v
+    } else if (pv < 0 && nv < 0) {
+      belowFill[i] = v
+    } else {
+      aboveFill[i] = 0
+      belowFill[i] = 0
+    }
+  }
+
   return {
     animation: false,
     backgroundColor: 'transparent',
@@ -935,24 +971,12 @@ export function buildIntradayProfitOption(
         data,
         showSymbol: false,
         smooth: false,
+        z: 5,
         // 东财分钟线的午休是 11:30 → 13:01，中间缺 13:00，
         // 不连接会留下一条竖缝；这里跨过 null 连起来，曲线保持连续
         connectNulls: true,
         lineStyle: { color, width: 1.6 },
         itemStyle: { color },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: latest >= 0 ? 'rgba(240,68,56,0.28)' : 'rgba(18,183,106,0.28)' },
-              { offset: 1, color: 'rgba(0,0,0,0)' },
-            ],
-          },
-        },
         markPoint: {
           silent: true,
           symbol: 'circle',
@@ -966,6 +990,30 @@ export function buildIntradayProfitOption(
           lineStyle: { color: p.axis, type: 'dashed', width: 1 },
           data: [{ yAxis: 0 }],
         },
+      },
+      {
+        name: '零轴上方',
+        type: 'line',
+        data: aboveFill,
+        showSymbol: false,
+        connectNulls: false,
+        silent: true,
+        z: 2,
+        tooltip: { show: false },
+        lineStyle: { width: 0, opacity: 0 },
+        areaStyle: { origin: 0, color: 'rgba(240,68,56,0.24)' },
+      },
+      {
+        name: '零轴下方',
+        type: 'line',
+        data: belowFill,
+        showSymbol: false,
+        connectNulls: false,
+        silent: true,
+        z: 1,
+        tooltip: { show: false },
+        lineStyle: { width: 0, opacity: 0 },
+        areaStyle: { origin: 0, color: 'rgba(18,183,106,0.24)' },
       },
     ],
   }
