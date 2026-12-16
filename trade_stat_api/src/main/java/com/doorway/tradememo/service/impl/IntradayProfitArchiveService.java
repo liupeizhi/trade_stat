@@ -65,6 +65,11 @@ public class IntradayProfitArchiveService {
             if (vo == null || vo.getDay() == null || CollectionUtils.isEmpty(vo.getTimes())) {
                 return 0;
             }
+            // 只归档「当天」的曲线：盘前/周末 build() 会返回上一交易日的曲线，
+            // 此时若用当前持仓覆盖历史某一天的归档（尤其 15:00 最后一点）会写坏已归档数据。
+            if (!vo.isToday()) {
+                return 0;
+            }
             String day = vo.getDay();
             String last = lastSaved.get(day);
             List<IntradayProfitMinute> rows = new ArrayList<>();

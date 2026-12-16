@@ -278,7 +278,12 @@ public class IntradayProfitService {
                     realtimeQuoteService.fetchAll(new ArrayList<>(states.keySet()));
             for (CodeState st : states.values()) {
                 RealtimeQuoteService.Snapshot sc = pcSnaps.get(st.code);
-                if (sc != null && today.equals(sc.getDay()) && sc.getPreClose() > 0) {
+                // 只有当快照与分时序列都是「今天」时才用快照昨收覆盖；
+                // 盘前展示上一交易日曲线时快照的 preClose 是今日昨收（=上一日收盘），
+                // 直接覆盖会把上一日的盈亏全部抹成 0。
+                boolean seriesIsToday = st.series != null && st.series.getDay() != null
+                        && today.equals(st.series.getDay());
+                if (sc != null && seriesIsToday && today.equals(sc.getDay()) && sc.getPreClose() > 0) {
                     st.preClose = sc.getPreClose();
                 }
             }

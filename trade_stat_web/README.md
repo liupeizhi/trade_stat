@@ -818,6 +818,7 @@ AI 分析页支持 `?code=` 参数：只自动选中该股票，**不自动开�
 | 表 | `stock_intraday_minute`（`code + day + minute` 唯一，含 price / pre_close / volume） |
 | 定时任务 | `IntradayArchiveTask` 每个交易日 **15:05** 归档当天 1 分钟分时 |
 | 股票池 | 当前持仓 + 近 90 天有成交的股票（避免每天拉全市场 5000 只） |
+| 防覆盖 | 只归档 `today=true` 的当天曲线；盘前/周末 `build()` 返回上一交易日曲线时不写库，且昨收快照只在分时序列也是当天时才覆盖，避免盘前把上一交易日 15:00 点写成 0 |
 | 手动补归档 | `POST /quota/intraday/archive?day=YYYY-MM-DD&code=`（只补得上数据源还留存的最近 5 个交易日） |
 | 读取 | `GET /quota/intraday/archive/days/{code}`、`GET /quota/intraday/archive/{code}?day=` |
 | 前端 | 行情弹窗「分时」页：有归档数据时出现日期下拉（最新 / 各归档交易日），选中即回看当天分时 + 买卖点 |
