@@ -406,7 +406,8 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
  *
  * - X 轴固定为完整交易时段（09:30-11:30 / 13:00-15:00，242 个分钟点），
  *   不会因为开盘初期只有几个点就把横轴拉伸成 09:30-09:33
- * - 纵轴以昨收为中心左右对称（和常见行情软件一致），方便看出涨跌幅度
+ * - 纵轴默认按当日最高/最低自适应，上下各留 8% 边距（高价-低价约占画面 86%），
+ *   趋势股不会因为围绕昨收对称而出现半边空白
  */
 function buildIntradayOption(
   data: IntradayQuote,
@@ -443,9 +444,12 @@ function buildIntradayOption(
   )
   const hi = Math.max(...valid, preClose, ...tradePrices, ...levelPrices)
   const lo = Math.min(...valid, preClose, ...tradePrices, ...levelPrices)
-  const dev = Math.max(hi - preClose, preClose - lo, preClose * 0.003)
-  const yMin = preClose - dev * 1.1
-  const yMax = preClose + dev * 1.1
+  const span = hi - lo
+  // 按最高/最低自适应，仅留 8% 边距：最高最低之间的区间占画面约 86%，
+  // 不再强制以昨收为中心对称（单边行情时那会把一半画面留空）
+  const pad = span > 0 ? span * 0.08 : Math.max(preClose * 0.003, 0.01)
+  const yMin = lo - pad
+  const yMax = hi + pad
 
   // 均价 = 累计成交额 / 累计成交量（用 price × volume 近似成交额）
   let accAmount = 0
