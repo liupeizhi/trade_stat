@@ -44,13 +44,16 @@ public class IntradayQuotationService {
 
     private static final String SINA_URL =
             "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
-                    + "?symbol=%s&scale=5&ma=no&datalen=60";
+                    + "?symbol=%s&scale=5&ma=no&datalen=240";
 
     @Autowired
     private StockConditionMapper stockConditionMapper;
 
     @Autowired
     private com.doorway.tradememo.service.impl.DataSourceService dataSourceService;
+
+    @Autowired
+    private QuotationChainService quotationChainService;
 
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
@@ -94,7 +97,15 @@ public class IntradayQuotationService {
             log.warn("[分时] 多日取数失败 code={}: {}", code, e.getMessage());
         }
         if (days.isEmpty()) {
-            // 东财取不到就退回单日（至少还有今天）
+            // 东财 trends2 不可用 → 用新浪 5 分钟 K 线拼最近 5 个交易日
+            try {
+                days = fetchDaysFromSina(code);
+            } catch (Exception e) {
+                log.warn("[分时] 新浪多日取数失败 code={}: {}", code, e.getMessage());
+            }
+        }
+        if (days.isEmpty()) {
+            // 再退一步：至少还有今天
             IntradaySeries today = fetch(code);
             if (today != null && today.isAvailable()) {
                 days.add(today);
@@ -345,21 +356,25 @@ public class IntradayQuotationService {
         return series;
     }
 
-    /** 新浪：5 分钟 K 线，昨收从日 K 缓存补齐 */
-    private IntradaySeries fetchFromSina(String code, String preferBeforeDay) {
+    /** 新浪 5 分钟 K 线原始行（datalen=240 ≈ 最近 5 个交易日，升序） */
+    private JSONArray fetchSinaRows(String code) {
         String symbol = QuotationSupport.marketPrefix(code) + code;
         // 新浪返回的是 JSON 数组（不是对象），不能用 getJson 解析
         String body = EastMoneyHttpUtil.getBody(String.format(SINA_URL, symbol));
         if (body == null || body.trim().isEmpty()) {
             return null;
         }
-        JSONArray rows;
         try {
-            rows = JSONArray.parseArray(body.trim());
+            return JSONArray.parseArray(body.trim());
         } catch (Exception e) {
             log.debug("[分时] 新浪返回非数组 code={}", code);
             return null;
         }
+    }
+
+    /** 新浪：5 分钟 K 线，昨收从日 K 缓存/降级链补齐（单日） */
+    private IntradaySeries fetchFromSina(String code, String preferBeforeDay) {
+        JSONArray rows = fetchSinaRows(code);
         if (rows == null || rows.isEmpty()) {
             return null;
         }
@@ -408,6 +423,56 @@ public class IntradayQuotationService {
         return series;
     }
 
+    /** 新浪：把最近 5 个交易日的 5 分钟 K 线按日期拆成多条分时（升序），首日昨收用日K补 */
+    private List<IntradaySeries> fetchDaysFromSina(String code) {
+        List<IntradaySeries> result = new ArrayList<>();
+        JSONArray rows = fetchSinaRows(code);
+        if (rows == null || rows.isEmpty()) {
+            return result;
+        }
+        Map<String, List<JSONObject>> byDay = new LinkedHashMap<>();
+        for (int i = 0; i < rows.size(); i++) {
+            JSONObject r = rows.getJSONObject(i);
+            if (r == null) {
+                continue;
+            }
+            String day = r.getString("day");
+            if (day == null || day.length() < 16) {
+                continue;
+            }
+            byDay.computeIfAbsent(day.substring(0, 10), k -> new ArrayList<>()).add(r);
+        }
+        List<String> dayKeys = new ArrayList<>(byDay.keySet());
+        java.util.Collections.sort(dayKeys);
+        double prevDayLast = 0;
+        for (String day : dayKeys) {
+            IntradaySeries series = new IntradaySeries();
+            series.setCode(code);
+            series.setDay(day);
+            series.setSource("新浪");
+            double preClose = prevDayLast > 0 ? prevDayLast : prevCloseFromCache(code, day);
+            series.setPreClose(preClose);
+            for (JSONObject r : byDay.get(day)) {
+                try {
+                    double price = r.getDoubleValue("close");
+                    if (price > 0) {
+                        String stamp = r.getString("day");
+                        String time = stamp.substring(11, 16);
+                        double vol = r.getDoubleValue("volume") / 100.0;
+                        series.add(time, price, vol);
+                    }
+                } catch (Exception ignore) {
+                }
+            }
+            series.setAvailable(series.size() > 0);
+            if (series.size() > 0) {
+                prevDayLast = series.latestPrice();
+                result.add(series);
+            }
+        }
+        return result;
+    }
+
     /**
      * 昨收：从本地日 K 缓存（stock_condition）取今天之前最近一个交易日的收盘价。
      * 只查库、不联网，取不到返回 0。
@@ -421,28 +486,42 @@ public class IntradayQuotationService {
         return prevCloseFromCache(code, LocalDate.now().toString());
     }
 
-    /** 取 day 之前最近一个交易日的收盘价（只查本地日 K 缓存） */
+    /** 取 day 之前最近一个交易日的收盘价（先查本地日 K 缓存，缺失走日K降级链补一次） */
     private double prevCloseFromCache(String code, String day) {
         try {
             LocalDate d = LocalDate.parse(day);
-            String from = d.minusDays(20).toString();
+            String from = d.minusDays(40).toString();
             String to = d.minusDays(1).toString();
-            List<StockQuotation> rows = stockConditionMapper.getByStartEndFqt(code, from, to, 0);
-            double close = 0;
-            String maxDay = null;
-            for (StockQuotation q : rows) {
-                if (q.getDay() == null || q.getClose() == null) {
-                    continue;
-                }
-                if (maxDay == null || q.getDay().compareTo(maxDay) > 0) {
-                    maxDay = q.getDay();
-                    close = q.getClose().doubleValue();
-                }
+            double close = latestCloseUntil(stockConditionMapper.getByStartEndFqt(code, from, to, 0));
+            if (close > 0) {
+                return close;
             }
+            // 本地没缓存（例如选股器里第一次查看的股票）：走日K降级链（东财→腾讯→新浪→同花顺）补一次并落库
+            List<StockQuotation> remote = quotationChainService.getKline(code, from, to, 0);
+            close = latestCloseUntil(remote);
             return close > 0 ? close : 0;
         } catch (Exception e) {
+            log.debug("[分时] 昨收补齐失败 code={} day={} {}", code, day, e.getMessage());
             return 0;
         }
+    }
+
+    private static double latestCloseUntil(List<StockQuotation> rows) {
+        if (CollectionUtils.isEmpty(rows)) {
+            return 0;
+        }
+        double close = 0;
+        String maxDay = null;
+        for (StockQuotation q : rows) {
+            if (q.getDay() == null || q.getClose() == null) {
+                continue;
+            }
+            if (maxDay == null || q.getDay().compareTo(maxDay) > 0) {
+                maxDay = q.getDay();
+                close = q.getClose().doubleValue();
+            }
+        }
+        return close > 0 ? close : 0;
     }
 
     /**
