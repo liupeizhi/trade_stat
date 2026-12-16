@@ -458,6 +458,44 @@ function buildIntradayOption(
     return accVol > 0 ? Number((accAmount / accVol).toFixed(3)) : p
   })
 
+  // 昨收线上方 → 红色填充，下方 → 绿色填充（各自以昨收价为面积基线）
+  const aboveFill: Array<number | null> = priceAxis.map((p) => (p != null && p > preClose ? p : null))
+  const belowFill: Array<number | null> = priceAxis.map((p) => (p != null && p < preClose ? p : null))
+  // 穿越昨收的位置补一个基线点，让面积在交叉处自然收尖，不出现竖直断口
+  for (let i = 1; i < priceAxis.length; i++) {
+    const prev = priceAxis[i - 1]
+    const cur = priceAxis[i]
+    if (prev == null || cur == null) continue
+    if (prev < preClose && cur >= preClose) {
+      if (aboveFill[i - 1] == null) aboveFill[i - 1] = preClose
+      if (belowFill[i] == null) belowFill[i] = preClose
+    } else if (prev >= preClose && cur < preClose) {
+      if (belowFill[i - 1] == null) belowFill[i - 1] = preClose
+      if (aboveFill[i] == null) aboveFill[i] = preClose
+    }
+  }
+
+  // 午休/个别缺失分钟（如 13:00）在两个相邻有效点同侧时用线性插值补上，避免填色出现竖条断口
+  for (let i = 1; i < priceAxis.length - 1; i++) {
+    if (priceAxis[i] != null) continue
+    let prev = i - 1
+    while (prev >= 0 && priceAxis[prev] == null && i - prev <= 2) prev--
+    let next = i + 1
+    while (next < priceAxis.length && priceAxis[next] == null && next - i <= 2) next++
+    const pv = prev >= 0 ? priceAxis[prev] : null
+    const nv = next < priceAxis.length ? priceAxis[next] : null
+    if (pv == null || nv == null) continue
+    const v = (pv + nv) / 2
+    if (pv > preClose && nv > preClose) {
+      aboveFill[i] = v
+    } else if (pv < preClose && nv < preClose) {
+      belowFill[i] = v
+    } else {
+      aboveFill[i] = preClose
+      belowFill[i] = preClose
+    }
+  }
+
   const volBars = volAxis.map((v, i) => {
     if (v == null) return null
     // 涨跌色用「相对上一分钟收盘」判断，保证午休前后也连续
@@ -554,21 +592,9 @@ function buildIntradayOption(
         data: priceAxis,
         showSymbol: false,
         connectNulls: true,
+        z: 5,
         lineStyle: { width: 1.4, color: palette.accent },
         itemStyle: { color: palette.accent },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(59,130,246,0.22)' },
-              { offset: 1, color: 'rgba(59,130,246,0.02)' },
-            ],
-          },
-        },
         markLine: {
           symbol: 'none',
           silent: true,
@@ -586,6 +612,30 @@ function buildIntradayOption(
             },
           ],
         },
+      },
+      {
+        name: '昨收上方',
+        type: 'line',
+        data: aboveFill,
+        showSymbol: false,
+        connectNulls: false,
+        silent: true,
+        z: 2,
+        tooltip: { show: false },
+        lineStyle: { width: 0, opacity: 0 },
+        areaStyle: { origin: preClose, color: 'rgba(240,68,56,0.22)' },
+      },
+      {
+        name: '昨收下方',
+        type: 'line',
+        data: belowFill,
+        showSymbol: false,
+        connectNulls: false,
+        silent: true,
+        z: 1,
+        tooltip: { show: false },
+        lineStyle: { width: 0, opacity: 0 },
+        areaStyle: { origin: preClose, color: 'rgba(18,183,106,0.22)' },
       },
       {
         name: '均价',
@@ -665,9 +715,52 @@ function buildFiveDayOption(
 
   const valid = priceArr.filter((p): p is number => typeof p === 'number')
   const tradePrices = marks.map((m) => (m.value as number[])[1])
-  const hi = Math.max(...(valid.length ? valid : [0]), ...tradePrices)
-  const lo = Math.min(...(valid.length ? valid : [0]), ...tradePrices)
+  // 五日线基准：第一天（最早一天）的前收盘价
+  const base = days[0]?.preClose && days[0].preClose > 0 ? days[0].preClose : null
+  const baseCandidates = base != null ? [base] : []
+  const hi = Math.max(...(valid.length ? valid : [0]), ...tradePrices, ...baseCandidates)
+  const lo = Math.min(...(valid.length ? valid : [0]), ...tradePrices, ...baseCandidates)
   const pad = Math.max((hi - lo) * 0.06, hi * 0.01, 0.01)
+
+  // 基准线上方 → 红色填充，下方 → 绿色填充
+  let aboveFill: Array<number | null> = []
+  let belowFill: Array<number | null> = []
+  if (base != null) {
+    aboveFill = priceArr.map((p) => (p != null && p > base ? p : null))
+    belowFill = priceArr.map((p) => (p != null && p < base ? p : null))
+    for (let i = 1; i < priceArr.length; i++) {
+      const prev = priceArr[i - 1]
+      const cur = priceArr[i]
+      if (prev == null || cur == null) continue
+      if (prev < base && cur >= base) {
+        if (aboveFill[i - 1] == null) aboveFill[i - 1] = base
+        if (belowFill[i] == null) belowFill[i] = base
+      } else if (prev >= base && cur < base) {
+        if (belowFill[i - 1] == null) belowFill[i - 1] = base
+        if (aboveFill[i] == null) aboveFill[i] = base
+      }
+    }
+    // 午休/个别缺失分钟在两个相邻有效点同侧时用线性插值补上，避免填色竖条断口
+    for (let i = 1; i < priceArr.length - 1; i++) {
+      if (priceArr[i] != null) continue
+      let prev = i - 1
+      while (prev >= 0 && priceArr[prev] == null && i - prev <= 2) prev--
+      let next = i + 1
+      while (next < priceArr.length && priceArr[next] == null && next - i <= 2) next++
+      const pv = prev >= 0 ? priceArr[prev] : null
+      const nv = next < priceArr.length ? priceArr[next] : null
+      if (pv == null || nv == null) continue
+      const v = (pv + nv) / 2
+      if (pv > base && nv > base) {
+        aboveFill[i] = v
+      } else if (pv < base && nv < base) {
+        belowFill[i] = v
+      } else {
+        aboveFill[i] = base
+        belowFill[i] = base
+      }
+    }
+  }
 
   const volBars = volArr.map((v, i) => {
     if (v == null) return null
@@ -763,21 +856,9 @@ function buildFiveDayOption(
         data: priceArr,
         showSymbol: false,
         connectNulls: true,
+        z: 5,
         lineStyle: { width: 1.2, color: palette.accent },
         itemStyle: { color: palette.accent },
-        areaStyle: {
-          color: {
-            type: 'linear',
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: 'rgba(59,130,246,0.16)' },
-              { offset: 1, color: 'rgba(59,130,246,0.01)' },
-            ],
-          },
-        },
         markLine: {
           symbol: 'none',
           silent: true,
@@ -790,9 +871,51 @@ function buildFiveDayOption(
               label: { show: false },
               lineStyle: { color: palette.axis, opacity: 0.9 },
             })),
+            // 首日昨收基准线
+            ...(base != null
+              ? [
+                  {
+                    yAxis: base,
+                    label: {
+                      formatter: `首日昨收 ${base.toFixed(2)}`,
+                      color: palette.text,
+                      position: 'insideStartTop' as const,
+                    },
+                    lineStyle: { color: palette.text, opacity: 0.75, type: 'dashed' as const, width: 1 },
+                  },
+                ]
+              : []),
           ],
         },
       },
+      ...(base != null
+        ? [
+            {
+              name: '基准上方',
+              type: 'line' as const,
+              data: aboveFill,
+              showSymbol: false,
+              connectNulls: false,
+              silent: true,
+              z: 2,
+              tooltip: { show: false },
+              lineStyle: { width: 0, opacity: 0 },
+              areaStyle: { origin: base, color: 'rgba(240,68,56,0.22)' },
+            },
+            {
+              name: '基准下方',
+              type: 'line' as const,
+              data: belowFill,
+              showSymbol: false,
+              connectNulls: false,
+              silent: true,
+              z: 1,
+              tooltip: { show: false },
+              lineStyle: { width: 0, opacity: 0 },
+              areaStyle: { origin: base, color: 'rgba(18,183,106,0.22)' },
+            },
+          ]
+        : []),
       ...(marks.length
         ? [
             {
