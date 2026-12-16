@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { createBrowserRouter } from 'react-router-dom'
 import { Layout } from '@/components/Layout'
 import { PageLoading } from '@/components/PageLoading'
+import { RouteError } from '@/components/RouteError'
 
 // 页面全部 lazy 加载，避免首屏打包所有页面（echarts / framer-motion 等重库）
 const Dashboard = lazy(() => import('@/pages/analysis/Dashboard'))
@@ -40,6 +41,7 @@ export const router = createBrowserRouter([
   {
     path: '/',
     element: <Layout />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: withSuspense(<Dashboard />) },
       { path: 'analysis/dashboard', element: withSuspense(<Dashboard />) },

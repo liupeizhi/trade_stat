@@ -25,6 +25,23 @@ const queryClient = new QueryClient({
 // 应用用户自定义主题（字号/文字颜色/强调色）
 applyThemeCustom()
 
+// 发版后仍停留在旧页面的标签页，按旧 hash 懒加载已删除的 chunk 会失败（404）：
+// 监听 Vite 的预加载失败事件，自动整页刷新拉取新的 index.html（10 秒内只自动刷新一次，避免死循环）
+const PRELOAD_RELOAD_KEY = 'tf-preload-reload-at'
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const last = Number(sessionStorage.getItem(PRELOAD_RELOAD_KEY) || '0')
+    if (Date.now() - last < 10_000) {
+      return
+    }
+    sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()))
+    event.preventDefault()
+    window.location.reload()
+  } catch {
+    // sessionStorage 不可用时忽略，交给路由错误页处理
+  }
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
