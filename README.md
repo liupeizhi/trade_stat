@@ -166,6 +166,9 @@ docker-compose up -d
 docker-compose ps
 ```
 
+> 数据库初始化说明：`sql/init/trade_memo.sql`（基础库）与 `sql/init/zz_migrations.sql`（增量表/字段汇总，幂等）会在数据库卷首次创建时按文件名顺序自动执行。
+> 升级已有数据卷时需手动补迁移：`./scripts/apply_migrations.sh`
+
 ## 项目结构
 
 ```
