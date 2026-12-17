@@ -8,6 +8,7 @@ import { toast } from '@/components/Toast'
 import { Card } from '@/components/ui'
 import { StockSearch } from '@/components/StockSearch'
 import { StockChartModal } from '@/components/StockChartModal'
+import { StockDetailModal } from '@/components/StockDetailModal'
 
 function fmtAmount(v?: number | null): string {
   if (v == null || !Number.isFinite(v) || v <= 0) return '—'
@@ -27,6 +28,7 @@ export default function Watchlist() {
   const qc = useQueryClient()
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
   const [adding, setAdding] = useState(false)
+  const [detail, setDetail] = useState<{ code: string; name: string } | null>(null)
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['watchlist'],
@@ -131,6 +133,11 @@ export default function Watchlist() {
                         {w.name || lookupName(codeMap, w.code) || w.code}
                       </button>
                       <span className="num ml-1.5 text-[10px] text-muted">{w.code}</span>
+                      {w.everHeld && (
+                        <span className="ml-1.5 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning" title="历史清仓或清仓时自动加入自选">
+                          持有过
+                        </span>
+                      )}
                     </td>
                     <td className={cn('num px-2 py-2 text-right', (w.pct ?? 0) > 0 ? 'text-bull' : (w.pct ?? 0) < 0 ? 'text-bear' : 'text-foreground')}>
                       {w.price != null ? w.price.toFixed(2) : '—'}
@@ -153,6 +160,15 @@ export default function Watchlist() {
                     </td>
                     <td className="px-3 py-2 text-right">
                       <div className="flex items-center justify-end gap-2.5">
+                        {w.everHeld && (
+                          <button
+                            onClick={() => setDetail({ code: w.code, name: w.name || lookupName(codeMap, w.code) || w.code })}
+                            className="text-[11.5px] text-accent hover:underline"
+                            title="查看持有历史"
+                          >
+                            持有历史
+                          </button>
+                        )}
                         <button
                           onClick={() => setChart({ code: w.code, name: w.name ?? undefined })}
                           className="text-[11.5px] text-accent hover:underline"
@@ -188,6 +204,13 @@ export default function Watchlist() {
       {adding && <div className="text-[11px] text-muted">正在加入自选…</div>}
 
       {chart && <StockChartModal code={chart.code} name={chart.name} onClose={() => setChart(null)} />}
+      {detail && (
+        <StockDetailModal
+          code={detail.code}
+          name={detail.name}
+          onClose={() => setDetail(null)}
+        />
+      )}
     </div>
   )
 }

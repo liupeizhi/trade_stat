@@ -609,6 +609,8 @@ export interface DataSourceTestResult {
 export interface WatchlistItem {
   code: string
   name?: string | null
+  /** 是否持有过（历史清仓/清仓自动加入） */
+  everHeld?: boolean
   createdTime?: string | null
   price?: number | null
   pct?: number | null

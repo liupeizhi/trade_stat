@@ -69,6 +69,9 @@ public class PositionServiceImpl implements IPositionService {
     @Autowired
     private StockHistoryPositionMapper historyPositionMapper;
 
+    @Autowired
+    private WatchlistService watchlistService;
+
 
     /** java.util.Date -> LocalDate（按系统时区） */
     private static java.time.LocalDate toLocalDate(Date date) {
@@ -303,6 +306,20 @@ public class PositionServiceImpl implements IPositionService {
             for (int i = 0; i < stockHistoryPositions.size(); i += SAVE_BATCH_SIZE) {
                 stockHistoryPositionMapper.saveBatch(
                         stockHistoryPositions.subList(i, Math.min(stockHistoryPositions.size(), i + SAVE_BATCH_SIZE)));
+            }
+            // 历史清仓（含本次新清仓）自动加入自选并标记「持有过」
+            Set<String> heldCodes = new LinkedHashSet<>();
+            for (StockHistoryPosition h : stockHistoryPositions) {
+                if (h.getCode() != null && !h.getCode().trim().isEmpty()) {
+                    heldCodes.add(h.getCode().trim());
+                }
+            }
+            for (String heldCode : heldCodes) {
+                try {
+                    watchlistService.addHeld(heldCode);
+                } catch (Exception e) {
+                    log.warn("[自选股] 清仓自动加入失败 code={} {}", heldCode, e.getMessage());
+                }
             }
             // 给整轮成交补打 term 标记：增量计算只读得到窗口内的成交，
             // 早几天的买入会漏标，历史清仓页按 term 取点就会缺标记

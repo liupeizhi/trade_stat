@@ -3,7 +3,9 @@ package com.doorway.tradememo.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.domain.StockInfo;
 import com.doorway.tradememo.domain.StockWatchlist;
+import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.mapper.StockWatchlistMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
@@ -12,6 +14,8 @@ import okhttp3.Response;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
+
+import javax.annotation.PostConstruct;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,7 +49,23 @@ public class WatchlistService {
     private StockWatchlistMapper watchlistMapper;
 
     @Autowired
+    private StockInfoMapper stockInfoMapper;
+
+    @Autowired
     private DataSourceService dataSourceService;
+
+    /** 启动时把存量历史清仓股票补入自选并标记「持有过」（幂等） */
+    @PostConstruct
+    public void initHeldWatchlist() {
+        try {
+            int n = syncHeldFromHistory();
+            if (n > 0) {
+                log.info("[自选股] 历史清仓补入自选完成，影响 {} 行", n);
+            }
+        } catch (Exception e) {
+            log.warn("[自选股] 历史清仓补入自选失败（可能尚未执行迁移）: {}", e.getMessage());
+        }
+    }
 
     public Map<String, Object> listWithQuotes() {
         List<StockWatchlist> items = watchlistMapper.list();
@@ -55,6 +75,7 @@ public class WatchlistService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("code", w.getCode());
             m.put("name", w.getName());
+            m.put("everHeld", Boolean.TRUE.equals(w.getEverHeld()));
             m.put("createdTime", w.getCreatedTime());
             Map<String, Object> q = quotes.get(w.getCode());
             if (q != null) {
@@ -78,6 +99,31 @@ public class WatchlistService {
         }
         watchlistMapper.upsert(code.trim(), name == null ? null : name.trim());
         return true;
+    }
+
+    /** 清仓/历史清仓自动加入自选，并标记「持有过」；已存在时保留并补标记 */
+    public void addHeld(String code) {
+        if (code == null || code.trim().isEmpty()) {
+            return;
+        }
+        String c = code.trim();
+        watchlistMapper.upsertHeld(c, resolveName(c));
+    }
+
+    /** 存量历史清仓一次性补入自选（幂等） */
+    public int syncHeldFromHistory() {
+        return watchlistMapper.syncHeldFromHistory();
+    }
+
+    private String resolveName(String code) {
+        try {
+            StockInfo info = stockInfoMapper.getByCode(code);
+            if (info != null && info.getName() != null) {
+                return info.getName();
+            }
+        } catch (Exception ignore) {
+        }
+        return null;
     }
 
     public boolean remove(String code) {

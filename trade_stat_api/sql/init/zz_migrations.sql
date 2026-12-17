@@ -376,6 +376,26 @@ CREATE TABLE IF NOT EXISTS stock_daily_metric (
 CALL ts_add_column('stock_daily_metric', 'total_mv', "DECIMAL(14,2) NULL COMMENT '总市值（亿元）'");
 CALL ts_add_column('stock_daily_metric', 'float_mv', "DECIMAL(14,2) NULL COMMENT '流通市值（亿元）'");
 
+-- ---------------------------------------------------------------------
+-- 20261217 自选股「持有过」标记 + 历史清仓补入
+-- ---------------------------------------------------------------------
+CALL ts_add_column('stock_watchlist', 'ever_held', "TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否持有过（历史清仓/清仓自动加入）'");
+
+INSERT INTO stock_watchlist (code, name, ever_held)
+SELECT h.code, COALESCE(MAX(mu.name), MAX(si.name)), 1
+FROM (SELECT DISTINCT code FROM stock_history_position WHERE code IS NOT NULL AND code <> '') h
+LEFT JOIN stock_info si ON si.code = h.code
+    AND si.market IN ('sh', 'sz') AND si.type IN ('GP-A', 'QDII-ETF', 'ETF', 'GP-A-KCB')
+LEFT JOIN market_stock_universe mu ON mu.code = h.code
+GROUP BY h.code
+ON DUPLICATE KEY UPDATE ever_held = 1, name = COALESCE(VALUES(name), stock_watchlist.name);
+
+-- 历史补入时可能取到同名错配的旧名称，用股票池名称校正「持有过」股票
+UPDATE stock_watchlist w
+JOIN market_stock_universe mu ON mu.code = w.code
+SET w.name = mu.name
+WHERE w.ever_held = 1 AND mu.name IS NOT NULL AND mu.name <> '';
+
 -- 清理辅助存储过程
 DROP PROCEDURE IF EXISTS ts_add_column;
 DROP PROCEDURE IF EXISTS ts_add_index;

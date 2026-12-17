@@ -332,7 +332,7 @@ export default function AiSettings() {
                 className={cn(
                   'rounded-input border px-3 py-2 text-[12px] leading-relaxed',
                   testResult.ok
-                    ? 'border-bull/40 bg-bull/10 text-bull'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
                     : 'border-danger/40 bg-danger/10 text-danger',
                 )}
               >
