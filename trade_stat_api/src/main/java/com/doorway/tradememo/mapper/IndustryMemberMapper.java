@@ -29,6 +29,16 @@ public interface IndustryMemberMapper {
     @Select("select industry_code, industry_name, stock_code, stock_name from industry_member")
     List<IndustryMember> listAll();
 
+    /** 按股票代码批量查所属行业（同花顺二级行业，一只股票一条） */
+    @Select({"<script>",
+            "select industry_code, industry_name, stock_code, stock_name from industry_member",
+            " where stock_code in ",
+            "<foreach item='item' collection='codes' open='(' separator=',' close=')'>",
+            "#{item}",
+            "</foreach>",
+            "</script>"})
+    List<IndustryMember> listByStockCodes(@Param("codes") List<String> codes);
+
     @Select("select max(updated_time) from industry_member")
     java.util.Date lastUpdate();
 

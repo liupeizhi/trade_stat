@@ -3,10 +3,12 @@ package com.doorway.tradememo.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.doorway.tradememo.domain.IndustryMember;
 import com.doorway.tradememo.domain.StockInfo;
 import com.doorway.tradememo.domain.StockWatchlist;
 import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.mapper.StockWatchlistMapper;
+import com.doorway.tradememo.mapper.IndustryMemberMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -15,7 +17,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
-import javax.annotation.PostConstruct;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,30 +53,22 @@ public class WatchlistService {
     private StockInfoMapper stockInfoMapper;
 
     @Autowired
-    private DataSourceService dataSourceService;
+    private IndustryMemberMapper industryMemberMapper;
 
-    /** 启动时把存量历史清仓股票补入自选并标记「持有过」（幂等） */
-    @PostConstruct
-    public void initHeldWatchlist() {
-        try {
-            int n = syncHeldFromHistory();
-            if (n > 0) {
-                log.info("[自选股] 历史清仓补入自选完成，影响 {} 行", n);
-            }
-        } catch (Exception e) {
-            log.warn("[自选股] 历史清仓补入自选失败（可能尚未执行迁移）: {}", e.getMessage());
-        }
-    }
+    @Autowired
+    private DataSourceService dataSourceService;
 
     public Map<String, Object> listWithQuotes() {
         List<StockWatchlist> items = watchlistMapper.list();
         Map<String, Map<String, Object>> quotes = fetchQuotes(items);
+        Map<String, String> industryMap = fetchIndustries(items);
         List<Map<String, Object>> list = new ArrayList<>();
         for (StockWatchlist w : items) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("code", w.getCode());
             m.put("name", w.getName());
             m.put("everHeld", Boolean.TRUE.equals(w.getEverHeld()));
+            m.put("industry", industryMap.get(w.getCode()));
             m.put("createdTime", w.getCreatedTime());
             Map<String, Object> q = quotes.get(w.getCode());
             if (q != null) {
@@ -90,6 +83,30 @@ public class WatchlistService {
         out.put("list", list);
         out.put("time", java.time.LocalDateTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        return out;
+    }
+
+    /** 自选股所属行业（同花顺二级行业） */
+    private Map<String, String> fetchIndustries(List<StockWatchlist> items) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (CollectionUtils.isEmpty(items)) {
+            return out;
+        }
+        List<String> codes = new ArrayList<>();
+        for (StockWatchlist w : items) {
+            if (w.getCode() != null && !codes.contains(w.getCode())) {
+                codes.add(w.getCode());
+            }
+        }
+        try {
+            for (IndustryMember im : industryMemberMapper.listByStockCodes(codes)) {
+                if (im.getStockCode() != null && im.getIndustryName() != null) {
+                    out.putIfAbsent(im.getStockCode(), im.getIndustryName());
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[自选股] 获取行业失败 {}", e.getMessage());
+        }
         return out;
     }
 

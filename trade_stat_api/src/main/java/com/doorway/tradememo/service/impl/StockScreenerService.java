@@ -102,6 +102,10 @@ public class StockScreenerService {
                 rule("gain20Min", 10, "gain20Max", 60, "ma20DevMin", -2, "ma20DevMax", 3,
                         "turnoverMin", 2, "turnoverMax", 15, "amountMin", 2,
                         "excludeSt", true, "excludeBroken", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("breakout_pullback", "放量突破缩量回调",
+                "近15个交易日内出现放量突破：收盘突破前20日最高价、当日涨幅≥3%、成交量≥前5日均量1.8倍；随后1~15日缩量回调：自突破日高点回撤1.5%~15%、收盘未跌破突破日最低价且守住MA20、回调期均量≤突破日成交量65%、最新日量≤突破日80%，成交额≥2亿，排除ST和破位",
+                rule("breakoutPullback", true, "amountMin", 2, "excludeSt", true, "excludeBroken", true,
+                        "sortBy", "amount", "limit", 50)));
         out.add(preset("ma_turn_up", "均线走平拐头", "20日涨幅0%~15%，60日涨幅不超过25%，近5日均量较前5日增长10%~80%，距MA20 0%~8%，MA20刚走平或拐头向上，上涨/下跌量比>1.2，排除ST",
                 rule("gain20Min", 0, "gain20Max", 15, "gain60Max", 25, "vol5ChangeMin", 10, "vol5ChangeMax", 80,
                         "ma20DevMin", 0, "ma20DevMax", 8, "ma20FlatOrTurnUp", true, "upDownVolRatioMin", 1.2,
@@ -377,6 +381,17 @@ public class StockScreenerService {
         } catch (Exception e) {
             log.warn("[选股器] 涨跌量比查询失败 {}", e.getMessage());
         }
+        Map<String, List<Map<String, Object>>> recentBars = new LinkedHashMap<>();
+        try {
+            for (Map<String, Object> r : klineMapper.screenRecentBars(day)) {
+                Object c = r.get("code");
+                if (c != null) {
+                    recentBars.computeIfAbsent(String.valueOf(c), k -> new ArrayList<>()).add(r);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[选股器] 近期K线查询失败 {}", e.getMessage());
+        }
         Map<String, String> industries = new LinkedHashMap<>();
         try {
             for (IndustryMember im : industryMemberMapper.listAll()) {
@@ -469,6 +484,9 @@ public class StockScreenerService {
             }
             f.put("upDownVolRatio", upDownVolRatio);
 
+            // 近期放量突破后缩量回调
+            applyBreakoutPullback(f, recentBars.get(code), ma20);
+
             boolean newHigh = cnt >= 60 && hi60 != null && close >= hi60 - 1e-6;
             boolean newLow = cnt >= 60 && lo60 != null && close <= lo60 + 1e-6;
             boolean maBull = cnt >= 60 && ma5 != null && ma10 != null && ma20 != null && ma60 != null
@@ -511,6 +529,9 @@ public class StockScreenerService {
             if (vol5Change != null && vol5Change >= 10) {
                 tags.add("5日量增");
             }
+            if (Boolean.TRUE.equals(f.get("breakoutPullback"))) {
+                tags.add("突破回调");
+            }
             f.put("tags", tags);
             out.add(f);
         }
@@ -518,6 +539,112 @@ public class StockScreenerService {
         featureAt = System.currentTimeMillis();
         featureCache = out;
         return out;
+    }
+
+    /**
+     * 识别「近期放量突破后缩量回调」形态（bars 按交易日倒序，index 0 为最新日）。
+     *
+     * 突破日（1~15 个交易日前）：收盘 > 前 20 日最高价、涨幅 ≥3%、成交量 ≥ 前 5 日均量 1.8 倍；
+     * 突破后：未再创显著新高，最新收盘较突破日最高价回撤 1.5%~15%，守住突破日最低价与 MA20，
+     * 回调期间均量 ≤ 突破日成交量 65%，最新日成交量 ≤ 突破日 80%。
+     */
+    private static void applyBreakoutPullback(Map<String, Object> f, List<Map<String, Object>> bars, Double ma20) {
+        f.put("breakoutPullback", false);
+        if (bars == null || bars.size() < 22) {
+            return;
+        }
+        int n = bars.size();
+        int maxAgo = Math.min(15, n - 21);
+        for (int b = 1; b <= maxAgo; b++) {
+            Map<String, Object> bb = bars.get(b);
+            Double bClose = num(bb.get("close"));
+            Double bHigh = num(bb.get("high"));
+            Double bLow = num(bb.get("low"));
+            Double bVol = num(bb.get("volume"));
+            Double prevClose = num(bars.get(b + 1).get("close"));
+            if (bClose == null || bClose <= 0 || bHigh == null || bLow == null || bVol == null || bVol <= 0
+                    || prevClose == null || prevClose <= 0) {
+                continue;
+            }
+            double prevHigh = Double.NEGATIVE_INFINITY;
+            boolean valid = true;
+            for (int j = b + 1; j <= b + 20; j++) {
+                Double h = num(bars.get(j).get("high"));
+                if (h == null) {
+                    valid = false;
+                    break;
+                }
+                prevHigh = Math.max(prevHigh, h);
+            }
+            if (!valid) {
+                continue;
+            }
+            double pct = (bClose / prevClose - 1) * 100;
+            double volSum = 0;
+            int volCnt = 0;
+            for (int j = b + 1; j <= b + 5 && j < n; j++) {
+                Double v = num(bars.get(j).get("volume"));
+                if (v != null && v > 0) {
+                    volSum += v;
+                    volCnt++;
+                }
+            }
+            if (volCnt == 0) {
+                continue;
+            }
+            double avgPrevVol = volSum / volCnt;
+            if (avgPrevVol <= 0) {
+                continue;
+            }
+            double volRatio = bVol / avgPrevVol;
+            boolean isBreakout = bClose > prevHigh && pct >= 3.0 && volRatio >= 1.8;
+            if (!isBreakout) {
+                continue;
+            }
+
+            // 以最近一次放量突破日为基准判断后续缩量回调
+            Double lastClose = num(bars.get(0).get("close"));
+            Double lastVol = num(bars.get(0).get("volume"));
+            if (lastClose == null || lastClose <= 0) {
+                return;
+            }
+            double retrace = (lastClose / bHigh - 1) * 100;
+            double fromBreakoutClose = (lastClose / bClose - 1) * 100;
+            double maxAfterHigh = Double.NEGATIVE_INFINITY;
+            double pvSum = 0;
+            int pvCnt = 0;
+            for (int j = 0; j < b; j++) {
+                Map<String, Object> pb = bars.get(j);
+                Double h = num(pb.get("high"));
+                if (h != null) {
+                    maxAfterHigh = Math.max(maxAfterHigh, h);
+                }
+                Double v = num(pb.get("volume"));
+                if (v != null && v > 0) {
+                    pvSum += v;
+                    pvCnt++;
+                }
+            }
+            double pvAvg = pvCnt > 0 ? pvSum / pvCnt : Double.POSITIVE_INFINITY;
+            double shrinkRatio = pvAvg / bVol;
+            double lastVolRatio = lastVol == null ? Double.POSITIVE_INFINITY : lastVol / bVol;
+
+            f.put("breakoutDaysAgo", b);
+            f.put("breakoutPct", round(pct, 2));
+            f.put("breakoutVolRatio", round(volRatio, 2));
+            f.put("breakoutRetrace", round(retrace, 2));
+            f.put("pullbackVolRatio", round(shrinkRatio, 2));
+
+            boolean noNewHigh = maxAfterHigh <= bHigh * 1.01;
+            boolean heldSupport = lastClose >= bLow && (ma20 == null || lastClose >= ma20);
+            boolean pulledBack = retrace <= -1.5 && retrace >= -15
+                    && fromBreakoutClose >= -10 && fromBreakoutClose <= 3;
+            boolean shrunk = shrinkRatio <= 0.65 && lastVolRatio <= 0.8;
+            if (noNewHigh && heldSupport && pulledBack && shrunk) {
+                f.put("breakoutPullback", true);
+            }
+            return;
+        }
     }
 
     private Map<String, Object> toRow(Map<String, Object> f) {
@@ -542,6 +669,12 @@ public class StockScreenerService {
         row.put("vol5Change", f.get("vol5Change"));
         row.put("upDownVolRatio", f.get("upDownVolRatio"));
         row.put("ma20State", f.get("ma20State"));
+        row.put("breakoutDaysAgo", f.get("breakoutDaysAgo"));
+        row.put("breakoutPct", f.get("breakoutPct"));
+        row.put("breakoutVolRatio", f.get("breakoutVolRatio"));
+        row.put("breakoutRetrace", f.get("breakoutRetrace"));
+        row.put("pullbackVolRatio", f.get("pullbackVolRatio"));
+        row.put("breakoutPullback", f.get("breakoutPullback"));
         row.put("tags", f.get("tags"));
         if (f.get("aiReason") != null) {
             row.put("aiReason", f.get("aiReason"));
@@ -629,6 +762,9 @@ public class StockScreenerService {
             return false;
         }
         if (Boolean.TRUE.equals(r.get("ma20FlatOrTurnUp")) && !Boolean.TRUE.equals(f.get("ma20FlatOrTurnUp"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("breakoutPullback")) && !Boolean.TRUE.equals(f.get("breakoutPullback"))) {
             return false;
         }
         return true;
@@ -722,7 +858,7 @@ public class StockScreenerService {
                 }
             } else if ("maBullish".equals(k) || "newHigh60".equals(k) || "newLow60".equals(k)
                     || "excludeSt".equals(k) || "excludeBroken".equals(k) || "excludeNewLow60".equals(k)
-                    || "ma20FlatOrTurnUp".equals(k)) {
+                    || "ma20FlatOrTurnUp".equals(k) || "breakoutPullback".equals(k)) {
                 out.put(k, Boolean.TRUE.equals(v) || "true".equalsIgnoreCase(String.valueOf(v)));
             } else if ("industry".equals(k) || "concept".equals(k) || "sortBy".equals(k)) {
                 if (v != null && !String.valueOf(v).trim().isEmpty()) {
@@ -804,6 +940,9 @@ public class StockScreenerService {
         if (Boolean.TRUE.equals(r.get("ma20FlatOrTurnUp"))) {
             out.add("MA20 刚走平或拐头向上");
         }
+        if (Boolean.TRUE.equals(r.get("breakoutPullback"))) {
+            out.add("近期放量突破后缩量回调（守MA20）");
+        }
         if (r.get("industry") != null) {
             out.add("行业含「" + r.get("industry") + "」");
         }
@@ -874,7 +1013,8 @@ public class StockScreenerService {
                     + "- vol5ChangeMin/vol5ChangeMax 近5日均量较前5日变化(%)；upDownVolRatioMin/upDownVolRatioMax 上涨日/下跌日成交量比。\n"
                     + "布尔字段：maBullish（均线多头 MA5>MA10>MA20>MA60）、newHigh60（创60日新高）、newLow60（创60日新低）、\n"
                     + "excludeSt（排除ST，默认 true）、excludeBroken（排除同时跌破MA20与MA60的破位股）、excludeNewLow60、"
-                    + "ma20FlatOrTurnUp（MA20 刚走平或刚拐头向上）。\n"
+                    + "ma20FlatOrTurnUp（MA20 刚走平或刚拐头向上）、"
+                    + "breakoutPullback（近期放量突破20日高点后缩量回调，守住MA20）。\n"
                     + "数组字段：aboveMa（如 [\"ma5\",\"ma20\",\"ma60\"]，收盘站上这些均线）、belowMa。\n"
                     + "字符串字段：industry（所属行业包含，如 \"银行\"）、concept（所属概念包含，如 \"人工智能\"）、"
                     + "sortBy（amount/pct/turnoverRate/volRatio/totalMv/gain20/ma20Dev，默认 amount）、sortDesc（默认 true）。\n"

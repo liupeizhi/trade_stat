@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download } from 'lucide-react'
+import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download, Star } from 'lucide-react'
 import { api, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
@@ -133,6 +133,7 @@ export default function AiAnalysis() {
   const [confirm, setConfirm] = useState<AnalysisReport | null>(null)
   const [viewing, setViewing] = useState<AnalysisReport | null>(null)
   const [downloading, setDownloading] = useState<null | 'html' | 'doc'>(null)
+  const [watchBusy, setWatchBusy] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -175,6 +176,33 @@ export default function AiAnalysis() {
   }, [task?.content])
 
   const name = symbol ? lookupName(codeMap, symbol) : ''
+
+  const watchQuery = useQuery({
+    queryKey: ['watch-status', symbol],
+    queryFn: () => api.watchStatus(symbol),
+    enabled: !!symbol,
+    staleTime: 30_000,
+  })
+  const watched = !!watchQuery.data
+  const toggleWatch = async () => {
+    if (!symbol) return
+    setWatchBusy(true)
+    try {
+      if (watched) {
+        await api.removeWatch(symbol)
+        toast('已移出自选', 'success')
+      } else {
+        await api.addWatch(symbol, name || undefined)
+        toast('已加入自选', 'success')
+      }
+      qc.invalidateQueries({ queryKey: ['watch-status', symbol] })
+      qc.invalidateQueries({ queryKey: ['watchlist'] })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '操作失败', 'error')
+    } finally {
+      setWatchBusy(false)
+    }
+  }
 
   const startAnalyze = async (force = false) => {
     if (!symbol) return
@@ -372,6 +400,20 @@ export default function AiAnalysis() {
                 <span className="text-sm font-medium">{name || symbol}</span>
                 <span className="num text-[11.5px] text-muted">{symbol}</span>
                 <span className="num text-[15px] font-semibold text-foreground">{close?.toFixed(2) ?? '—'}</span>
+                <button
+                  onClick={toggleWatch}
+                  disabled={watchBusy}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1 rounded-btn border px-2 text-[11.5px] transition-colors disabled:opacity-50',
+                    watched
+                      ? 'border-warning/40 bg-warning/10 text-warning'
+                      : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+                  )}
+                  title={watched ? '点击移出自选' : '加入自选'}
+                >
+                  <Star size={12} className={watched ? 'fill-warning' : ''} />
+                  {watched ? '已自选' : '加自选'}
+                </button>
               </div>
             </div>
 
@@ -787,6 +829,7 @@ function RiskStrip({ risk }: { risk: AnalysisRisk }) {
       <span className="text-muted">
         半年涨跌 <span className={cn('num font-medium', (risk.halfYearChangePct ?? 0) > 0 ? 'text-bull' : (risk.halfYearChangePct ?? 0) < 0 ? 'text-bear' : 'text-foreground')}>{fmt(risk.halfYearChangePct)}</span>
         · 最大回撤 <span className="num text-bear">{fmt(risk.maxDrawdownPct)}</span>
+        · 平均振幅 <span className="num font-medium text-foreground">{risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}</span>
       </span>
       <span className="text-muted">
         市值{' '}

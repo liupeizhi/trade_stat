@@ -156,7 +156,7 @@ export function ReportVisuals({ code, levels, risk, sentiment }: ReportVisualsPr
                 <RiskKpi
                   label="±5% 波动次数"
                   value={`${risk.bigMoveDays ?? 0} 次`}
-                  sub={`涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}`}
+                  sub={`涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0} · 均振幅 ${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}`}
                 />
                 <RiskKpi
                   label="总市值"

@@ -161,7 +161,7 @@ function riskStripHtml(risk?: AnalysisRisk | null): string {
   const cap = risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`
   const parts = [
     `半年 ±5% 波动 <b>${risk.bigMoveDays ?? 0}</b> 次（涨 <span class="up">${risk.bigUpDays ?? 0}</span> / 跌 <span class="down">${risk.bigDownDays ?? 0}</span>）`,
-    `半年涨跌 <span class="${toneClass(risk.halfYearChangePct)}">${fmtPct(risk.halfYearChangePct)}</span> · 最大回撤 <span class="down">${fmtPct(risk.maxDrawdownPct)}</span>`,
+    `半年涨跌 <span class="${toneClass(risk.halfYearChangePct)}">${fmtPct(risk.halfYearChangePct)}</span> · 最大回撤 <span class="down">${fmtPct(risk.maxDrawdownPct)}</span> · 平均振幅 <b>${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}</b>`,
     `市值 ${cap}${risk.capClass ? ` · ${risk.capClass}` : ''}`,
     `<span class="${risk.broken ? 'tag-down' : 'tag-up'}">${risk.broken ? '已破位' : '未破位'}</span>`,
     `<span class="${(risk.negativeCount ?? 0) > 0 ? 'tag-warn' : 'tag-up'}">利空命中 ${risk.negativeCount ?? 0} 条</span>`,
@@ -189,7 +189,7 @@ function riskKpiCardHtml(risk?: AnalysisRisk | null): string {
     {
       label: '±5% 波动次数',
       value: `${risk.bigMoveDays ?? 0} 次`,
-      sub: `涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}`,
+      sub: `涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0} · 均振幅 ${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}`,
     },
     {
       label: '总市值',
@@ -759,7 +759,7 @@ function riskStripPlain(risk?: AnalysisRisk | null): string {
   const cap = risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`
   return `排雷数据：半年 ±5% 波动 ${risk.bigMoveDays ?? 0} 次（涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}）｜半年涨跌 ${fmtPct(
     risk.halfYearChangePct,
-  )}｜最大回撤 ${fmtPct(risk.maxDrawdownPct)}｜市值 ${cap}${risk.capClass ? ` ${risk.capClass}` : ''}｜${
+  )}｜最大回撤 ${fmtPct(risk.maxDrawdownPct)}｜平均振幅 ${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}｜市值 ${cap}${risk.capClass ? ` ${risk.capClass}` : ''}｜${
     risk.broken ? '已破位' : '未破位'
   }｜利空命中 ${risk.negativeCount ?? 0} 条｜半年涨停约 ${risk.limitUpDays ?? 0} 天`
 }
@@ -792,7 +792,7 @@ function kpiDocxTable(risk: AnalysisRisk): string {
   const cells: Array<{ label: string; value: string; color?: string; sub?: string }> = [
     { label: '半年涨跌', value: fmtPct(risk.halfYearChangePct), color: risk.halfYearChangePct && risk.halfYearChangePct > 0 ? 'D92D20' : risk.halfYearChangePct && risk.halfYearChangePct < 0 ? '0E9F6E' : '111827' },
     { label: '最大回撤', value: fmtPct(risk.maxDrawdownPct), color: '0E9F6E' },
-    { label: '±5% 波动次数', value: `${risk.bigMoveDays ?? 0} 次`, sub: `涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}` },
+    { label: '±5% 波动次数', value: `${risk.bigMoveDays ?? 0} 次`, sub: `涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0} · 均振幅 ${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}` },
     { label: '总市值', value: risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`, sub: risk.capClass ?? undefined, color: risk.microCap ? 'D97706' : '111827' },
     { label: '价格破位', value: risk.broken ? '已破位' : '未破位', color: risk.broken ? '0E9F6E' : 'D92D20', sub: risk.breakSignals?.length ? `${risk.breakSignals.length} 项信号` : '无破位信号' },
     { label: '利空命中', value: `${risk.negativeCount ?? 0} 条`, color: (risk.negativeCount ?? 0) > 0 ? 'D97706' : 'D92D20', sub: `±5% 涨停约 ${risk.limitUpDays ?? 0} 天` },

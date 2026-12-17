@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, RefreshCw, Sparkles, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronsUpDown, Loader2, RefreshCw, Sparkles, Star, Trash2 } from 'lucide-react'
 import { api, type WatchlistItem } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
@@ -22,6 +22,9 @@ function fmtPct(v?: number | null): string {
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
 }
 
+type SortKey = 'name' | 'price' | 'pct' | 'amount' | 'turnoverRate' | 'volRatio' | 'floatCap'
+type SortState = { key: SortKey; order: 'asc' | 'desc' }
+
 /** 自选股：列表 + 实时行情，可加自选/删自选/看 K 线/新标签打开 AI 分析 */
 export default function Watchlist() {
   const codeMap = useCodeMap()
@@ -29,6 +32,7 @@ export default function Watchlist() {
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
   const [adding, setAdding] = useState(false)
   const [detail, setDetail] = useState<{ code: string; name: string } | null>(null)
+  const [sort, setSort] = useState<SortState | null>(null)
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['watchlist'],
@@ -38,6 +42,53 @@ export default function Watchlist() {
   })
 
   const rows = data?.list ?? []
+  const [tab, setTab] = useState('全部')
+
+  const industries = useMemo(() => {
+    const counts = new Map<string, number>()
+    rows.forEach((r) => {
+      const ind = r.industry?.trim()
+      if (ind) counts.set(ind, (counts.get(ind) ?? 0) + 1)
+    })
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+  }, [rows])
+
+  const activeTab = tab === '全部' || industries.some(([name]) => name === tab) ? tab : '全部'
+  const visibleRows = useMemo(
+    () => (activeTab === '全部' ? rows : rows.filter((r) => (r.industry?.trim() ?? '') === activeTab)),
+    [rows, activeTab],
+  )
+
+  const sortedRows = useMemo(() => {
+    if (!sort) return visibleRows
+    const dir = sort.order === 'asc' ? 1 : -1
+    return [...rows].sort((a, b) => {
+      let av: number | string | null | undefined
+      let bv: number | string | null | undefined
+      if (sort.key === 'name') {
+        av = a.name || lookupName(codeMap, a.code) || a.code
+        bv = b.name || lookupName(codeMap, b.code) || b.code
+      } else {
+        av = a[sort.key]
+        bv = b[sort.key]
+      }
+      const aEmpty = av == null || (typeof av === 'number' && !Number.isFinite(av))
+      const bEmpty = bv == null || (typeof bv === 'number' && !Number.isFinite(bv))
+      if (aEmpty && bEmpty) return 0
+      if (aEmpty) return 1
+      if (bEmpty) return -1
+      if (typeof av === 'string' && typeof bv === 'string') return av.localeCompare(bv, 'zh-CN') * dir
+      return ((av as number) - (bv as number)) * dir
+    })
+  }, [visibleRows, sort, codeMap])
+
+  const toggleSort = (key: SortKey) => {
+    setSort((prev) =>
+      prev?.key === key
+        ? { key, order: prev.order === 'desc' ? 'asc' : 'desc' }
+        : { key, order: 'desc' },
+    )
+  }
 
   const addStock = async (code: string) => {
     if (!code) return
@@ -73,7 +124,7 @@ export default function Watchlist() {
             <Star size={18} className="text-warning" /> 自选股
           </h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            共 <span className="num text-secondary">{rows.length}</span> 只
+            共 <span className="num text-secondary">{visibleRows.length}</span> 只
             {data?.time && <span className="ml-2">· 行情 {data.time}</span>}
             <span className="ml-2">· 每 20 秒刷新</span>
           </div>
@@ -95,6 +146,40 @@ export default function Watchlist() {
         </button>
       </div>
 
+      {!isLoading && rows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTab('全部')}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-btn border px-2.5 py-1 text-[12px] transition-colors',
+              activeTab === '全部'
+                ? 'border-accent/40 bg-accent/15 text-accent'
+                : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+            )}
+          >
+            全部
+            <span className="num text-[10.5px] opacity-70">{rows.length}</span>
+          </button>
+          {industries.map(([name, count]) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => setTab(name)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-btn border px-2.5 py-1 text-[12px] transition-colors',
+                activeTab === name
+                  ? 'border-accent/40 bg-accent/15 text-accent'
+                  : 'border-border text-secondary hover:bg-elevated hover:text-foreground',
+              )}
+            >
+              {name}
+              <span className="num text-[10.5px] opacity-70">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <Card className="p-0">
         {isLoading ? (
           <div className="flex h-64 items-center justify-center text-sm text-muted">
@@ -111,19 +196,19 @@ export default function Watchlist() {
             <table className="w-full text-[11.5px]">
               <thead className="bg-surface">
                 <tr className="text-[10.5px] text-muted">
-                  <th className="px-3 py-2 text-left font-normal">股票</th>
-                  <th className="px-2 py-2 text-right font-normal">现价</th>
-                  <th className="px-2 py-2 text-right font-normal">涨跌幅</th>
-                  <th className="px-2 py-2 text-right font-normal">成交额</th>
-                  <th className="px-2 py-2 text-right font-normal">换手率</th>
-                  <th className="px-2 py-2 text-right font-normal">量比</th>
+                  <SortableTh label="股票" sortKey="name" sort={sort} onSort={toggleSort} align="left" />
+                  <SortableTh label="现价" sortKey="price" sort={sort} onSort={toggleSort} />
+                  <SortableTh label="涨跌幅" sortKey="pct" sort={sort} onSort={toggleSort} />
+                  <SortableTh label="成交额" sortKey="amount" sort={sort} onSort={toggleSort} />
+                  <SortableTh label="换手率" sortKey="turnoverRate" sort={sort} onSort={toggleSort} />
+                  <SortableTh label="量比" sortKey="volRatio" sort={sort} onSort={toggleSort} />
                   <th className="px-2 py-2 text-right font-normal">今日区间</th>
-                  <th className="px-3 py-2 text-right font-normal">流通市值</th>
+                  <SortableTh label="流通市值" sortKey="floatCap" sort={sort} onSort={toggleSort} />
                   <th className="px-3 py-2 text-right font-normal">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((w: WatchlistItem) => (
+                {sortedRows.map((w: WatchlistItem) => (
                   <tr key={w.code} className="border-t border-border/40 hover:bg-elevated/20">
                     <td className="px-3 py-2">
                       <button
@@ -212,5 +297,42 @@ export default function Watchlist() {
         />
       )}
     </div>
+  )
+}
+
+function SortableTh({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  align = 'right',
+}: {
+  label: string
+  sortKey: SortKey
+  sort: SortState | null
+  onSort: (key: SortKey) => void
+  align?: 'left' | 'right'
+}) {
+  const active = sort?.key === sortKey
+  return (
+    <th className={cn('px-2 py-2 font-normal', align === 'left' ? 'text-left' : 'text-right', align === 'left' && 'pl-3')}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          'inline-flex items-center gap-0.5 transition-colors hover:text-foreground',
+          active ? 'text-foreground' : 'text-muted',
+          align === 'left' ? 'flex-row' : 'flex-row-reverse',
+        )}
+        title="点击排序"
+      >
+        {label}
+        {active ? (
+          sort?.order === 'desc' ? <ArrowDown size={10} /> : <ArrowUp size={10} />
+        ) : (
+          <ChevronsUpDown size={10} className="opacity-40" />
+        )}
+      </button>
+    </th>
   )
 }

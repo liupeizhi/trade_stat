@@ -560,6 +560,12 @@ export interface ScreenerRow {
   vol5Change?: number | null
   upDownVolRatio?: number | null
   ma20State?: string | null
+  breakoutPullback?: boolean
+  breakoutDaysAgo?: number | null
+  breakoutPct?: number | null
+  breakoutVolRatio?: number | null
+  breakoutRetrace?: number | null
+  pullbackVolRatio?: number | null
   newHigh60?: boolean
   broken?: boolean
   industry?: string | null
@@ -611,6 +617,8 @@ export interface WatchlistItem {
   name?: string | null
   /** 是否持有过（历史清仓/清仓自动加入） */
   everHeld?: boolean
+  /** 所属行业（同花顺二级行业） */
+  industry?: string | null
   createdTime?: string | null
   price?: number | null
   pct?: number | null
@@ -833,6 +841,7 @@ export interface AnalysisRisk {
   bigDownDays?: number
   maxUpPct?: number | null
   maxDownPct?: number | null
+  avgAmplitude?: number | null
   maxDrawdownPct?: number | null
   drawdownFromHighPct?: number | null
   reboundFromLowPct?: number | null

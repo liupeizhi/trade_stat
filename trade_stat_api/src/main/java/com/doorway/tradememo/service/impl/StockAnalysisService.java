@@ -57,6 +57,12 @@ public class StockAnalysisService {
     private static final int KLINE_WINDOW = 90;
     /** 排雷统计窗口（约半年交易日） */
     private static final int RISK_WINDOW = 125;
+    /** 公告/新闻里的重大资本运作（重组/收购/并购等）关键词 */
+    private static final String[] MAJOR_EVENT_KEYWORDS = {
+            "重大资产重组", "资产重组", "重组", "收购", "并购", "兼并", "吸收合并", "换股合并",
+            "资产注入", "借壳", "要约收购", "控制权变更", "权益变动", "重大资产购买", "重大资产出售"
+    };
+
     /** 公告/新闻标题里的利空关键词 */
     private static final String[] NEGATIVE_KEYWORDS = {
             "减持", "质押", "立案", "调查", "处罚", "罚款", "警示", "监管", "问询", "违规",
@@ -383,8 +389,22 @@ public class StockAnalysisService {
         int curConsecutive = 0;
         double maxUp = 0;
         double maxDown = 0;
+        double amplitudeSum = 0;
+        int amplitudeCnt = 0;
         for (int i = 0; i < n; i++) {
             double p = pct[i];
+            double prevCloseForAmp = 0;
+            if (bars.get(i).getLastClose() != null && bars.get(i).getLastClose().doubleValue() > 0) {
+                prevCloseForAmp = bars.get(i).getLastClose().doubleValue();
+            } else if (i > 0 && close[i - 1] > 0) {
+                prevCloseForAmp = close[i - 1];
+            } else if (close[i] > 0) {
+                prevCloseForAmp = close[i];
+            }
+            if (prevCloseForAmp > 0 && high[i] >= low[i]) {
+                amplitudeSum += (high[i] - low[i]) / prevCloseForAmp * 100;
+                amplitudeCnt++;
+            }
             if (p > 5) {
                 bigUp++;
             }
@@ -416,6 +436,7 @@ public class StockAnalysisService {
         out.put("bigDownDays", bigDown);
         out.put("maxUpPct", round2(maxUp));
         out.put("maxDownPct", round2(maxDown));
+        out.put("avgAmplitude", amplitudeCnt > 0 ? round2(amplitudeSum / amplitudeCnt) : null);
         out.put("limitUpDays", limitUpDays);
         out.put("limitDownDays", limitDownDays);
         out.put("maxConsecutiveLimitUp", maxConsecutiveLimit);
@@ -556,6 +577,41 @@ public class StockAnalysisService {
         out.put("negativeAnnouncements", negAnn);
         out.put("negativeNews", negNews);
         out.put("negativeCount", negAnn.size() + negNews.size());
+
+        // 公告 / 新闻中的重大资产重组、收购、并购等资本运作线索
+        List<String> majorAnn = new ArrayList<>();
+        List<String> majorNews = new ArrayList<>();
+        if (anns instanceof List) {
+            for (Object o : (List<?>) anns) {
+                if (!(o instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> m = (Map<String, Object>) o;
+                String title = str(m.get("title"));
+                if (title != null && containsMajorEvent(title)) {
+                    String date = str(m.get("date"));
+                    majorAnn.add((date == null ? "" : date + " ") + title);
+                }
+            }
+        }
+        if (news instanceof List) {
+            for (Object o : (List<?>) news) {
+                if (!(o instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> m = (Map<String, Object>) o;
+                String title = str(m.get("title"));
+                String content = str(m.get("content"));
+                String text = (title == null ? "" : title) + (content == null ? "" : content);
+                if (containsMajorEvent(text)) {
+                    String date = str(m.get("date"));
+                    majorNews.add((date == null ? "" : date + " ") + (title == null ? "" : title));
+                }
+            }
+        }
+        out.put("majorEventAnnouncements", majorAnn);
+        out.put("majorEventNews", majorNews);
+        out.put("majorEventCount", majorAnn.size() + majorNews.size());
         return out;
     }
 
@@ -585,6 +641,18 @@ public class StockAnalysisService {
     private static boolean containsNegative(String title) {
         for (String k : NEGATIVE_KEYWORDS) {
             if (title.contains(k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsMajorEvent(String text) {
+        if (text == null) {
+            return false;
+        }
+        for (String k : MAJOR_EVENT_KEYWORDS) {
+            if (text.contains(k)) {
                 return true;
             }
         }
@@ -621,6 +689,7 @@ public class StockAnalysisService {
         sb.append("统计区间：").append(risk.get("startDate")).append(" ~ ").append(risk.get("endDate"))
                 .append("（").append(risk.get("windowDays")).append(" 个交易日）\n");
         sb.append("- 半年涨跌幅：").append(fmtPctOrDash(risk.get("halfYearChangePct")))
+                .append("；平均日振幅 ").append(fmtPctOrDash(risk.get("avgAmplitude")))
                 .append("；最大单日涨 ").append(fmtPctOrDash(risk.get("maxUpPct")))
                 .append(" / 跌 ").append(fmtPctOrDash(risk.get("maxDownPct")))
                 .append("；最大回撤 ").append(fmtPctOrDash(risk.get("maxDrawdownPct")))
@@ -669,6 +738,25 @@ public class StockAnalysisService {
             }
         } else {
             sb.append("- 新闻标题利空关键词命中：0 条\n");
+        }
+        Object majorAnn = risk.get("majorEventAnnouncements");
+        Object majorNews = risk.get("majorEventNews");
+        int majorCount = (majorAnn instanceof List ? ((List<?>) majorAnn).size() : 0)
+                + (majorNews instanceof List ? ((List<?>) majorNews).size() : 0);
+        if (majorCount > 0) {
+            sb.append("- 重大资产重组/收购/并购等资本运作线索命中 ").append(majorCount).append(" 条：\n");
+            if (majorAnn instanceof List) {
+                for (Object o : (List<?>) majorAnn) {
+                    sb.append("  - [公告] ").append(o).append('\n');
+                }
+            }
+            if (majorNews instanceof List) {
+                for (Object o : (List<?>) majorNews) {
+                    sb.append("  - [新闻] ").append(o).append('\n');
+                }
+            }
+        } else {
+            sb.append("- 重大资产重组/收购/并购等资本运作线索命中：0 条（仅基于提供的公告/新闻标题，不代表公司一定不存在相关事项）\n");
         }
         sb.append("\n");
         return sb.toString();
@@ -980,12 +1068,12 @@ public class StockAnalysisService {
                     + "### 1. 技术面\n结合趋势、均线排列、量价配合、关键支撑压力位，说明当前技术状态。\n"
                     + "### 2. 基本面\n基于提供的行业、概念板块、市值与估值（PE/PB/ROE）数据说明公司所处行业与估值状态；数据缺失时明确说明，不得编造。\n"
                     + "### 3. 财务面\n用 Markdown 表格列出提供的最近 4 个报告期财务指标（表头：报告期 | 营收(亿) | 营收同比 | 归母净利(亿) | 净利同比 | 毛利率 | 净利率 | ROE | 资产负债率），表格下方用 2~3 句加粗结论分析盈利质量与成长性；没有财务数据就写「暂无财务数据」。\n"
-                    + "### 4. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
+                    + "### 4. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；必须专门检查并明确回答「是否存在重大资产重组、收购、并购、资产注入、借壳、控制权变更等类似消息」：命中则列出相关标题并说明事项类型与进展（仅以标题内容为限），未命中则写「提供的公告与新闻中未发现重大资产重组或收购等类似消息」；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
                     + "### 5. 股东人数（筹码结构）\n基于提供的近 10 期股东户数、环比变化、户均持股与户均持股市值，判断筹码是趋于集中还是分散，说明变化幅度与同期股价表现；引用具体期数、户数与环比百分比，没有数据就写「暂无股东人数数据」。\n"
                     + "### 6. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n"
                     + "### 7. 排雷分析\n"
                     + "用 Markdown 表格逐项回答（表头：排雷项 | 关键数据 | 判断），行依次为：\n"
-                    + "- 价格波动：最近半年（N 个交易日）单日涨跌超过 ±5% 的次数（上涨 X 次 / 下跌 Y 次 / 合计）、最大单日涨跌、最大回撤、距半年高点回撤。\n"
+                    + "- 价格波动：最近半年（N 个交易日）平均日振幅（(最高价-最低价)/昨收 的均值，X%）、单日涨跌超过 ±5% 的次数（上涨 X 次 / 下跌 Y 次 / 合计）、最大单日涨跌、最大回撤、距半年高点回撤。\n"
                     + "- 消息与公告利空：逐条引用给定公告/新闻标题，判断是否存在利空（减持、质押、立案、处罚、预亏、解禁、诉讼、退市风险等）；没有命中就写「未发现明显利空」，并注明仅基于提供的标题。\n"
                     + "- 市值属性：总市值/流通市值与分层（微盘股 <30 亿 / 小盘 30~100 亿 / 中盘 100~500 亿 / 大盘 ≥500 亿）。\n"
                     + "- 题材炒作：结合概念板块、近期涨幅、涨停次数、换手率，判断是否有消息/题材驱动炒作、高位放量或量价背离。\n"
