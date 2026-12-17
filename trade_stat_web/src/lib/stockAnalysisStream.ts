@@ -1,4 +1,4 @@
-import type { AnalysisReport, AnalysisRisk, AnalysisSentiment } from '@/lib/api'
+import type { AnalysisIndustryChain, AnalysisReport, AnalysisRisk, AnalysisSentiment } from '@/lib/api'
 
 /**
  * AI 个股分析流式客户端（NDJSON）。
@@ -26,6 +26,7 @@ export type AnalyzeEvent =
       levels: unknown
       risk?: AnalysisRisk
       sentiment?: AnalysisSentiment
+      industryChain?: AnalysisIndustryChain
       sources?: AnalysisSources
     }
   | { type: 'delta'; content: string }

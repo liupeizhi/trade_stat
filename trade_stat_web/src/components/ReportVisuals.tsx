@@ -1,7 +1,13 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { BarChart3, MessageSquare, ShieldAlert, TrendingUp } from 'lucide-react'
-import { api, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
+import { BarChart3, Layers, MessageSquare, ShieldAlert, TrendingUp } from 'lucide-react'
+import {
+  api,
+  type AnalysisIndustryChain,
+  type AnalysisRisk,
+  type AnalysisSentiment,
+  type PriceLevel,
+} from '@/lib/api'
 import { EChart } from '@/components/EChart'
 import { useChartTheme } from '@/lib/colors'
 import { cn } from '@/lib/cn'
@@ -13,11 +19,18 @@ export interface ReportVisualsProps {
   levels?: Record<string, PriceLevel[]> | null
   risk?: AnalysisRisk | null
   sentiment?: AnalysisSentiment | null
+  /** 产业链与行业地位（行业排名 / 市占率样本 / 同行对比） */
+  industryChain?: AnalysisIndustryChain | null
 }
 
 function fmtPct(v?: number | null): string {
   if (v == null || !Number.isFinite(v)) return '—'
   return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`
+}
+
+function fmtNum(v?: number | null, digits = 2): string {
+  if (v == null || !Number.isFinite(Number(v))) return '—'
+  return Number(v).toFixed(digits)
 }
 
 function tone(v?: number | null): string {
@@ -53,7 +66,7 @@ function ChartCard({
 /**
  * AI 报告顶部可视化：近半年走势 + 关键价位、舆情多空环形图、排雷概览 KPI、财务趋势。
  */
-export function ReportVisuals({ code, levels, risk, sentiment }: ReportVisualsProps) {
+export function ReportVisuals({ code, levels, risk, sentiment, industryChain }: ReportVisualsProps) {
   const palette = useChartTheme()
 
   const levelsQuery = useQuery({
@@ -74,6 +87,7 @@ export function ReportVisuals({ code, levels, risk, sentiment }: ReportVisualsPr
   const hasFin = financials.length > 0
   const hasSent = !!sentiment && (sentiment.total ?? 0) > 0
   const hasRisk = !!risk && (risk.windowDays ?? 0) > 0
+  const hasChain = !!industryChain?.available && !!industryChain.industry
 
   const priceOption = useMemo(
     () => buildPriceOption(levelsQuery.data, levels, palette),
@@ -88,12 +102,13 @@ export function ReportVisuals({ code, levels, risk, sentiment }: ReportVisualsPr
     [financials, palette],
   )
 
-  if (!hasPrice && !hasFin && !hasSent && !hasRisk) {
+  if (!hasPrice && !hasFin && !hasSent && !hasRisk && !hasChain) {
     return null
   }
 
   return (
     <div className="mb-5 space-y-3">
+      {hasChain && industryChain && <IndustryChainCard chain={industryChain} />}
       {(hasPrice || hasSent) && (
         <div className="grid gap-3 lg:grid-cols-3">
           {hasPrice && (
@@ -211,6 +226,113 @@ function RiskKpi({
       <div className="text-[9.5px] text-muted">{label}</div>
       <div className={cn('num mt-0.5 text-[13px] font-semibold leading-none', valueTone ?? 'text-foreground')}>{value}</div>
       {sub && <div className="mt-0.5 truncate text-[9px] text-muted">{sub}</div>}
+    </div>
+  )
+}
+
+/** 产业链与行业地位模块：行业归属 / 市值排名与占比 / 营收市占率（样本口径）/ 同行对比表 */
+function IndustryChainCard({ chain }: { chain: AnalysisIndustryChain }) {
+  const industry = chain.industry
+  const val = chain.valuation
+  const rev = chain.revenue
+  const peers = chain.peers ?? []
+  return (
+    <div className="rounded-input border border-border/60 bg-base/20 p-2.5">
+      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+        <Layers size={13} className="text-accent" />
+        <span className="text-[11.5px] font-medium text-secondary">产业链与行业地位</span>
+        <span className="ml-auto truncate text-[10px] text-muted">
+          {industry?.name}
+          {chain.dataDay ? ` · 数据日 ${chain.dataDay}` : ''}
+          {' · 市占率为样本口径估算'}
+        </span>
+      </div>
+
+      <div className="mb-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        <RiskKpi
+          label="所属行业（同花顺二级）"
+          value={industry?.name ?? '—'}
+          sub={`同行业 ${industry?.peerCount ?? 0} 家`}
+        />
+        <RiskKpi
+          label="行业市值排名"
+          value={
+            val?.rankInIndustry != null ? `${val.rankInIndustry}/${val.rankedCount ?? '—'}` : '—'
+          }
+          sub={`总市值 ${fmtNum(val?.totalMv)} 亿`}
+        />
+        <RiskKpi
+          label="市值占行业"
+          value={val?.sharePct != null ? `${fmtNum(val.sharePct)}%` : '—'}
+          sub={`行业合计 ${fmtNum(val?.industryTotalMv)} 亿`}
+        />
+        <RiskKpi
+          label="营收市占率（样本）"
+          value={rev?.sharePct != null ? `${fmtNum(rev.sharePct)}%` : '—'}
+          sub={
+            rev?.sampleCount
+              ? `${rev.period ?? '最新期'} · 样本 ${rev.sampleCount} 家${
+                  rev.rankInSample != null ? ` · 第 ${rev.rankInSample} 名` : ''
+                }`
+              : '同行业营收数据不足'
+          }
+        />
+      </div>
+
+      {peers.length > 0 && (
+        <div className="overflow-x-auto rounded-input border border-border/50">
+          <table className="w-full border-collapse text-[10.5px]">
+            <thead>
+              <tr className="bg-elevated/40 text-left text-muted">
+                <th className="px-2 py-1 font-normal">公司</th>
+                <th className="px-2 py-1 text-right font-normal">总市值(亿)</th>
+                <th className="px-2 py-1 text-right font-normal">最新营收(亿)</th>
+                <th className="px-2 py-1 text-right font-normal">营收占样本</th>
+                <th className="px-2 py-1 text-right font-normal">市值占比</th>
+              </tr>
+            </thead>
+            <tbody>
+              {peers.map((p) => (
+                <tr
+                  key={p.code}
+                  className={cn(
+                    'border-t border-border/40',
+                    p.isTarget && 'bg-accent/10 font-medium text-accent',
+                  )}
+                >
+                  <td className="whitespace-nowrap px-2 py-1">
+                    <span className={cn('num mr-1.5', p.isTarget ? 'text-accent/80' : 'text-muted')}>
+                      {p.code}
+                    </span>
+                    {p.name}
+                    {p.isTarget && (
+                      <span className="ml-1.5 rounded bg-accent/20 px-1 text-[9px]">本公司</span>
+                    )}
+                  </td>
+                  <td className="num px-2 py-1 text-right">{fmtNum(p.totalMv)}</td>
+                  <td className="num px-2 py-1 text-right">
+                    {fmtNum(p.revenue)}
+                    {p.revenueYoy != null && (
+                      <span className={cn('ml-1 text-[9px]', tone(p.revenueYoy))}>
+                        {fmtPct(p.revenueYoy)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="num px-2 py-1 text-right">
+                    {p.revenueSharePct != null ? `${fmtNum(p.revenueSharePct)}%` : '—'}
+                  </td>
+                  <td className="num px-2 py-1 text-right">
+                    {p.mvSharePct != null ? `${fmtNum(p.mvSharePct)}%` : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="mt-1.5 text-[9.5px] leading-relaxed text-muted">
+        {chain.methodNote ?? '市占率为同行业主要公司营收样本口径估算，非官方统计口径。'}
+      </div>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { chartPalette, type ChartPalette } from '@/lib/colors'
 import { buildFinancialOption, buildPriceOption, buildSentimentOption } from '@/lib/reportChartOptions'
 import { createZip, type ZipEntry } from '@/lib/docxWriter'
 import type {
+  AnalysisIndustryChain,
   AnalysisRisk,
   AnalysisSentiment,
   StockFundamentals,
@@ -20,6 +21,7 @@ export interface ReportExportPayload {
   levels?: Record<string, import('@/lib/api').PriceLevel[]> | null
   risk?: AnalysisRisk | null
   sentiment?: AnalysisSentiment | null
+  industryChain?: AnalysisIndustryChain | null
   /** 页面图表用的行情/财务数据（导出时一并渲染图表） */
   levelsData?: StockLevels | null
   fundamentals?: StockFundamentals | null
@@ -178,6 +180,22 @@ function sentimentStripHtml(sentiment?: AnalysisSentiment | null): string {
     .map((p) => `${escapeHtml(p.name)} <b>${p.count}</b> 条`)
   const labelCls = sentiment.label.includes('多') ? 'tag-up' : sentiment.label.includes('空') ? 'tag-down' : 'tag-neutral'
   return `<div class="strip"><span class="strip-key">舆情数据</span>看多 <span class="up">${sentiment.bullish}</span> / 中性 <b>${sentiment.neutral}</b> / 看空 <span class="down">${sentiment.bearish}</span>（${sentiment.bullPct}% / ${sentiment.neutralPct}% / ${sentiment.bearPct}%） <span class="${labelCls}">多空比 ${sentiment.bullRatio}% · ${escapeHtml(sentiment.label)}</span>${platforms.length ? ' &nbsp; ' + platforms.join(' ') : ''}</div>`
+}
+
+/** 页面顶部「产业链与行业地位」摘要条 */
+function industryChainStripHtml(chain?: AnalysisIndustryChain | null): string {
+  if (!chain?.available || !chain.industry) return ''
+  const v = chain.valuation
+  const r = chain.revenue
+  const parts = [
+    `所属行业 <b>${escapeHtml(chain.industry.name)}</b>（${chain.industry.peerCount} 家）`,
+    v?.rankInIndustry != null ? `行业市值排名 <b>${v.rankInIndustry}/${v.rankedCount ?? '—'}</b>` : '',
+    v?.sharePct != null ? `市值占行业 <b>${v.sharePct.toFixed(2)}%</b>` : '',
+    r?.sharePct != null
+      ? `营收市占率（样本口径） <b>${r.sharePct.toFixed(2)}%</b>${r.period ? ` · ${escapeHtml(r.period)}` : ''}`
+      : '',
+  ].filter(Boolean)
+  return `<div class="strip"><span class="strip-key">产业链</span>${parts.join(' &nbsp; ')}</div>`
 }
 
 /** 排雷概览 KPI（与页面卡片一致，浅色版） */
@@ -445,6 +463,7 @@ hr { border: none; border-top: 1px solid #e5e7eb; margin: 20px 0; }
 <div class="sub">${[closeText, timeText, 'TradeStat AI 个股分析'].filter(Boolean).join(' · ')}</div>
 ${riskStripHtml(p.risk)}
 ${sentimentStripHtml(p.sentiment)}
+${industryChainStripHtml(p.industryChain)}
 ${p.summary ? `<div class="summary"><strong>关键价位摘要：</strong>${inlineMd(p.summary)}</div>` : ''}
 ${imagesGridHtml(p, images)}
 <h2>分析报告正文</h2>
@@ -775,6 +794,19 @@ function sentimentStripPlain(sentiment?: AnalysisSentiment | null): string {
   }`
 }
 
+function industryChainStripPlain(chain?: AnalysisIndustryChain | null): string {
+  if (!chain?.available || !chain.industry) return ''
+  const v = chain.valuation
+  const r = chain.revenue
+  const parts = [`所属行业 ${chain.industry.name}（${chain.industry.peerCount} 家）`]
+  if (v?.rankInIndustry != null) parts.push(`行业市值排名 ${v.rankInIndustry}/${v.rankedCount ?? '—'}`)
+  if (v?.sharePct != null) parts.push(`市值占行业 ${v.sharePct.toFixed(2)}%`)
+  if (r?.sharePct != null) {
+    parts.push(`营收市占率（样本口径） ${r.sharePct.toFixed(2)}%${r.period ? ` · ${r.period}` : ''}`)
+  }
+  return `产业链数据：${parts.join('｜')}`
+}
+
 interface DocxMedia {
   rId: string
   fileName: string
@@ -841,6 +873,10 @@ function buildDocxDocument(p: ReportExportPayload, images: ExportImages): { xml:
   const sentText = sentimentStripPlain(p.sentiment)
   if (sentText) {
     body.push(docxPara(docxInline(sentText, { size: 18 }), { after: 70, line: 280, shading: 'F8FAFC', indentLeft: 120 }))
+  }
+  const chainText = industryChainStripPlain(p.industryChain)
+  if (chainText) {
+    body.push(docxPara(docxInline(chainText, { size: 18 }), { after: 70, line: 280, shading: 'F8FAFC', indentLeft: 120 }))
   }
   if (p.summary) {
     body.push(

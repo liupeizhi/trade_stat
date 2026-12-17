@@ -936,7 +936,48 @@ export interface AnalysisReport {
   levelsJson?: string | null
   riskJson?: string | null
   sentimentJson?: string | null
+  industryChainJson?: string | null
   createdTime?: string | null
+}
+
+export interface IndustryChainPeer {
+  code: string
+  name?: string | null
+  totalMv?: number | null
+  floatMv?: number | null
+  mvSharePct?: number | null
+  revenue?: number | null
+  revenueYoy?: number | null
+  revenueSharePct?: number | null
+  period?: string | null
+  isTarget?: boolean
+}
+
+export interface AnalysisIndustryChain {
+  available: boolean
+  code?: string | null
+  message?: string | null
+  dataDay?: string | null
+  methodNote?: string | null
+  industry?: { code: string; name: string; peerCount: number } | null
+  valuation?: {
+    totalMv?: number | null
+    floatMv?: number | null
+    industryTotalMv?: number | null
+    rankInIndustry?: number | null
+    rankedCount?: number | null
+    sharePct?: number | null
+  } | null
+  revenue?: {
+    period?: string | null
+    companyRevenue?: number | null
+    companyRevenueYoy?: number | null
+    sampleCount?: number | null
+    sampleTotalRevenue?: number | null
+    sharePct?: number | null
+    rankInSample?: number | null
+  } | null
+  peers?: IndustryChainPeer[]
 }
 
 export interface TradeScoreStats {

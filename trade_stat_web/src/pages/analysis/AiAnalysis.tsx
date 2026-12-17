@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download, Star } from 'lucide-react'
-import { api, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
+import { api, type AnalysisIndustryChain, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -34,6 +34,7 @@ interface Task {
   close: number | null
   risk?: AnalysisRisk
   sentiment?: AnalysisSentiment
+  industryChain?: AnalysisIndustryChain
   levels?: Record<string, PriceLevel[]> | null
   sources?: AnalysisSources
 }
@@ -235,6 +236,7 @@ export default function AiAnalysis() {
                     close: ev.close,
                     risk: ev.risk,
                     sentiment: ev.sentiment,
+                    industryChain: ev.industryChain,
                     levels: (ev.levels as Record<string, PriceLevel[]> | null | undefined) ?? null,
                     sources: ev.sources,
                   }
@@ -271,6 +273,8 @@ export default function AiAnalysis() {
   const reportCode = task ? symbol : viewing?.code ?? ''
   const reportRisk = task?.risk ?? parseJson<AnalysisRisk>(viewing?.riskJson)
   const reportSentiment = task?.sentiment ?? parseJson<AnalysisSentiment>(viewing?.sentimentJson)
+  const reportIndustryChain =
+    task?.industryChain ?? parseJson<AnalysisIndustryChain>(viewing?.industryChainJson)
   const reportLevels = task?.levels ?? parseJson<Record<string, PriceLevel[]>>(viewing?.levelsJson)
   const reportExportPayload: ReportExportPayload = {
     title: reportTitleName || reportCode,
@@ -282,6 +286,7 @@ export default function AiAnalysis() {
     levels: reportLevels,
     risk: reportRisk,
     sentiment: reportSentiment,
+    industryChain: reportIndustryChain,
   }
   const canDownload = !!reportContent && task?.status !== 'loading' && task?.status !== 'streaming'
 
@@ -337,7 +342,7 @@ export default function AiAnalysis() {
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">AI 分析</h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 财务 / 消息面 / 股东人数 / 排雷 / 舆情 / 买卖建议），自动注入半年波动、市值分层、公告新闻利空、股吧多空比例
+            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 产业链 / 财务 / 消息面 / 股东人数 / 排雷 / 舆情 / 买卖建议），自动注入半年波动、市值分层、公告新闻利空、股吧多空比例、同行业市占率对比
           </div>
         </div>
 
@@ -697,6 +702,7 @@ export default function AiAnalysis() {
                 levels={reportLevels}
                 risk={reportRisk}
                 sentiment={reportSentiment}
+                industryChain={reportIndustryChain}
               />
             )}
             {task?.status === 'loading' && !task.content ? (
