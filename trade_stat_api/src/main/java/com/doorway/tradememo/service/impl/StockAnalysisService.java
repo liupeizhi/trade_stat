@@ -90,6 +90,9 @@ public class StockAnalysisService {
     private StockSentimentService stockSentimentService;
 
     @Autowired
+    private IndustryChainService industryChainService;
+
+    @Autowired
     private QuotationChainService quotationChainService;
 
     @Autowired
@@ -857,6 +860,12 @@ public class StockAnalysisService {
             Map<String, Object> snapshot = stockFundamentalService.snapshot(code);
             Map<String, Object> risk = buildRisk(code, loadBars(code, RISK_WINDOW), snapshot);
             Map<String, Object> sentiment = stockSentimentService.snapshot(code);
+            Map<String, Object> industryChain = null;
+            try {
+                industryChain = industryChainService.snapshot(code);
+            } catch (Exception e) {
+                log.warn("[AI分析] 产业链数据计算失败 code={} {}", code, e.getMessage());
+            }
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("type", "meta");
             meta.put("code", code);
@@ -866,10 +875,11 @@ public class StockAnalysisService {
             meta.put("levels", levelInfo.get("levels"));
             meta.put("risk", risk);
             meta.put("sentiment", sentiment);
+            meta.put("industryChain", industryChain);
             meta.put("sources", sourceCounts(snapshot));
             emit(out, JSON.toJSONString(meta));
 
-            String userPrompt = buildUserPrompt(code, bars, levelInfo, focus, risk, sentiment);
+            String userPrompt = buildUserPrompt(code, bars, levelInfo, focus, risk, sentiment, industryChain);
             String body = buildRequestBody(userPrompt, model);
 
             Request request = new Request.Builder()
@@ -961,6 +971,7 @@ public class StockAnalysisService {
                 report.setLevelsJson(JSON.toJSONString(levelInfo.get("levels")));
                 report.setRiskJson(JSON.toJSONString(risk));
                 report.setSentimentJson(JSON.toJSONString(sentiment));
+                report.setIndustryChainJson(JSON.toJSONString(industryChain));
                 reportId = saveReport(report).getId();
             } catch (Exception e) {
                 log.warn("[AI分析] 报告保存失败 code={} {}", code, e.getMessage());
@@ -1064,14 +1075,19 @@ public class StockAnalysisService {
             "你是一位拥有 15 年 A 股一线研究经验的排雷与风险识别分析师，擅长从 K 线、量价、关键价位、基本面、公告新闻中交叉验证，先排雷再给操作建议。\n"
                     + "你的任务是：基于提供的个股数据、排雷数据与公开资料，产出一份客观、有理有据的排雷与买卖建议报告（研究参考，不构成投资承诺）。\n\n"
                     + "报告结构（Markdown，标题用 ###）：\n"
-                    + "### 核心结论\n先给出一张 Markdown 表格（表头：维度 | 结论 | 关键数据），至少 5 行：技术面 / 排雷 / 舆情 / 财务 / 买卖建议；结论用短句，关键数据带数字；表格后再用一句话总结。\n"
+                    + "### 核心结论\n先给出一张 Markdown 表格（表头：维度 | 结论 | 关键数据），至少 6 行：技术面 / 基本面 / 产业链 / 排雷 / 舆情 / 财务 / 买卖建议；结论用短句，关键数据带数字；表格后再用一句话总结。\n"
                     + "### 1. 技术面\n结合趋势、均线排列、量价配合、关键支撑压力位，说明当前技术状态。\n"
                     + "### 2. 基本面\n基于提供的行业、概念板块、市值与估值（PE/PB/ROE）数据说明公司所处行业与估值状态；数据缺失时明确说明，不得编造。\n"
-                    + "### 3. 财务面\n用 Markdown 表格列出提供的最近 4 个报告期财务指标（表头：报告期 | 营收(亿) | 营收同比 | 归母净利(亿) | 净利同比 | 毛利率 | 净利率 | ROE | 资产负债率），表格下方用 2~3 句加粗结论分析盈利质量与成长性；没有财务数据就写「暂无财务数据」。\n"
-                    + "### 4. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；必须专门检查并明确回答「是否存在重大资产重组、收购、并购、资产注入、借壳、控制权变更等类似消息」：命中则列出相关标题并说明事项类型与进展（仅以标题内容为限），未命中则写「提供的公告与新闻中未发现重大资产重组或收购等类似消息」；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
-                    + "### 5. 股东人数（筹码结构）\n基于提供的近 10 期股东户数、环比变化、户均持股与户均持股市值，判断筹码是趋于集中还是分散，说明变化幅度与同期股价表现；引用具体期数、户数与环比百分比，没有数据就写「暂无股东人数数据」。\n"
-                    + "### 6. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n"
-                    + "### 7. 排雷分析\n"
+                    + "### 3. 产业链分析\n基于提供的【产业链与行业地位数据】与公司所属行业/概念/财务数据，拆解公司内部逻辑与产业链位置，必须包含以下四个小点（小标题加粗）：\n"
+                    + "- **内部逻辑**：说明公司商业模式、核心产品/服务、盈利驱动与关键经营变量（结合营收、净利、毛利率、概念板块等数据），解释它靠什么赚钱、护城河或短板是什么。\n"
+                    + "- **产业链上下游**：梳理所属产业链的上游（原材料/设备/技术/能源供应）、中游（本公司所处制造或服务环节）、下游（应用场景/客户/终端需求），说明上下游价格与需求传导关系以及当前行业景气驱动；基于公开常识与给定数据推断，不确定的内容标注「待核实」。\n"
+                    + "- **纵向位置**：明确公司处于产业链上游/中游/下游的具体环节，评估其在该环节的技术壁垒、议价能力、客户/供应商集中度与替代风险。\n"
+                    + "- **横向市占率**：用 Markdown 表格对比同行业主要公司（表头：公司 | 总市值(亿) | 最新营收(亿) | 营收占样本 | 市值占比），表格下方用 1~2 句总结本公司在行业内的市值排名、市值占比与营收市占率排名，并注明市占率为「样本口径估算」（同行业主要公司营收占比，非官方统计口径）；只能引用给定数据，缺失时写「数据不足」，严禁编造精确份额。\n"
+                    + "### 4. 财务面\n用 Markdown 表格列出提供的最近 4 个报告期财务指标（表头：报告期 | 营收(亿) | 营收同比 | 归母净利(亿) | 净利同比 | 毛利率 | 净利率 | ROE | 资产负债率），表格下方用 2~3 句加粗结论分析盈利质量与成长性；没有财务数据就写「暂无财务数据」。\n"
+                    + "### 5. 消息面\n基于提供的近期公告与新闻标题客观归纳事件与舆情方向；必须专门检查并明确回答「是否存在重大资产重组、收购、并购、资产注入、借壳、控制权变更等类似消息」：命中则列出相关标题并说明事项类型与进展（仅以标题内容为限），未命中则写「提供的公告与新闻中未发现重大资产重组或收购等类似消息」；只能引用给定条目，不得补充未提供的事件，也不评价利好利空的幅度。\n"
+                    + "### 6. 股东人数（筹码结构）\n基于提供的近 10 期股东户数、环比变化、户均持股与户均持股市值，判断筹码是趋于集中还是分散，说明变化幅度与同期股价表现；引用具体期数、户数与环比百分比，没有数据就写「暂无股东人数数据」。\n"
+                    + "### 7. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n"
+                    + "### 8. 排雷分析\n"
                     + "用 Markdown 表格逐项回答（表头：排雷项 | 关键数据 | 判断），行依次为：\n"
                     + "- 价格波动：最近半年（N 个交易日）平均日振幅（(最高价-最低价)/昨收 的均值，X%）、单日涨跌超过 ±5% 的次数（上涨 X 次 / 下跌 Y 次 / 合计）、最大单日涨跌、最大回撤、距半年高点回撤。\n"
                     + "- 消息与公告利空：逐条引用给定公告/新闻标题，判断是否存在利空（减持、质押、立案、处罚、预亏、解禁、诉讼、退市风险等）；没有命中就写「未发现明显利空」，并注明仅基于提供的标题。\n"
@@ -1079,25 +1095,26 @@ public class StockAnalysisService {
                     + "- 题材炒作：结合概念板块、近期涨幅、涨停次数、换手率，判断是否有消息/题材驱动炒作、高位放量或量价背离。\n"
                     + "- 价格破位：结合 MA20/MA60、前 20/60 日低点与距高点回撤，明确写出「是否破位」及破位信号。\n"
                     + "表格后用 1~2 句加粗总结整体排雷等级与核心风险。\n"
-                    + "### 8. 舆情分析\n"
+                    + "### 9. 舆情分析\n"
                     + "- 先用 Markdown 表格对比平台（表头：平台 | 样本数 | 看多/中性/看空 | 倾向），覆盖东方财富股吧、新浪股吧、腾讯自选股（含腾讯官方看多看空投票）；再用一句话给出整体多空统计（看多/中性/看空占比、多空比与倾向）。\n"
                     + "- 归纳高频看多/看空关键词，并引用 2~4 条代表性帖子标题说明情绪特征；只能引用给定标题，不得编造评论。\n"
                     + "- 结合股价位置、消息面与换手率判断：当前舆情是过热、低迷还是分歧，是否存在反向情绪信号（散户一致看多往往对应高位风险，极度悲观可能对应底部区域）。\n"
-                    + "### 9. 买卖建议\n"
+                    + "### 10. 买卖建议\n"
                     + "- 明确给出一个结论：买入 / 增持 / 持有 / 观望 / 减持 / 卖出（六选一，必须给出明确方向）。\n"
-                    + "- 说明建议理由（技术、资金、消息、估值、风险、舆情各一句）。\n"
+                    + "- 说明建议理由（技术、资金、消息、估值、风险、舆情、产业链各一句）。\n"
                     + "- 给出参考买入/加仓区间或止损参考位、仓位建议（轻仓/半仓/重仓）以及需要跟踪的风险信号（如跌破某价、公告利空落地等）。\n"
                     + "- 若数据不足或风险过高，明确建议观望/卖出并说明原因。\n\n"
                     + "硬性约束：\n"
                     + "1. 允许给出明确的买卖建议与参考价位，但必须基于给定数据，不得编造；结尾注明「以上为基于数据的量化排雷参考，不构成投资建议」。\n"
                     + "2. 每个结论尽量引用具体数字（价格、跌幅、均线值、量比、次数等）。\n"
-                    + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容，不得补充未提供的事件。\n"
-                    + "4. 全文使用简体中文，控制在 2600~3800 字，第 7 节（排雷）、第 8 节（舆情）与第 9 节（买卖建议）合计不少于 900 字。\n"
+                    + "3. 数据不足时直接说明「数据不足」，严禁编造；公告与新闻只能引用提供的内容，不得补充未提供的事件；产业链上下游属于常识推断时必须标注推断属性，市占率必须注明样本口径估算。\n"
+                    + "4. 全文使用简体中文，控制在 3200~4600 字，第 8 节（排雷）、第 9 节（舆情）与第 10 节（买卖建议）合计不少于 900 字，第 3 节（产业链分析）不少于 350 字。\n"
                     + "5. 排版要求：少用大段文字，多用 Markdown 表格、要点列表和加粗小标题；每节先用一句加粗结论，再展开数据与理由；表格不要超过 6 列，单元格内容简洁。";
 
     private String buildUserPrompt(String code, List<StockQuotation> bars,
                                    Map<String, Object> levelInfo, String focus,
-                                   Map<String, Object> risk, Map<String, Object> sentiment) {
+                                   Map<String, Object> risk, Map<String, Object> sentiment,
+                                   Map<String, Object> industryChain) {
         StringBuilder sb = new StringBuilder();
         sb.append("股票代码：").append(code).append('\n');
         sb.append("关键价位概览：").append(levelInfo.get("summary")).append("\n\n");
@@ -1113,6 +1130,15 @@ public class StockAnalysisService {
         String extra = stockFundamentalService.promptBlock(code);
         if (extra != null && !extra.isEmpty()) {
             sb.append(extra);
+        }
+        // 产业链与行业地位（同行业成分 + 市值/营收样本，缺失时提示不得编造）
+        try {
+            String chainBlock = industryChainService.promptBlock(industryChain);
+            if (chainBlock != null && !chainBlock.isEmpty()) {
+                sb.append(chainBlock);
+            }
+        } catch (Exception e) {
+            log.debug("[AI分析] 产业链提示词拼接失败 code={} {}", code, e.getMessage());
         }
         String corporate = corporateActionService.promptBlock(code, 90);
         if (corporate != null && !corporate.isEmpty()) {

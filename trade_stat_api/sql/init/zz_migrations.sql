@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS ai_setting (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 厂商配置';
 
 -- ---------------------------------------------------------------------
--- 20261212 AI 个股分析报告（含 20261215 的 risk_json / sentiment_json）
+-- 20261212 AI 个股分析报告（含 20261215 的 risk_json / sentiment_json、20261217 的 industry_chain_json）
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS stock_analysis_report (
     id VARCHAR(32) NOT NULL COMMENT '主键',
@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS stock_analysis_report (
     levels_json TEXT COMMENT '关键价位快照（JSON）',
     risk_json TEXT NULL COMMENT '排雷量化数据快照（JSON）',
     sentiment_json TEXT NULL COMMENT '舆情量化数据快照（JSON）',
+    industry_chain_json TEXT NULL COMMENT '产业链与行业地位数据快照（JSON）',
     created_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     PRIMARY KEY (id),
     KEY idx_created (created_time)
@@ -95,6 +96,7 @@ CREATE TABLE IF NOT EXISTS stock_analysis_report (
 -- 兼容已存在旧版表（只有 levels_json）的库
 CALL ts_add_column('stock_analysis_report', 'risk_json', "TEXT NULL COMMENT '排雷量化数据快照（JSON）'");
 CALL ts_add_column('stock_analysis_report', 'sentiment_json', "TEXT NULL COMMENT '舆情量化数据快照（JSON）'");
+CALL ts_add_column('stock_analysis_report', 'industry_chain_json', "TEXT NULL COMMENT '产业链与行业地位数据快照（JSON）'");
 
 -- ---------------------------------------------------------------------
 -- 20261212 清仓复盘报告

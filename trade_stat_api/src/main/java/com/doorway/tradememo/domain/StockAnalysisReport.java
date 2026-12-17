@@ -36,5 +36,8 @@ public class StockAnalysisReport {
     /** 生成时的舆情量化数据快照（JSON） */
     private String sentimentJson;
 
+    /** 生成时的产业链与行业地位数据快照（JSON） */
+    private String industryChainJson;
+
     private Date createdTime;
 }
