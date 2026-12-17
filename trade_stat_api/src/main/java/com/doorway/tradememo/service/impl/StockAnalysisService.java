@@ -998,6 +998,170 @@ public class StockAnalysisService {
         }
     }
 
+    // ================================================================
+    // AI 报告追问对话（流式）
+    // ================================================================
+
+    /**
+     * 基于已生成报告正文的用户追问对话，NDJSON 流式返回：
+     * {"type":"delta","content":"..."} / {"type":"error","message":"..."} / {"type":"done"}
+     */
+    public void streamChat(String code, String name, String reportContent, String question,
+                           List<Map<String, String>> history, OutputStream out) {
+        try {
+            if (question == null || question.trim().isEmpty()) {
+                emitQuietly(out, event("error", "message", "请输入要追问的问题"));
+                return;
+            }
+            if (reportContent == null || reportContent.trim().isEmpty()) {
+                emitQuietly(out, event("error", "message", "暂无报告正文，无法追问"));
+                return;
+            }
+            AiSetting cfg = aiSettingService.resolveActive();
+            String baseUrl = cfg.getBaseUrl();
+            String apiKey = cfg.getApiKey();
+            String model = cfg.getModel();
+            if (apiKey == null || apiKey.trim().isEmpty()) {
+                emitQuietly(out, event("error", "message", "AI 未配置：请在「系统设置 → AI 设置」里填写 API Key"));
+                return;
+            }
+            String body = buildChatRequestBody(code, name, reportContent, question, history, model);
+            Request request = new Request.Builder()
+                    .url(trimSlash(baseUrl) + "/chat/completions")
+                    .addHeader("Authorization", "Bearer " + apiKey)
+                    .post(RequestBody.create(JSON_TYPE, body))
+                    .build();
+
+            boolean gotContent = false;
+            try (Response response = client().newCall(request).execute()) {
+                if (!response.isSuccessful()) {
+                    ResponseBody rb = response.body();
+                    String text = rb == null ? "" : rb.string();
+                    emit(out, event("error", "message", "AI 接口返回 " + response.code() + "：" + shortText(text)));
+                    return;
+                }
+                ResponseBody rb = response.body();
+                if (rb == null) {
+                    emit(out, event("error", "message", "AI 接口无响应体"));
+                    return;
+                }
+                BufferedReader reader = new BufferedReader(new InputStreamReader(rb.byteStream(), StandardCharsets.UTF_8));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) {
+                        continue;
+                    }
+                    String payload = line.substring(5).trim();
+                    if ("[DONE]".equals(payload)) {
+                        break;
+                    }
+                    JSONObject obj;
+                    try {
+                        obj = JSON.parseObject(payload);
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    if (obj == null) {
+                        continue;
+                    }
+                    JSONArray choices = obj.getJSONArray("choices");
+                    if (choices == null || choices.isEmpty()) {
+                        continue;
+                    }
+                    JSONObject choice = choices.getJSONObject(0);
+                    JSONObject delta = choice == null ? null : choice.getJSONObject("delta");
+                    if (delta == null) {
+                        continue;
+                    }
+                    String piece = delta.getString("content");
+                    if (piece != null && !piece.isEmpty()) {
+                        gotContent = true;
+                        emit(out, event("delta", "content", piece));
+                    }
+                }
+            }
+            if (!gotContent) {
+                emit(out, event("error", "message", "AI 未返回内容，请重试"));
+                return;
+            }
+            emit(out, event("done", null, null));
+        } catch (Exception e) {
+            Thread.interrupted();
+            if (isClientAbort(e)) {
+                log.warn("[AI追问] 客户端断开 code={}", code);
+            } else {
+                log.error("[AI追问] 失败 code={}", code, e);
+            }
+            emitQuietly(out, event("error", "message", "AI 追问失败：" + e.getMessage()));
+        }
+    }
+
+    private String buildChatRequestBody(String code, String name, String reportContent, String question,
+                                        List<Map<String, String>> history, String model) {
+        String report = reportContent.trim();
+        if (report.length() > 14000) {
+            report = report.substring(0, 14000) + "\n…（报告过长已截断）";
+        }
+        StringBuilder sys = new StringBuilder();
+        sys.append(CHAT_SYSTEM_PROMPT);
+        sys.append("\n当前讨论的股票：");
+        if (name != null && !name.trim().isEmpty()) {
+            sys.append(name.trim());
+        }
+        if (code != null && !code.trim().isEmpty()) {
+            sys.append("（").append(code.trim()).append("）");
+        }
+        sys.append("\n\n【报告正文开始】\n").append(report).append("\n【报告正文结束】");
+
+        JSONArray messages = new JSONArray();
+        JSONObject sysMsg = new JSONObject(true);
+        sysMsg.put("role", "system");
+        sysMsg.put("content", sys.toString());
+        messages.add(sysMsg);
+
+        if (history != null && !history.isEmpty()) {
+            int from = Math.max(0, history.size() - 12);
+            for (int i = from; i < history.size(); i++) {
+                Map<String, String> m = history.get(i);
+                if (m == null) {
+                    continue;
+                }
+                String role = m.get("role");
+                String content = m.get("content");
+                if (content == null || content.trim().isEmpty()) {
+                    continue;
+                }
+                if (!"user".equals(role) && !"assistant".equals(role)) {
+                    continue;
+                }
+                JSONObject msg = new JSONObject(true);
+                msg.put("role", role);
+                msg.put("content", content.trim());
+                messages.add(msg);
+            }
+        }
+        JSONObject userMsg = new JSONObject(true);
+        userMsg.put("role", "user");
+        userMsg.put("content", question.trim());
+        messages.add(userMsg);
+
+        JSONObject body = new JSONObject(true);
+        body.put("model", model);
+        body.put("messages", messages);
+        body.put("temperature", 0.35);
+        body.put("stream", true);
+        return body.toJSONString();
+    }
+
+    private static final String CHAT_SYSTEM_PROMPT =
+            "你是一位严谨的 A 股研究助理，正在帮助用户解读一份已经生成的 AI 个股分析报告。用户会针对报告细节追问，请基于报告内容作答。\n"
+                    + "要求：\n"
+                    + "1. 仅依据提供的报告正文（含其中的数据、表格、产业链分析、排雷、舆情、买卖建议等）作答；可以做常识性解释与逻辑推演，但必须标注为推断；不得编造报告中没有的财务数据、公告事件、价格或市场份额。\n"
+                    + "2. 先给结论，再给依据；尽量引用报告中的具体数字、章节或价位。\n"
+                    + "3. 使用简体中文和 Markdown（要点列表、加粗、必要时小表格），回答简洁聚焦，一般 150~600 字。\n"
+                    + "4. 若报告没有提供用户所问的信息，明确回答「当前报告未提供该信息」，并说明可以补充查看哪些数据，不要编造。\n"
+                    + "5. 涉及买卖操作时提醒：以上仅为基于报告的研究参考，不构成投资建议。";
+
     private String resolveStockName(String code) {
         try {
             StockInfo info = stockInfoMapper.getByCode(code);

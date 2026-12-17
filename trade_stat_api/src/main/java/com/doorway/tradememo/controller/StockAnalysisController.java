@@ -99,6 +99,25 @@ public class StockAnalysisController {
         return out -> stockAnalysisService.streamAnalyze(req.getCode(), req.getFocus(), out);
     }
 
+    @ApiOperation(value = "AI 报告追问对话（基于报告正文，流式 NDJSON）")
+    @PostMapping(value = "/chat", produces = "application/x-ndjson;charset=UTF-8")
+    public StreamingResponseBody chat(@RequestBody ChatRequest req) {
+        final List<Map<String, String>> history = new java.util.ArrayList<>();
+        if (req.getHistory() != null) {
+            for (ChatMessage m : req.getHistory()) {
+                if (m == null || m.getContent() == null) {
+                    continue;
+                }
+                Map<String, String> item = new java.util.LinkedHashMap<>();
+                item.put("role", m.getRole());
+                item.put("content", m.getContent());
+                history.add(item);
+            }
+        }
+        return out -> stockAnalysisService.streamChat(
+                req.getCode(), req.getName(), req.getReportContent(), req.getQuestion(), history, out);
+    }
+
     @ApiOperation(value = "历史分析报告")
     @GetMapping("/reports")
     public CommonResponse<List<StockAnalysisReport>> reports(
@@ -116,6 +135,77 @@ public class StockAnalysisController {
     @DeleteMapping("/reports/{id}")
     public CommonResponse<Boolean> deleteReport(@PathVariable("id") String id) {
         return new CommonResponse<>(stockAnalysisService.deleteReport(id));
+    }
+
+    /** AI 报告追问请求体 */
+    public static class ChatRequest {
+        private String code;
+        private String name;
+        private String reportContent;
+        private String question;
+        private List<ChatMessage> history;
+
+        public String getCode() {
+            return code;
+        }
+
+        public void setCode(String code) {
+            this.code = code;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public String getReportContent() {
+            return reportContent;
+        }
+
+        public void setReportContent(String reportContent) {
+            this.reportContent = reportContent;
+        }
+
+        public String getQuestion() {
+            return question;
+        }
+
+        public void setQuestion(String question) {
+            this.question = question;
+        }
+
+        public List<ChatMessage> getHistory() {
+            return history;
+        }
+
+        public void setHistory(List<ChatMessage> history) {
+            this.history = history;
+        }
+    }
+
+    /** 追问历史消息 */
+    public static class ChatMessage {
+        private String role;
+        private String content;
+
+        public String getRole() {
+            return role;
+        }
+
+        public void setRole(String role) {
+            this.role = role;
+        }
+
+        public String getContent() {
+            return content;
+        }
+
+        public void setContent(String content) {
+            this.content = content;
+        }
     }
 
     /** AI 分析请求体 */

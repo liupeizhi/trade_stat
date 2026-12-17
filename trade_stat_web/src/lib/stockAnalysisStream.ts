@@ -108,6 +108,78 @@ export async function analyzeStockStream(opts: AnalyzeOptions): Promise<string> 
   return content
 }
 
+/** 报告追问对话的一轮历史消息 */
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+/**
+ * 基于报告正文追问（流式 NDJSON）：
+ *   {"type":"delta","content":"..."} / {"type":"error","message":"..."} / {"type":"done"}
+ */
+export async function chatWithReport(opts: {
+  code: string
+  name?: string
+  reportContent: string
+  question: string
+  history: ChatTurn[]
+  signal?: AbortSignal
+  onDelta: (text: string) => void
+}): Promise<string> {
+  const res = await fetch('/api/stock_analysis/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      code: opts.code,
+      name: opts.name ?? '',
+      reportContent: opts.reportContent,
+      question: opts.question,
+      history: opts.history,
+    }),
+    signal: opts.signal,
+  })
+  if (!res.ok) {
+    throw new Error(`AI 追问请求失败（HTTP ${res.status}）`)
+  }
+  if (!res.body) {
+    throw new Error('浏览器不支持流式响应')
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let content = ''
+  let errMsg: string | null = null
+
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).trim()
+      buffer = buffer.slice(idx + 1)
+      if (!line) continue
+      let ev: { type?: string; content?: string; message?: string }
+      try {
+        ev = JSON.parse(line)
+      } catch {
+        continue
+      }
+      if (ev.type === 'delta' && ev.content) {
+        content += ev.content
+        opts.onDelta(ev.content)
+      } else if (ev.type === 'error') {
+        errMsg = ev.message || 'AI 回答失败'
+      }
+    }
+  }
+  if (errMsg) {
+    throw new Error(errMsg)
+  }
+  return content
+}
+
 /** 报告是否已存在（同股票同一天）——在页面里用来二次确认 */
 export function findTodayReport(reports: AnalysisReport[], code: string): AnalysisReport | undefined {
   const today = new Date()
