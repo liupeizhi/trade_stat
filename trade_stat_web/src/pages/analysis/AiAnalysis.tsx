@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download, Star } from 'lucide-react'
+import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download, Star, Maximize2, Minimize2 } from 'lucide-react'
 import { api, type AnalysisIndustryChain, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
@@ -21,6 +21,7 @@ import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
 import { ShareholderPanel } from '@/components/ShareholderPanel'
 import { SentimentPanel } from '@/components/SentimentPanel'
 import { ReportVisuals } from '@/components/ReportVisuals'
+import { ReportChat } from '@/components/ReportChat'
 import { downloadReportDocx, downloadReportHtml, type ReportExportPayload } from '@/lib/reportExport'
 import { analyzeStockStream, findTodayReport, type AnalysisSources } from '@/lib/stockAnalysisStream'
 
@@ -135,6 +136,8 @@ export default function AiAnalysis() {
   const [viewing, setViewing] = useState<AnalysisReport | null>(null)
   const [downloading, setDownloading] = useState<null | 'html' | 'doc'>(null)
   const [watchBusy, setWatchBusy] = useState(false)
+  const [chatSession, setChatSession] = useState(0)
+  const [reportMaximized, setReportMaximized] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -215,6 +218,7 @@ export default function AiAnalysis() {
       }
     }
     setConfirm(null)
+    setChatSession((n) => n + 1)
     setTask({ status: 'loading', content: '', error: '', summary: '', close: null })
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -268,6 +272,10 @@ export default function AiAnalysis() {
   const close = levelsQuery.data?.close ?? null
 
   const reportOpen = !!task || !!viewing
+  // 关闭报告弹窗时还原最大化状态，下次打开恢复默认尺寸
+  useEffect(() => {
+    if (!reportOpen) setReportMaximized(false)
+  }, [reportOpen])
   const reportContent = task ? task.content : (viewing?.content ?? '')
   const reportTitleName = task ? name || symbol : (viewing?.name || lookupName(codeMap, viewing?.code ?? '') || viewing?.code || '')
   const reportCode = task ? symbol : viewing?.code ?? ''
@@ -289,6 +297,8 @@ export default function AiAnalysis() {
     industryChain: reportIndustryChain,
   }
   const canDownload = !!reportContent && task?.status !== 'loading' && task?.status !== 'streaming'
+  const chatKey = task ? `task-${chatSession}` : `report-${viewing?.id ?? 'none'}`
+  const chatReady = !!reportContent && task?.status !== 'loading' && task?.status !== 'streaming'
 
   const handleDownloadReport = async (fmt: 'html' | 'doc') => {
     if (!canDownload || !reportCode || downloading) return
@@ -624,9 +634,20 @@ export default function AiAnalysis() {
           }}
           ariaLabel="AI 分析报告"
           overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-          panelClassName="w-[92vw] max-w-[900px] rounded-dialog border border-border bg-surface p-0"
+          panelClassName={
+            reportMaximized
+              ? 'h-screen w-screen max-w-none rounded-none border-0 bg-surface p-0'
+              : 'w-[96vw] max-w-[1380px] rounded-dialog border border-border bg-surface p-0'
+          }
         >
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div
+            className={
+              reportMaximized
+                ? 'flex h-screen max-h-none flex-col'
+                : 'flex h-[86vh] max-h-[920px] flex-col'
+            }
+          >
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
             <div className="flex min-w-0 items-baseline gap-2 text-sm font-medium">
               <span className="truncate">{reportTitleName}</span>
               <span className="num text-[11.5px] font-normal text-muted">
@@ -641,19 +662,31 @@ export default function AiAnalysis() {
               {task?.status === 'done' && <span className="text-[11.5px] text-bull">已完成</span>}
               {task?.status === 'error' && <span className="text-[11.5px] text-bear">失败</span>}
             </div>
-            <button
-              onClick={() => {
-                abortRef.current?.abort()
-                setTask(null)
-                setViewing(null)
-              }}
-              aria-label="关闭"
-              className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
-            >
-              ✕
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                onClick={() => setReportMaximized((v) => !v)}
+                title={reportMaximized ? '还原窗口' : '最大化窗口'}
+                aria-label={reportMaximized ? '还原窗口' : '最大化窗口'}
+                className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+              >
+                {reportMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+              <button
+                onClick={() => {
+                  abortRef.current?.abort()
+                  setTask(null)
+                  setViewing(null)
+                }}
+                aria-label="关闭"
+                className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+              >
+                ✕
+              </button>
+            </div>
           </div>
 
+          <div className="flex min-h-0 flex-1">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {task?.sources && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-base/20 px-4 py-1.5 text-[11px] text-muted">
               <span>AI 已读取：</span>
@@ -695,7 +728,7 @@ export default function AiAnalysis() {
             </div>
           )}
 
-          <div ref={bodyRef} className="max-h-[68vh] overflow-y-auto px-5 py-4">
+          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             {reportCode && (
               <ReportVisuals
                 code={reportCode}
@@ -769,6 +802,20 @@ export default function AiAnalysis() {
                 关闭
               </button>
             </div>
+          </div>
+            </div>
+
+            {/* 右侧：基于报告内容的追问对话窗口 */}
+            <aside className="hidden w-[340px] shrink-0 flex-col border-l border-border md:flex xl:w-[380px]">
+              <ReportChat
+                key={chatKey}
+                code={reportCode}
+                name={reportTitleName}
+                reportContent={reportContent}
+                ready={chatReady}
+              />
+            </aside>
+          </div>
           </div>
         </Modal>
       )}
