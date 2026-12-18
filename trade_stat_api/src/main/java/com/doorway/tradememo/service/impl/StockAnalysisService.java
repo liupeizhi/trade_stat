@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.doorway.tradememo.domain.StockAnalysisReport;
 import com.doorway.tradememo.domain.StockPosition;
+import com.doorway.tradememo.domain.TradeDetail;
 import com.doorway.tradememo.domain.StockQuotation;
 import com.doorway.tradememo.mapper.StockAnalysisReportMapper;
 import com.doorway.tradememo.domain.StockInfo;
@@ -12,6 +13,8 @@ import com.doorway.tradememo.mapper.StockConditionMapper;
 import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.domain.AiSetting;
 import com.doorway.tradememo.mapper.StockPositionMapper;
+import com.doorway.tradememo.mapper.TradeDetailMapper;
+import com.doorway.tradememo.mapper.StockHistoryPositionMapper;
 import com.doorway.tradememo.quotation.QuotationChainService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
@@ -79,6 +82,12 @@ public class StockAnalysisService {
 
     @Autowired
     private StockPositionMapper stockPositionMapper;
+
+    @Autowired
+    private TradeDetailMapper tradeDetailMapper;
+
+    @Autowired
+    private StockHistoryPositionMapper stockHistoryPositionMapper;
 
     @Autowired
     private AiSettingService aiSettingService;
@@ -1266,7 +1275,9 @@ public class StockAnalysisService {
                     + "### 10. 买卖建议\n"
                     + "- 明确给出一个结论：买入 / 增持 / 持有 / 观望 / 减持 / 卖出（六选一，必须给出明确方向）。\n"
                     + "- 说明建议理由（技术、资金、消息、估值、风险、舆情、产业链各一句）。\n"
-                    + "- 给出参考买入/加仓区间或止损参考位、仓位建议（轻仓/半仓/重仓）以及需要跟踪的风险信号（如跌破某价、公告利空落地等）。\n"
+                    + "- **若数据中提供了【当前持仓与操作记录】（说明该股票当前为实盘持仓），必须结合持仓成本、浮动盈亏和本期操作记录给出针对该持仓的建议**：引用记录中的交易日期、买卖方向、价格与数量，解读当前成本位与现价关系、近期是加仓/减仓/做T/追高/补仓、操作节奏是否合理，明确持仓者下一步应「继续持有 / 逢高减仓 / 止损离场 / 回调补仓」等，并给出针对持仓成本的参考止损/止盈位与仓位建议（如减仓比例）；操作建议必须与本期操作记录相互印证，不得忽略持仓与操作数据。\n"
+                    + "- 若未提供持仓数据（当前未持仓），则给出参考买入/加仓区间、止损参考位与仓位建议（轻仓/半仓/重仓）。\n"
+                    + "- 给出需要跟踪的风险信号（如跌破某价、公告利空落地等）。\n"
                     + "- 若数据不足或风险过高，明确建议观望/卖出并说明原因。\n\n"
                     + "硬性约束：\n"
                     + "1. 允许给出明确的买卖建议与参考价位，但必须基于给定数据，不得编造；结尾注明「以上为基于数据的量化排雷参考，不构成投资建议」。\n"
@@ -1312,25 +1323,143 @@ public class StockAnalysisService {
         sb.append(JSON.toJSONString(buildKlinePayload(bars)));
         sb.append("\n```\n\n");
 
-        // 当前持仓（TradeStat 自有数据）作为上下文
+        // 当前持仓 + 本期操作记录（TradeStat 自有实盘数据）作为买卖建议上下文
         try {
-            StockPosition pos = stockPositionMapper.getByCode(code);
-            if (pos != null && pos.getVol() != null && pos.getVol() > 0 && pos.getCost() != null) {
-                double cost = pos.getCost().doubleValue();
-                double price = bars.get(bars.size() - 1).getClose().doubleValue();
-                sb.append("当前持仓：").append(pos.getVol()).append(" 股，持仓成本 ")
-                        .append(String.format("%.3f", cost)).append(" 元，现价 ")
-                        .append(String.format("%.2f", price)).append(" 元，浮动盈亏 ")
-                        .append(String.format("%+.2f", (price / cost - 1) * 100)).append("%（成本为当期保本价口径）。\n\n");
+            String positionBlock = positionPromptBlock(code, bars);
+            if (positionBlock != null && !positionBlock.isEmpty()) {
+                sb.append(positionBlock);
             }
-        } catch (Exception ignore) {
-            // 持仓读取失败不影响分析
+        } catch (Exception e) {
+            log.debug("[AI分析] 持仓操作记录拼接失败 code={} {}", code, e.getMessage());
         }
 
         if (focus != null && !focus.trim().isEmpty()) {
             sb.append("用户特别关注：").append(focus.trim()).append("\n");
             sb.append("请在报告最前面用「### 0. 关注重点回应」直接回应这个问题（2~4 条带数据的结论），再按既定结构继续。\n");
         }
+        return sb.toString();
+    }
+
+    /**
+     * 当前持仓 + 本期操作记录（TradeStat 实盘数据）。
+     * 未持仓（vol<=0 或无记录）返回空串。
+     */
+    private String positionPromptBlock(String code, List<StockQuotation> bars) {
+        StockPosition pos = stockPositionMapper.getByCode(code);
+        if (pos == null || pos.getVol() == null || pos.getVol() <= 0) {
+            return "";
+        }
+        double cost = pos.getCost() == null ? 0 : pos.getCost().doubleValue();
+        double price = 0;
+        if (!CollectionUtils.isEmpty(bars) && bars.get(bars.size() - 1).getClose() != null) {
+            price = bars.get(bars.size() - 1).getClose().doubleValue();
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("【当前持仓与操作记录】（TradeStat 实盘数据，生成买卖建议时必须结合以下持仓成本与操作记录）\n");
+        sb.append("- 当前持仓：").append(pos.getVol()).append(" 股");
+        if (cost > 0) {
+            sb.append("；持仓成本（当期保本价）").append(String.format("%.3f", cost)).append(" 元");
+            if (price > 0) {
+                sb.append("；现价 ").append(String.format("%.2f", price)).append(" 元");
+                sb.append("；浮动盈亏 ").append(String.format("%+.2f%%", (price / cost - 1) * 100));
+                sb.append("；浮动盈亏金额 ").append(String.format("%+.2f", (price - cost) * pos.getVol())).append(" 元");
+            }
+        }
+        sb.append("\n");
+
+        Date lastClear = null;
+        try {
+            lastClear = stockHistoryPositionMapper.getLastCloseTime(code);
+        } catch (Exception ignore) {
+        }
+        List<TradeDetail> all = new ArrayList<>();
+        try {
+            List<TradeDetail> raw = tradeDetailMapper.getByCode(code);
+            if (raw != null) {
+                all.addAll(raw);
+            }
+        } catch (Exception ignore) {
+        }
+        List<TradeDetail> current = new ArrayList<>();
+        for (TradeDetail t : all) {
+            if (t == null) {
+                continue;
+            }
+            if (lastClear != null && t.getTradeTime() != null && !t.getTradeTime().after(lastClear)) {
+                continue;
+            }
+            current.add(t);
+        }
+        if (lastClear != null) {
+            sb.append("- 当前持仓周期起点：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(lastClear))
+                    .append(" 清仓后重新建仓\n");
+        }
+        if (current.isEmpty()) {
+            sb.append("- 本期操作记录：未找到当前持仓周期的成交记录（可能为历史导入或持仓数据未同步）\n\n");
+            return sb.toString();
+        }
+        int buyCount = 0, sellCount = 0;
+        long buyVol = 0, sellVol = 0;
+        double buyAmount = 0, sellAmount = 0;
+        for (TradeDetail t : current) {
+            double p = t.getPrice() == null ? 0 : t.getPrice().doubleValue();
+            long v = t.getVol() == null ? 0 : t.getVol().longValue();
+            boolean buy = Boolean.TRUE.equals(t.getOpt());
+            if (buy) {
+                buyCount++;
+                buyVol += v;
+                buyAmount += p * v;
+            } else {
+                sellCount++;
+                sellVol += v;
+                sellAmount += p * v;
+            }
+        }
+        sb.append("- 本期操作记录（").append(current.size()).append(" 笔）：买入 ").append(buyCount).append(" 笔 / ")
+                .append(buyVol).append(" 股");
+        if (buyVol > 0) {
+            sb.append("（均价 ").append(String.format("%.3f", buyAmount / buyVol)).append(" 元）");
+        }
+        sb.append("；卖出 ").append(sellCount).append(" 笔 / ").append(sellVol).append(" 股");
+        if (sellVol > 0) {
+            sb.append("（均价 ").append(String.format("%.3f", sellAmount / sellVol)).append(" 元）");
+        }
+        sb.append("；当前持仓 ").append(pos.getVol()).append(" 股\n");
+        sb.append("- 操作明细（按时间先后，最多展示最近 20 笔；买入=加仓，卖出=减仓/做T）：\n");
+        int from = Math.max(0, current.size() - 20);
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+        for (int i = from; i < current.size(); i++) {
+            TradeDetail t = current.get(i);
+            double p = t.getPrice() == null ? 0 : t.getPrice().doubleValue();
+            int v = t.getVol() == null ? 0 : t.getVol();
+            double fee = 0;
+            if (t.getCommission() != null) {
+                fee += t.getCommission().doubleValue();
+            }
+            if (t.getTax() != null) {
+                fee += t.getTax().doubleValue();
+            }
+            if (t.getTransFee() != null) {
+                fee += t.getTransFee().doubleValue();
+            }
+            sb.append("  - ");
+            if (t.getTradeTime() != null) {
+                sb.append(fmt.format(t.getTradeTime())).append(" ");
+            } else if (t.getDay() != null) {
+                sb.append(t.getDay()).append(" ");
+            }
+            sb.append(Boolean.TRUE.equals(t.getOpt()) ? "买入" : "卖出").append(" ")
+                    .append(v).append(" 股 @ ").append(String.format("%.3f", p)).append(" 元")
+                    .append("，金额 ").append(String.format("%.2f", p * v)).append(" 元");
+            if (fee > 0) {
+                sb.append("，费用 ").append(String.format("%.2f", fee)).append(" 元");
+            }
+            sb.append("\n");
+        }
+        if (from > 0) {
+            sb.append("  - （更早 ").append(from).append(" 笔操作已省略）\n");
+        }
+        sb.append("\n");
         return sb.toString();
     }
 

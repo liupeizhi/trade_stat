@@ -45,6 +45,7 @@ const NAV = [
       { to: '/analysis/stock', label: '个股分析', icon: Search },
       { to: '/analysis/ai', label: 'AI 分析', icon: Sparkles },
       { to: '/analysis/limit-ladder', label: '连板梯队', icon: Flame },
+      { to: '/analysis/hot-stocks', label: '人气热股', icon: TrendingUp },
       { to: '/analysis/concept', label: '概念分析', icon: Layers },
       { to: '/analysis/screener', label: '选股器', icon: Filter },
     ],

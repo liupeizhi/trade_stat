@@ -112,6 +112,13 @@ public interface StockDailyKlineMapper {
                                               @Param("fromDay") String fromDay,
                                               @Param("endDay") String endDay);
 
+    /** 单只股票区间日K（用于补齐 stock_condition 缺失的最近日线） */
+    @Select("select code, day, open, high, low, close, volume, amount from stock_daily_kline"
+            + " where code=#{code} and day between #{start} and #{end} order by day")
+    List<Map<String, Object>> listByCodeRange(@Param("code") String code,
+                                              @Param("start") String start,
+                                              @Param("end") String end);
+
     @Select("select code, amount from stock_daily_kline where day=#{day}")
     List<Map<String, Object>> amountByDay(@Param("day") String day);
 

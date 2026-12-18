@@ -639,6 +639,67 @@ export interface WatchlistPayload {
   time: string
 }
 
+export interface HotStockPlatform {
+  key: string
+  name: string
+  description: string
+  heatLabel: string
+}
+
+export interface HotStockItem {
+  rank: number
+  code: string
+  name?: string | null
+  price?: number | null
+  pct?: number | null
+  heatText?: string | null
+  rankChg?: number | null
+  industry?: string | null
+  concepts?: string | null
+  tag?: string | null
+  extra?: string | null
+}
+
+export interface HotStockResult {
+  platform: string
+  name: string
+  description: string
+  heatLabel: string
+  day: string
+  updatedTime?: string | null
+  source: 'live' | 'cache' | 'snapshot'
+  count: number
+  error?: string
+  items: HotStockItem[]
+}
+
+export interface HotStockCompareItem {
+  key: string
+  name: string
+  description: string
+  heatLabel: string
+  day?: string | null
+  updatedTime?: string | null
+  source?: string
+  total: number
+  listed: boolean
+  rank?: number | null
+  price?: number | null
+  pct?: number | null
+  heatText?: string | null
+  rankChg?: number | null
+  industry?: string | null
+  concepts?: string | null
+  tag?: string | null
+  error?: string
+}
+
+export interface HotStockCompareResult {
+  code: string
+  name?: string | null
+  platforms: HotStockCompareItem[]
+}
+
 export interface ConceptOverviewItem {
   code: string
   name: string
@@ -1437,6 +1498,18 @@ export const api = {
     }),
   testDataSource: (key: string) =>
     request<DataSourceTestResult>(`data_sources/${encodeURIComponent(key)}/test`, { method: 'POST' }),
+
+  // 人气热股
+  hotStockPlatforms: () => request<HotStockPlatform[]>('hot_stock/platforms'),
+  hotStocks: (platform: string, refresh = false) =>
+    request<HotStockResult>(
+      `hot_stock?platform=${encodeURIComponent(platform)}${refresh ? '&refresh=1' : ''}`,
+      { timeoutMs: 30_000 },
+    ),
+  hotStockCompare: (code: string) =>
+    request<HotStockCompareResult>(`hot_stock/compare?code=${encodeURIComponent(code)}`, {
+      timeoutMs: 30_000,
+    }),
 
   // 自选股
   watchlist: () => request<WatchlistPayload>('watchlist'),

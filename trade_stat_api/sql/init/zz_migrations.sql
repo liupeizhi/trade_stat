@@ -398,6 +398,30 @@ JOIN market_stock_universe mu ON mu.code = w.code
 SET w.name = mu.name
 WHERE w.ever_held = 1 AND mu.name IS NOT NULL AND mu.name <> '';
 
+-- ---------------------------------------------------------------------
+-- 20261218 人气热股日快照
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS hot_stock_rank (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    platform VARCHAR(32) NOT NULL,
+    day VARCHAR(10) NOT NULL,
+    rank_no INT NOT NULL,
+    code VARCHAR(10) NOT NULL,
+    name VARCHAR(64) DEFAULT NULL,
+    price DECIMAL(12,3) DEFAULT NULL,
+    pct DECIMAL(10,3) DEFAULT NULL,
+    heat_text VARCHAR(64) DEFAULT NULL,
+    rank_chg INT DEFAULT NULL,
+    industry VARCHAR(64) DEFAULT NULL,
+    concepts VARCHAR(500) DEFAULT NULL,
+    tag VARCHAR(255) DEFAULT NULL,
+    extra VARCHAR(500) DEFAULT NULL,
+    fetched_time DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_platform_day_rank (platform, day, rank_no),
+    KEY idx_platform_day (platform, day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='人气热股每日快照（各平台 Top 100）';
+
 -- 清理辅助存储过程
 DROP PROCEDURE IF EXISTS ts_add_column;
 DROP PROCEDURE IF EXISTS ts_add_index;

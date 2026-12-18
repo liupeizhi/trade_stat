@@ -2,17 +2,23 @@ package com.doorway.tradememo.quotation;
 
 import com.doorway.tradememo.domain.StockQuotation;
 import com.doorway.tradememo.mapper.StockConditionMapper;
+import com.doorway.tradememo.mapper.StockDailyKlineMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 行情服务 —— 本地缓存 + 多数据源降级链。
@@ -42,6 +48,9 @@ public class QuotationChainService {
     @Autowired
     private StockConditionMapper stockConditionMapper;
 
+    @Autowired
+    private StockDailyKlineMapper dailyKlineMapper;
+
     /** 数据源按优先级注入（Spring 会按 List 注入顺序，与声明顺序一致） */
     @Autowired
     private List<QuotationProvider> providers;
@@ -70,8 +79,9 @@ public class QuotationChainService {
             return getKlineIncludingToday(code, start, end, fqt, today);
         }
 
-        // 1) 先看本地缓存
+        // 1) 先看本地缓存，并用全市场日K（stock_daily_kline）补齐最近缺失的尾部
         List<StockQuotation> cached = stockConditionMapper.getByStartEndFqt(code, start, end, fqt);
+        cached = mergeLocalDailyKline(code, start, end, fqt, cached);
 
         // 2) 缓存**完整覆盖**所请求的起止范围 → 直接返回
         //    只判断「非空」是不够的：之前只为窄区间取过行情时，缓存里只有一部分，
@@ -87,7 +97,7 @@ public class QuotationChainService {
             saveQuietly(remote, fqt);
             // 重新读库，保证返回的是合并后的完整序列（含此前缓存的部分）
             List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, end, fqt);
-            return CollectionUtils.isEmpty(merged) ? remote : merged;
+            return mergeLocalDailyKline(code, start, end, fqt, CollectionUtils.isEmpty(merged) ? remote : merged);
         }
 
         // 4) 全部数据源都失败 → 有缓存就返回缓存
@@ -127,13 +137,14 @@ public class QuotationChainService {
         // ① 历史段 [start, 昨天]
         if (start.compareTo(yesterday) <= 0) {
             List<StockQuotation> hist = stockConditionMapper.getByStartEndFqt(code, start, yesterday, fqt);
+            hist = mergeLocalDailyKline(code, start, yesterday, fqt, hist);
             if (!coversRequested(hist, start, yesterday)) {
                 List<StockQuotation> fetched = fetchWithFallback(code, start, yesterday, fqt);
                 if (!CollectionUtils.isEmpty(fetched)) {
                     saveQuietly(fetched, fqt);
                     List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, yesterday, fqt);
                     if (!CollectionUtils.isEmpty(merged)) {
-                        hist = merged;
+                        hist = mergeLocalDailyKline(code, start, yesterday, fqt, merged);
                     }
                 }
             }
@@ -150,12 +161,108 @@ public class QuotationChainService {
             log.debug("[行情] 刷新今日日K code={} 条数={}", code, todayQuotes.size());
         }
 
-        // ③ 以库里的合并结果为准（含今天刚 upsert 的那根）
+        // ③ 以库里的合并结果为准（含今天刚 upsert 的那根），再补本地日K尾部
         List<StockQuotation> merged = stockConditionMapper.getByStartEndFqt(code, start, end, fqt);
         if (!CollectionUtils.isEmpty(merged)) {
-            return merged;
+            return mergeLocalDailyKline(code, start, end, fqt, merged);
         }
-        return fallback;
+        return mergeLocalDailyKline(code, start, end, fqt, fallback);
+    }
+
+    /**
+     * 用全市场日K表（stock_daily_kline，每日由市场看板同步全市场）补齐 stock_condition 缺失的日线。
+     *
+     * 背景：stock_condition 只有被交易计算/手工查询过的股票才有最新数据，
+     * 概念分析里点开任意成分股时，缓存可能停在几天前；stock_daily_kline 已覆盖全市场最新交易日。
+     * 这里只合并「缓存里缺失、且全市场日K里有效」的交易日（fqt=0 不复权），并顺手落库。
+     */
+    private List<StockQuotation> mergeLocalDailyKline(String code, String start, String end, int fqt,
+                                                       List<StockQuotation> list) {
+        List<StockQuotation> base = list == null ? new ArrayList<>() : new ArrayList<>(list);
+        if (fqt != 0 || code == null || start == null || end == null) {
+            return base;
+        }
+        try {
+            List<Map<String, Object>> rows = dailyKlineMapper.listByCodeRange(code, start, end);
+            if (CollectionUtils.isEmpty(rows)) {
+                return base;
+            }
+            Set<String> have = new HashSet<>();
+            for (StockQuotation q : base) {
+                if (q.getDay() != null) {
+                    have.add(q.getDay());
+                }
+            }
+            List<StockQuotation> added = new ArrayList<>();
+            for (Map<String, Object> r : rows) {
+                String day = r.get("day") == null ? null : String.valueOf(r.get("day"));
+                if (day == null || day.isEmpty() || have.contains(day)) {
+                    continue;
+                }
+                BigDecimal open = dec(r.get("open"));
+                BigDecimal high = dec(r.get("high"));
+                BigDecimal low = dec(r.get("low"));
+                BigDecimal close = dec(r.get("close"));
+                BigDecimal volume = dec(r.get("volume"));
+                BigDecimal amount = dec(r.get("amount"));
+                // 跳过停牌/坏数据（开高低收为 0 或价格为 0）
+                if (open == null || high == null || low == null || close == null
+                        || open.signum() <= 0 || high.signum() <= 0 || low.signum() <= 0 || close.signum() <= 0) {
+                    continue;
+                }
+                StockQuotation q = new StockQuotation();
+                q.setId(UUID.randomUUID().toString().replaceAll("-", ""));
+                q.setCode(code);
+                q.setDay(day);
+                q.setOpen(open);
+                q.setHigh(high);
+                q.setLow(low);
+                q.setClose(close);
+                q.setTurnover(volume);
+                q.setTurnoverValue(amount);
+                added.add(q);
+                have.add(day);
+            }
+            if (added.isEmpty()) {
+                return base;
+            }
+            base.addAll(added);
+            base.sort(Comparator.comparing(StockQuotation::getDay, Comparator.nullsLast(String::compareTo)));
+            // 补昨收/涨跌额/涨跌幅（合并后的序列里向前找上一根收盘价）
+            for (int i = 0; i < base.size(); i++) {
+                StockQuotation q = base.get(i);
+                if (q.getLastClose() == null && i > 0 && base.get(i - 1).getClose() != null) {
+                    BigDecimal prev = base.get(i - 1).getClose();
+                    q.setLastClose(prev);
+                    if (q.getClose() != null && prev.signum() > 0) {
+                        BigDecimal diff = q.getClose().subtract(prev);
+                        q.setOffsetValue(diff);
+                        q.setOffsetRate(diff.divide(prev, 6, RoundingMode.HALF_UP)
+                                .multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP));
+                    }
+                }
+            }
+            // 落库（下次直接命中缓存）；只落新增行避免额外覆盖已有精确字段
+            saveQuietly(added, 0);
+            return base;
+        } catch (Exception e) {
+            log.debug("[行情] 合并本地全市场日K失败 code={} {}", code, e.getMessage());
+            return base;
+        }
+    }
+
+    private static BigDecimal dec(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof BigDecimal) {
+            return (BigDecimal) v;
+        }
+        try {
+            return new BigDecimal(String.valueOf(v).trim());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
