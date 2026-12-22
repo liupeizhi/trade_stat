@@ -57,6 +57,11 @@ public interface StockDailyKlineMapper {
             + " max(case when rn = 6 then close end) close5,"
             + " max(case when rn = 21 then close end) close20,"
             + " max(case when rn = 61 then close end) close61,"
+            + " max(case when rn = 1 then high end) highLatest,"
+            + " max(case when rn between 2 and 121 then high end) hi120Prev,"
+            + " max(case when rn between 2 and 251 then high end) hi250Prev,"
+            + " count(case when rn <= 120 then 1 end) cnt120,"
+            + " count(case when rn <= 251 then 1 end) cnt250,"
             + " avg(case when rn between 2 and 21 then close end) ma20Prev,"
             + " avg(case when rn between 3 and 22 then close end) ma20Prev2,"
             + " avg(case when rn between 6 and 25 then close end) ma20Prev5,"
@@ -64,8 +69,8 @@ public interface StockDailyKlineMapper {
             + " from (select code, close, high, low, amount,"
             + "  row_number() over (partition by code order by day desc) rn"
             + "  from stock_daily_kline where day <= #{day}"
-            + "  and day > date_sub(#{day}, interval 200 day)) x"
-            + " where rn <= 61 group by code")
+            + "  and day > date_sub(#{day}, interval 450 day)) x"
+            + " where rn <= 251 group by code")
     List<Map<String, Object>> screenFeatures(@Param("day") String day);
 
     /** 选股器：近 5 日均量 vs 前 5 日均量（按有成交量的交易日顺延，跳过停牌/0 成交量） */
@@ -80,8 +85,8 @@ public interface StockDailyKlineMapper {
     List<Map<String, Object>> screenVolumeAverage(@Param("day") String day);
 
     /** 选股器：每只股票最近 40 根日K（倒序，最新在前），用于「放量突破后缩量回调」形态识别 */
-    @Select("select code, day, high, low, close, volume from ("
-            + " select code, day, high, low, close, volume,"
+    @Select("select code, day, open, high, low, close, volume from ("
+            + " select code, day, open, high, low, close, volume,"
             + "  row_number() over (partition by code order by day desc) rn"
             + "  from stock_daily_kline where day <= #{day}"
             + "  and day > date_sub(#{day}, interval 200 day)) x"

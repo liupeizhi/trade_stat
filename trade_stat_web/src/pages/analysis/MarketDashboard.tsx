@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Flame,
+  GripVertical,
   LayoutDashboard,
   RefreshCw,
   Settings2,
@@ -27,6 +28,9 @@ import { Card } from '@/components/ui'
 import { Modal } from '@/components/Modal'
 import { PageLoading } from '@/components/PageLoading'
 import { StockChartModal } from '@/components/StockChartModal'
+import { EChart } from '@/components/EChart'
+import { useChartTheme } from '@/lib/colors'
+import type { EChartsOption } from 'echarts'
 
 const WIDGETS: Array<{ i: string; label: string; defaultW: number }> = [
   { i: 'indices', label: '指数行情', defaultW: 12 },
@@ -35,6 +39,9 @@ const WIDGETS: Array<{ i: string; label: string; defaultW: number }> = [
   { i: 'radar', label: '情绪雷达', defaultW: 3 },
   { i: 'trend', label: '趋势强度 / 实用监控', defaultW: 3 },
   { i: 'ladder', label: '涨停梯队', defaultW: 3 },
+  { i: 'cap-breadth', label: '市值涨跌分布', defaultW: 6 },
+  { i: 'holder-breadth', label: '股东户数涨跌分布', defaultW: 6 },
+  { i: 'net-value-change', label: '全市场增值 / 贬值', defaultW: 12 },
   { i: 'concept-rank', label: '概念热度', defaultW: 4 },
   { i: 'industry-rank', label: '行业热度', defaultW: 4 },
   { i: 'monitor', label: '自选 / 持仓异动', defaultW: 4 },
@@ -113,6 +120,8 @@ export default function MarketDashboard() {
   const [dateReady, setDateReady] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<DashboardLayoutItem[]>([])
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null)
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
   const [industry, setIndustry] = useState<{ code: string; name: string } | null>(null)
   const [concept, setConcept] = useState<{ code: string; name: string } | null>(null)
@@ -141,8 +150,8 @@ export default function MarketDashboard() {
     queryKey: ['market-dashboard', date],
     queryFn: () => api.marketDashboard(date || null),
     enabled: dateReady,
-    staleTime: 60_000,
-    refetchInterval: date ? false : 120_000,
+    staleTime: 30_000,
+    refetchInterval: date ? false : 60_000,
   })
 
   const layoutQuery = useQuery({
@@ -153,7 +162,12 @@ export default function MarketDashboard() {
 
   const layout = useMemo(() => {
     const saved = layoutQuery.data
-    if (saved && saved.length) return saved
+    if (saved && saved.length) {
+      // 已有自定义布局时，把新增面板追加到末尾，避免新功能对老用户不可见
+      const existing = new Set(saved.map((x) => x.i))
+      const added = DEFAULT_LAYOUT.filter((x) => !existing.has(x.i))
+      return added.length ? [...saved, ...added] : saved
+    }
     return DEFAULT_LAYOUT
   }, [layoutQuery.data])
 
@@ -214,6 +228,26 @@ export default function MarketDashboard() {
         return <TrendWidget data={data} onDetail={(metric, title) => setDetail({ metric, title })} />
       case 'ladder':
         return <LadderWidget data={data} />
+      case 'cap-breadth':
+        return (
+          <BreadthPieWidget
+            title="市值涨跌分布"
+            kind="cap"
+            data={data.capBreadth}
+            extra={data.capBreadth ? `覆盖 ${data.capBreadth.covered} 只 · 总市值加权` : undefined}
+          />
+        )
+      case 'holder-breadth':
+        return (
+          <BreadthPieWidget
+            title="股东户数涨跌分布"
+            kind="holder"
+            data={data.holderBreadth}
+            extra={data.holderBreadth ? `覆盖 ${data.holderBreadth.covered} 只 · 最新披露股东户数` : undefined}
+          />
+        )
+      case 'net-value-change':
+        return <NetValueChangeWidget data={data.netMarketValue} />
       case 'concept-rank':
         return (
           <RankWidget
@@ -302,7 +336,8 @@ export default function MarketDashboard() {
             )}
           </h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            {data?.date ?? '—'} {data?.time ? `· ${data.time}` : ''} · 默认最新交易日 · 已存{' '}
+            {data?.date ?? '—'} {data?.time ? `· ${data.time}` : ''}
+            {data?.realtime ? ' · 盘中实时' : ''} · 默认最新交易日 · 已存{' '}
             {datesQuery.data?.length ?? 0} 个交易日，可回看历史
           </div>
         </div>
@@ -484,7 +519,58 @@ export default function MarketDashboard() {
             {draft.map((item, idx) => {
               const meta = WIDGETS.find((w) => w.i === item.i)
               return (
-                <div key={item.i} className="mb-2 flex flex-wrap items-center gap-1.5 rounded-input border border-border/60 px-2.5 py-2">
+                <div
+                  key={item.i}
+                  onDragOver={(e) => {
+                    if (dragIdx === null) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    if (dragOverIdx !== idx) setDragOverIdx(idx)
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverIdx === idx) setDragOverIdx(null)
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    const from = dragIdx
+                    const to = idx
+                    setDragIdx(null)
+                    setDragOverIdx(null)
+                    if (from === null || from === to) return
+                    setDraft((d) => {
+                      const next = [...d]
+                      const [dragged] = next.splice(from, 1)
+                      next.splice(to, 0, dragged)
+                      return next
+                    })
+                  }}
+                  className={cn(
+                    'mb-2 flex flex-wrap items-center gap-1.5 rounded-input border px-2.5 py-2 transition-colors',
+                    dragIdx === idx
+                      ? 'border-accent/60 bg-accent/5 opacity-70'
+                      : dragOverIdx === idx && dragIdx !== null
+                        ? 'border-accent/60 bg-accent/5'
+                        : 'border-border/60',
+                  )}
+                >
+                  <button
+                    type="button"
+                    draggable
+                    onDragStart={(e) => {
+                      setDragIdx(idx)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', String(idx))
+                    }}
+                    onDragEnd={() => {
+                      setDragIdx(null)
+                      setDragOverIdx(null)
+                    }}
+                    className="inline-flex h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded border border-border text-muted transition-colors hover:bg-elevated hover:text-foreground active:cursor-grabbing"
+                    title="拖拽调整顺序"
+                    aria-label="拖拽调整顺序"
+                  >
+                    <GripVertical size={13} />
+                  </button>
                   <span className="min-w-[92px] flex-1 text-[12.5px]">{meta?.label ?? item.i}</span>
                   <div className="flex items-center rounded-btn border border-border p-0.5">
                     {[2, 3, 4, 6, 8, 12].map((w) => (
@@ -759,6 +845,190 @@ function KpiWidget({ data }: { data: MarketDashboardData }) {
         ))}
       </div>
     </Card>
+  )
+}
+
+function fmtBigValue(v: number): string {
+  if (!Number.isFinite(v)) return '—'
+  if (v >= 1e12) return `${(v / 1e12).toFixed(2)} 万亿`
+  if (v >= 1e8) return `${(v / 1e8).toFixed(2)} 亿`
+  if (v >= 1e4) return `${(v / 1e4).toFixed(0)} 万`
+  return v.toFixed(0)
+}
+
+/** 全市场增值 / 贬值：上涨公司增加的市值 − 下跌公司跌掉的市值 */
+function NetValueChangeWidget({ data }: { data?: MarketDashboardData['netMarketValue'] }) {
+  if (!data || data.covered === 0) {
+    return (
+      <WidgetShell title="全市场增值 / 贬值" extra="按总市值较昨收变化">
+        <div className="flex h-28 items-center justify-center text-[12px] text-muted">暂无市值变化数据</div>
+      </WidgetShell>
+    )
+  }
+  const net = data.net
+  const positive = net > 0
+  const negative = net < 0
+  const tone = positive ? 'text-bull' : negative ? 'text-bear' : 'text-muted'
+  const maxSide = Math.max(data.upIncrease, data.downDecrease, 1)
+  const upW = (data.upIncrease / maxSide) * 100
+  const downW = (data.downDecrease / maxSide) * 100
+  return (
+    <WidgetShell
+      title="全市场增值 / 贬值"
+      extra={`上涨公司增值 − 下跌公司贬值 · 覆盖 ${data.covered} 只`}
+    >
+      <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+        <div>
+          <div className="mb-1 text-[11px] text-muted">全市场净增值</div>
+          <div className={cn('num text-[26px] font-semibold leading-none', tone)}>
+            {positive ? '+' : negative ? '-' : ''}
+            {fmtBigValue(Math.abs(net))}
+            <span className="ml-2 text-[14px] font-medium opacity-85">
+              ({positive ? '+' : ''}
+              {data.ratio.toFixed(2)}%)
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[12px]">
+          <div>
+            <div className="text-[10.5px] text-muted">上涨公司增值（{data.upStocks} 只）</div>
+            <div className="num mt-0.5 text-[15px] font-semibold text-bull">+{fmtBigValue(data.upIncrease)}</div>
+          </div>
+          <div>
+            <div className="text-[10.5px] text-muted">下跌公司贬值（{data.downStocks} 只）</div>
+            <div className="num mt-0.5 text-[15px] font-semibold text-bear">-{fmtBigValue(data.downDecrease)}</div>
+          </div>
+          <div>
+            <div className="text-[10.5px] text-muted">昨收总市值</div>
+            <div className="num mt-0.5 text-[13px] text-secondary">{fmtBigValue(data.prevTotal)}</div>
+          </div>
+          <div>
+            <div className="text-[10.5px] text-muted">当前总市值</div>
+            <div className="num mt-0.5 text-[13px] text-secondary">{fmtBigValue(data.currentTotal)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 flex h-2.5 items-center gap-px overflow-hidden rounded-full bg-elevated">
+        <div className="flex h-full flex-1 justify-end">
+          <div className="h-full rounded-l-full bg-bear/80" style={{ width: `${downW}%` }} title={`下跌公司贬值 ${fmtBigValue(data.downDecrease)}`} />
+        </div>
+        <div className="h-full w-px shrink-0 bg-border" />
+        <div className="flex h-full flex-1 justify-start">
+          <div className="h-full rounded-r-full bg-bull/85" style={{ width: `${upW}%` }} title={`上涨公司增值 ${fmtBigValue(data.upIncrease)}`} />
+        </div>
+      </div>
+      <div className="mt-1 flex items-center justify-between text-[10px] text-muted">
+        <span>贬值 -{fmtBigValue(data.downDecrease)}</span>
+        <span className="text-secondary">净额 {positive ? '+' : negative ? '-' : ''}{fmtBigValue(Math.abs(net))}</span>
+        <span>增值 +{fmtBigValue(data.upIncrease)}</span>
+      </div>
+    </WidgetShell>
+  )
+}
+
+/** 涨跌加权分布环形图：市值总额或最新披露股东户数 */
+function BreadthPieWidget({
+  title,
+  kind,
+  data,
+  extra,
+}: {
+  title: string
+  kind: 'cap' | 'holder'
+  data?: MarketDashboardData['capBreadth']
+  extra?: string
+}) {
+  const palette = useChartTheme()
+  const sides = data
+    ? [
+        { key: 'up', name: '上涨', color: palette.up, ...data.up },
+        { key: 'flat', name: '持平', color: '#9CA3AF', ...data.flat },
+        { key: 'down', name: '下跌', color: palette.down, ...data.down },
+      ]
+    : []
+  const option = useMemo<EChartsOption>(() => {
+    const list = sides.filter((s) => s.value > 0)
+    return {
+      animation: false,
+      backgroundColor: 'transparent',
+      color: list.map((s) => s.color),
+      tooltip: {
+        trigger: 'item',
+        formatter: (params: unknown) => {
+          const p = params as { name: string; value: number; percent: number; dataIndex: number }
+          const s = list[p.dataIndex]
+          return `${p.name}<br/>${fmtBigValue(p.value)}（${p.percent}%）<br/>${s?.stocks ?? 0} 只`
+        },
+      },
+      legend: {
+        bottom: 0,
+        icon: 'circle',
+        itemWidth: 8,
+        itemHeight: 8,
+        itemGap: 12,
+        textStyle: { color: palette.text, fontSize: 10 },
+      },
+      title: {
+        text: fmtBigValue(data?.total ?? 0),
+        subtext: kind === 'cap' ? '总市值' : '总股东户数',
+        left: 'center',
+        top: '33%',
+        textAlign: 'center',
+        textStyle: { color: palette.text, fontSize: 14, fontWeight: 'normal' },
+        subtextStyle: { color: palette.text, fontSize: 10 },
+      },
+      series: [
+        {
+          type: 'pie',
+          radius: ['52%', '74%'],
+          center: ['50%', '44%'],
+          data: list.map((s) => ({ name: s.name, value: s.value })),
+          itemStyle: { borderColor: 'rgba(0,0,0,0.25)', borderWidth: 1 },
+          label: { show: false },
+          labelLine: { show: false },
+          emphasis: {
+            label: { show: true, color: palette.text, fontSize: 11, formatter: '{b}\n{d}%' },
+            labelLine: { show: true, length: 6, length2: 6, lineStyle: { color: palette.axis } },
+          },
+        },
+      ],
+    }
+  }, [sides, data?.total, kind, palette])
+
+  if (!data || data.total <= 0) {
+    return (
+      <WidgetShell title={title} extra={extra}>
+        <div className="flex h-[228px] items-center justify-center text-[12px] text-muted">
+          {kind === 'holder' ? '暂无股东户数数据' : '暂无市值数据'}
+        </div>
+      </WidgetShell>
+    )
+  }
+  return (
+    <WidgetShell title={title} extra={extra}>
+      <EChart option={option} height={170} />
+      <div className="mt-1 grid grid-cols-3 gap-1.5 text-[11px]">
+        {sides.map((s) => (
+          <div
+            key={s.key}
+            className="rounded-input px-2 py-1.5"
+            style={{ backgroundColor: `${s.color}14` }}
+            title={`${s.name}：${s.stocks} 只，占比 ${s.ratio.toFixed(2)}%`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span style={{ color: s.color }}>{s.name}</span>
+              <span className="num font-semibold" style={{ color: s.color }}>
+                {s.ratio.toFixed(2)}%
+              </span>
+            </div>
+            <div className="num mt-0.5 truncate text-[10px] text-muted">
+              {fmtBigValue(s.value)} · {s.stocks} 只
+            </div>
+          </div>
+        ))}
+      </div>
+    </WidgetShell>
   )
 }
 

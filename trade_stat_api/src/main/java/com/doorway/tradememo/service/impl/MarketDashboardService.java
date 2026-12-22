@@ -1,6 +1,7 @@
 package com.doorway.tradememo.service.impl;
 
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.doorway.tradememo.domain.ConceptDaily;
 import com.doorway.tradememo.domain.ConceptMember;
@@ -22,6 +23,9 @@ import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.mapper.StockPositionMapper;
 import com.doorway.tradememo.mapper.StockWatchlistMapper;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
@@ -39,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 市场看板：指数、涨跌分布、情绪雷达、趋势强度、涨跌停/连板、四榜单、概念/行业热度、自选持仓异动。
@@ -68,7 +73,7 @@ public class MarketDashboardService {
     private static final String DEFAULT_LAYOUT =
             "[{\"i\":\"indices\",\"w\":12},{\"i\":\"kpi\",\"w\":12},"
                     + "{\"i\":\"distribution\",\"w\":3},{\"i\":\"radar\",\"w\":3},"
-                    + "{\"i\":\"trend\",\"w\":3},{\"i\":\"ladder\",\"w\":3},"
+                    + "{\"i\":\"trend\",\"w\":3},{\"i\":\"ladder\",\"w\":3},{\"i\":\"cap-breadth\",\"w\":6},{\"i\":\"holder-breadth\",\"w\":6},"
                     + "{\"i\":\"concept-rank\",\"w\":4},{\"i\":\"industry-rank\",\"w\":4},"
                     + "{\"i\":\"monitor\",\"w\":4},{\"i\":\"gainers\",\"w\":2},"
                     + "{\"i\":\"losers\",\"w\":2},{\"i\":\"turnover\",\"w\":2},"
@@ -116,6 +121,25 @@ public class MarketDashboardService {
     private volatile long nameCacheAt = 0;
     private volatile Map<String, String> nameCache = new HashMap<>();
 
+    private final OkHttpClient http = new OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build();
+
+    /** 盘中实时缓存：交易时段页面轮询时复用 30 秒内的计算结果，避免每次轮询都全市重算 */
+    private static final long LIVE_TTL_MS = 30_000L;
+    private final Object computeLock = new Object();
+    private volatile Map<String, Object> liveCache;
+    private volatile long liveCacheAt = 0;
+    private volatile String liveCacheDay;
+
+    /** 最新股东户数全市场接口缓存（6 小时内复用，跨日重新拉取） */
+    private static final long HOLDER_TTL_MS = 6 * 3600_000L;
+    private final Object holderLock = new Object();
+    private volatile Map<String, Double> holderCache;
+    private volatile long holderCacheAt = 0;
+    private volatile String holderCacheDay;
+
     // ================================================================
     // 查询 / 计算
     // ================================================================
@@ -138,18 +162,54 @@ public class MarketDashboardService {
         }
 
         String expected = dataDay();
-        String latest = mapper.latestDay();
-        if (!refresh && latest != null && latest.equals(expected)) {
-            Map<String, Object> data = JSON.parseObject(mapper.get(latest), Map.class);
-            data.put("empty", false);
-            data.put("availableDates", mapper.recentDays(120));
-            return data;
+        boolean trading = isTradingSession();
+        if (!refresh && trading && liveCache != null && expected.equals(liveCacheDay)
+                && System.currentTimeMillis() - liveCacheAt < LIVE_TTL_MS) {
+            return response(liveCache, trading);
         }
-        Map<String, Object> data = compute(expected);
-        mapper.save(expected, JSON.toJSONString(data));
-        data.put("empty", false);
-        data.put("availableDates", mapper.recentDays(120));
-        return data;
+        String latest = mapper.latestDay();
+        if (!refresh && !trading && latest != null && latest.equals(expected)) {
+            String json = mapper.get(latest);
+            if (json != null) {
+                return response(JSON.parseObject(json, Map.class), false);
+            }
+        }
+        synchronized (computeLock) {
+            if (!refresh && trading && liveCache != null && expected.equals(liveCacheDay)
+                    && System.currentTimeMillis() - liveCacheAt < LIVE_TTL_MS) {
+                return response(liveCache, true);
+            }
+            Map<String, Object> data = compute(expected);
+            mapper.save(expected, JSON.toJSONString(data));
+            if (trading) {
+                liveCache = data;
+                liveCacheAt = System.currentTimeMillis();
+                liveCacheDay = expected;
+            } else {
+                liveCache = null;
+                liveCacheDay = null;
+            }
+            return response(data, trading);
+        }
+    }
+
+    private Map<String, Object> response(Map<String, Object> data, boolean realtime) {
+        Map<String, Object> out = new LinkedHashMap<>(data);
+        out.put("empty", false);
+        out.put("realtime", realtime);
+        out.put("availableDates", mapper.recentDays(120));
+        return out;
+    }
+
+    /** A 股交易时段：工作日 09:30-11:30、13:00-15:00 */
+    public static boolean isTradingSession() {
+        LocalDateTime now = LocalDateTime.now();
+        if (now.getDayOfWeek() == DayOfWeek.SATURDAY || now.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            return false;
+        }
+        LocalTime t = now.toLocalTime();
+        return (!t.isBefore(LocalTime.of(9, 30)) && !t.isAfter(LocalTime.of(11, 30)))
+                || (!t.isBefore(LocalTime.of(13, 0)) && !t.isAfter(LocalTime.of(15, 0)));
     }
 
     public List<String> dates(int limit) {
@@ -294,6 +354,21 @@ public class MarketDashboardService {
         amount.put("total", round(amountSum, 2));
         amount.put("avg", total == 0 ? 0 : round(amountSum / total, 2));
         out.put("amount", amount);
+
+        // ===== 涨跌股市值总额比例（总市值加权）=====
+        out.put("capBreadth", capBreadth(stocks));
+        out.put("netMarketValue", netMarketValue(stocks));
+
+        // ===== 涨跌股最新披露股东人数比例 =====
+        long th = System.currentTimeMillis();
+        try {
+            Map<String, Double> holders = latestHolderNumbersCached();
+            out.put("holderBreadth", holderBreadth(stocks, holders));
+            log.info("[看板] 股东户数分布覆盖 {} 只，耗时 {}ms", holders.size(), System.currentTimeMillis() - th);
+        } catch (Exception e) {
+            log.warn("[看板] 股东户数分布计算失败 {}", e.getMessage());
+            out.put("holderBreadth", emptyBreadth());
+        }
 
         log.info("[看板] 广度/分布耗时 {}ms", System.currentTimeMillis() - t2);
         long t3 = System.currentTimeMillis();
@@ -1191,6 +1266,243 @@ public class MarketDashboardService {
         out.sort((a, b) -> Double.compare(Math.abs(num(b.get("pct")) == null ? 0 : num(b.get("pct"))),
                 Math.abs(num(a.get("pct")) == null ? 0 : num(a.get("pct")))));
         return out.subList(0, Math.min(8, out.size()));
+    }
+
+    // ================================================================
+    // 市值 / 股东户数涨跌分布
+    // ================================================================
+
+    /** 全市场增值/贬值：上涨公司增加的市值 − 下跌公司跌掉的市值（按现市值与涨跌幅反推昨收市值） */
+    private Map<String, Object> netMarketValue(Map<String, Map<String, Object>> stocks) {
+        double upIncrease = 0;
+        double downDecrease = 0;
+        double prevTotal = 0;
+        double currentTotal = 0;
+        int upStocks = 0;
+        int downStocks = 0;
+        int flatStocks = 0;
+        int covered = 0;
+        for (Map<String, Object> s : stocks.values()) {
+            Double pct = num(s.get("pct"));
+            Double cap = num(s.get("marketCap"));
+            if (cap == null || cap <= 0) {
+                cap = num(s.get("floatCap"));
+            }
+            if (cap == null || cap <= 0 || pct == null) {
+                continue;
+            }
+            double r = pct / 100.0;
+            if (r <= -0.999) {
+                continue;
+            }
+            double prevCap = cap / (1 + r);
+            double delta = cap - prevCap;
+            covered++;
+            prevTotal += prevCap;
+            currentTotal += cap;
+            if (pct > 0.0001) {
+                upIncrease += delta;
+                upStocks++;
+            } else if (pct < -0.0001) {
+                downDecrease += -delta;
+                downStocks++;
+            } else {
+                flatStocks++;
+            }
+        }
+        double net = upIncrease - downDecrease;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("covered", covered);
+        out.put("upIncrease", round(upIncrease, 2));
+        out.put("downDecrease", round(downDecrease, 2));
+        out.put("net", round(net, 2));
+        out.put("upStocks", upStocks);
+        out.put("downStocks", downStocks);
+        out.put("flatStocks", flatStocks);
+        out.put("prevTotal", round(prevTotal, 2));
+        out.put("currentTotal", round(currentTotal, 2));
+        out.put("ratio", prevTotal > 0 ? round(net / prevTotal * 100, 2) : 0);
+        return out;
+    }
+
+    private Map<String, Object> capBreadth(Map<String, Map<String, Object>> stocks) {
+        double upVal = 0;
+        double flatVal = 0;
+        double downVal = 0;
+        int upCnt = 0;
+        int flatCnt = 0;
+        int downCnt = 0;
+        int covered = 0;
+        for (Map<String, Object> s : stocks.values()) {
+            Double pct = num(s.get("pct"));
+            Double cap = num(s.get("marketCap"));
+            if (cap == null || cap <= 0) {
+                cap = num(s.get("floatCap"));
+            }
+            if (cap == null || cap <= 0 || pct == null) {
+                continue;
+            }
+            covered++;
+            if (pct > 0.0001) {
+                upVal += cap;
+                upCnt++;
+            } else if (pct < -0.0001) {
+                downVal += cap;
+                downCnt++;
+            } else {
+                flatVal += cap;
+                flatCnt++;
+            }
+        }
+        return breadthPayload(covered, upVal, flatVal, downVal, upCnt, flatCnt, downCnt);
+    }
+
+    private Map<String, Object> holderBreadth(Map<String, Map<String, Object>> stocks, Map<String, Double> holders) {
+        double upVal = 0;
+        double flatVal = 0;
+        double downVal = 0;
+        int upCnt = 0;
+        int flatCnt = 0;
+        int downCnt = 0;
+        int covered = 0;
+        if (holders != null && !holders.isEmpty()) {
+            for (Map<String, Object> s : stocks.values()) {
+                String code = s.get("code") == null ? null : String.valueOf(s.get("code"));
+                if (code == null) {
+                    continue;
+                }
+                Double pct = num(s.get("pct"));
+                Double h = holders.get(code);
+                if (pct == null || h == null || h <= 0) {
+                    continue;
+                }
+                covered++;
+                if (pct > 0.0001) {
+                    upVal += h;
+                    upCnt++;
+                } else if (pct < -0.0001) {
+                    downVal += h;
+                    downCnt++;
+                } else {
+                    flatVal += h;
+                    flatCnt++;
+                }
+            }
+        }
+        return breadthPayload(covered, upVal, flatVal, downVal, upCnt, flatCnt, downCnt);
+    }
+
+    private static Map<String, Object> breadthPayload(int covered, double upVal, double flatVal, double downVal,
+                                                     int upCnt, int flatCnt, int downCnt) {
+        double total = upVal + flatVal + downVal;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("covered", covered);
+        out.put("total", round(total, 2));
+        out.put("up", breadthSide(upCnt, upVal, total));
+        out.put("flat", breadthSide(flatCnt, flatVal, total));
+        out.put("down", breadthSide(downCnt, downVal, total));
+        return out;
+    }
+
+    private static Map<String, Object> breadthSide(int count, double value, double total) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("stocks", count);
+        m.put("value", round(value, 2));
+        m.put("ratio", total > 0 ? round(value / total * 100, 2) : 0);
+        return m;
+    }
+
+    private Map<String, Object> emptyBreadth() {
+        return breadthPayload(0, 0, 0, 0, 0, 0, 0);
+    }
+
+    /**
+     * 东财「最新股东户数」全市场接口（RPT_HOLDERNUMLATEST），每页 500 条共约 12 页。
+     * 返回 code -> 最新披露股东户数；失败页跳过，尽量返回已取到的数据。
+     */
+    private Map<String, Double> latestHolderNumbersCached() {
+        String today = LocalDate.now().toString();
+        long now = System.currentTimeMillis();
+        Map<String, Double> cached = holderCache;
+        if (cached != null && !cached.isEmpty() && today.equals(holderCacheDay)
+                && now - holderCacheAt < HOLDER_TTL_MS) {
+            return cached;
+        }
+        synchronized (holderLock) {
+            cached = holderCache;
+            if (cached != null && !cached.isEmpty() && today.equals(holderCacheDay)
+                    && System.currentTimeMillis() - holderCacheAt < HOLDER_TTL_MS) {
+                return cached;
+            }
+            Map<String, Double> fetched = fetchLatestHolderNumbers();
+            if (fetched != null && !fetched.isEmpty()) {
+                holderCache = fetched;
+                holderCacheAt = System.currentTimeMillis();
+                holderCacheDay = today;
+                return fetched;
+            }
+            return cached == null ? new HashMap<>() : cached;
+        }
+    }
+
+    private Map<String, Double> fetchLatestHolderNumbers() {
+        Map<String, Double> out = new HashMap<>();
+        int page = 1;
+        int pages = 1;
+        while (page <= pages && page <= 30) {
+            String url = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+                    + "?reportName=RPT_HOLDERNUMLATEST"
+                    + "&columns=SECURITY_CODE,HOLDER_NUM,END_DATE"
+                    + "&pageNumber=" + page + "&pageSize=500"
+                    + "&sortColumns=END_DATE&sortTypes=-1&source=WEB&client=WEB";
+            JSONObject root = null;
+            for (int attempt = 1; attempt <= 2 && root == null; attempt++) {
+                try {
+                    Request req = new Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36")
+                            .header("Referer", "https://data.eastmoney.com/")
+                            .get()
+                            .build();
+                    try (Response resp = http.newCall(req).execute()) {
+                        if (resp.isSuccessful() && resp.body() != null) {
+                            root = JSON.parseObject(resp.body().string());
+                        }
+                    }
+                } catch (Exception e) {
+                    log.debug("[看板] 股东户数第{}页请求失败 {}", page, e.getMessage());
+                }
+            }
+            if (root == null) {
+                page++;
+                continue;
+            }
+            JSONObject result = root.getJSONObject("result");
+            if (result == null) {
+                break;
+            }
+            Integer p = result.getInteger("pages");
+            if (p != null && p > 0) {
+                pages = p;
+            }
+            JSONArray data = result.getJSONArray("data");
+            if (data == null || data.isEmpty()) {
+                break;
+            }
+            for (int i = 0; i < data.size(); i++) {
+                JSONObject r = data.getJSONObject(i);
+                if (r == null) {
+                    continue;
+                }
+                String code = r.getString("SECURITY_CODE");
+                Double num = num(r.get("HOLDER_NUM"));
+                if (code != null && num != null && num > 0) {
+                    out.put(code, num);
+                }
+            }
+            page++;
+        }
+        return out;
     }
 
     // ================================================================

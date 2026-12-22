@@ -361,6 +361,7 @@ public class StockAnalysisService {
         out.put("endDate", bars.get(n - 1).getDay());
 
         double[] close = new double[n];
+        double[] open = new double[n];
         double[] high = new double[n];
         double[] low = new double[n];
         double[] pct = new double[n];
@@ -369,6 +370,7 @@ public class StockAnalysisService {
         for (int i = 0; i < n; i++) {
             StockQuotation q = bars.get(i);
             close[i] = q.getClose() == null ? 0 : q.getClose().doubleValue();
+            open[i] = q.getOpen() == null || q.getOpen().doubleValue() <= 0 ? close[i] : q.getOpen().doubleValue();
             high[i] = q.getHigh() == null ? close[i] : q.getHigh().doubleValue();
             low[i] = q.getLow() == null ? close[i] : q.getLow().doubleValue();
             double p = 0;
@@ -403,6 +405,13 @@ public class StockAnalysisService {
         double maxDown = 0;
         double amplitudeSum = 0;
         int amplitudeCnt = 0;
+        int highOpenDays = 0;
+        int lowOpenDays = 0;
+        int flatOpenDays = 0;
+        int highOpenHighClose = 0;
+        int highOpenLowClose = 0;
+        int lowOpenHighClose = 0;
+        int lowOpenLowClose = 0;
         for (int i = 0; i < n; i++) {
             double p = pct[i];
             double prevCloseForAmp = 0;
@@ -416,6 +425,29 @@ public class StockAnalysisService {
             if (prevCloseForAmp > 0 && high[i] >= low[i]) {
                 amplitudeSum += (high[i] - low[i]) / prevCloseForAmp * 100;
                 amplitudeCnt++;
+            }
+            // 高开/低开次数 + 高开低走/低开低走/低开高走/高开高走次数
+            if (prevCloseForAmp > 0 && open[i] > 0) {
+                boolean highOpen = open[i] > prevCloseForAmp + 1e-6;
+                boolean lowOpen = open[i] < prevCloseForAmp - 1e-6;
+                boolean highWalk = close[i] >= open[i];
+                if (highOpen) {
+                    highOpenDays++;
+                    if (highWalk) {
+                        highOpenHighClose++;
+                    } else {
+                        highOpenLowClose++;
+                    }
+                } else if (lowOpen) {
+                    lowOpenDays++;
+                    if (highWalk) {
+                        lowOpenHighClose++;
+                    } else {
+                        lowOpenLowClose++;
+                    }
+                } else {
+                    flatOpenDays++;
+                }
             }
             if (p > 5) {
                 bigUp++;
@@ -449,6 +481,13 @@ public class StockAnalysisService {
         out.put("maxUpPct", round2(maxUp));
         out.put("maxDownPct", round2(maxDown));
         out.put("avgAmplitude", amplitudeCnt > 0 ? round2(amplitudeSum / amplitudeCnt) : null);
+        out.put("highOpenDays", highOpenDays);
+        out.put("lowOpenDays", lowOpenDays);
+        out.put("flatOpenDays", flatOpenDays);
+        out.put("highOpenHighCloseDays", highOpenHighClose);
+        out.put("highOpenLowCloseDays", highOpenLowClose);
+        out.put("lowOpenHighCloseDays", lowOpenHighClose);
+        out.put("lowOpenLowCloseDays", lowOpenLowClose);
         out.put("limitUpDays", limitUpDays);
         out.put("limitDownDays", limitDownDays);
         out.put("maxConsecutiveLimitUp", maxConsecutiveLimit);
@@ -706,7 +745,13 @@ public class StockAnalysisService {
                 .append(" / 跌 ").append(fmtPctOrDash(risk.get("maxDownPct")))
                 .append("；最大回撤 ").append(fmtPctOrDash(risk.get("maxDrawdownPct")))
                 .append("；距半年高点 ").append(fmtPctOrDash(risk.get("drawdownFromHighPct")))
-                .append("；距半年低点 ").append(fmtPctOrDash(risk.get("reboundFromLowPct"))).append('\n');
+                .append("；距半年低点 ").append(fmtPctOrDash(risk.get("reboundFromLowPct"))).append('\n');        sb.append("- 开盘与日内形态：高开 ").append(risk.get("highOpenDays")).append(" 次，低开 ")
+                .append(risk.get("lowOpenDays")).append(" 次，平开 ").append(risk.get("flatOpenDays")).append(" 次；")
+                .append("高开高走 ").append(risk.get("highOpenHighCloseDays")).append(" 次，")
+                .append("高开低走 ").append(risk.get("highOpenLowCloseDays")).append(" 次，")
+                .append("低开高走 ").append(risk.get("lowOpenHighCloseDays")).append(" 次，")
+                .append("低开低走 ").append(risk.get("lowOpenLowCloseDays")).append(" 次")
+                .append("（口径：开盘价相对昨收定高/低开，收盘价相对开盘价定高走/低走）\n");
         sb.append("- 单日涨跌超过 ±5% 次数：合计 ").append(risk.get("bigMoveDays"))
                 .append(" 次（上涨 ").append(risk.get("bigUpDays")).append(" 次，下跌 ").append(risk.get("bigDownDays")).append(" 次）")
                 .append("；涨停约 ").append(risk.get("limitUpDays")).append(" 天，跌停约 ").append(risk.get("limitDownDays"))
@@ -1262,7 +1307,7 @@ public class StockAnalysisService {
                     + "### 7. 风险提示\n列出 3~5 条客观风险点（技术破位、量能萎缩、涨幅过大、股东户数快速增加等）。\n"
                     + "### 8. 排雷分析\n"
                     + "用 Markdown 表格逐项回答（表头：排雷项 | 关键数据 | 判断），行依次为：\n"
-                    + "- 价格波动：最近半年（N 个交易日）平均日振幅（(最高价-最低价)/昨收 的均值，X%）、单日涨跌超过 ±5% 的次数（上涨 X 次 / 下跌 Y 次 / 合计）、最大单日涨跌、最大回撤、距半年高点回撤。\n"
+                    + "- 价格波动：最近半年（N 个交易日）平均日振幅（(最高价-最低价)/昨收 的均值，X%）、单日涨跌超过 ±5% 的次数（上涨 X 次 / 下跌 Y 次 / 合计）、高开 X 次 / 低开 Y 次、高开高走 X 次 / 高开低走 Y 次 / 低开高走 Z 次 / 低开低走 W 次（口径：开盘价相对昨收定高/低开，收盘价相对开盘价定高走/低走）、最大单日涨跌、最大回撤、距半年高点回撤。\n"
                     + "- 消息与公告利空：逐条引用给定公告/新闻标题，判断是否存在利空（减持、质押、立案、处罚、预亏、解禁、诉讼、退市风险等）；没有命中就写「未发现明显利空」，并注明仅基于提供的标题。\n"
                     + "- 市值属性：总市值/流通市值与分层（微盘股 <30 亿 / 小盘 30~100 亿 / 中盘 100~500 亿 / 大盘 ≥500 亿）。\n"
                     + "- 题材炒作：结合概念板块、近期涨幅、涨停次数、换手率，判断是否有消息/题材驱动炒作、高位放量或量价背离。\n"

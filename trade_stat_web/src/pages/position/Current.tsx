@@ -175,7 +175,9 @@ export default function Current() {
         : null
 
       const todayProfit = intraday?.todayProfits?.[p.code] ?? null
-      const todayProfitRate = intraday?.todayProfitRates?.[p.code] ?? null
+      // 当日盈亏比例 = 当日盈亏 / 当前持仓市值（清仓/无市值时无法计算）
+      const todayProfitRate =
+        todayProfit != null && marketValue > 0 ? todayProfit / marketValue : null
       // 回本涨幅：现价涨到保本价还需要多少。已清仓或没价格时按 0 处理（显示 —）
       const needPct =
         !cleared && price > 0 && baseCost > 0 ? ((baseCost - price) / price) * 100 : 0
@@ -195,7 +197,7 @@ export default function Current() {
         cumulativeCost,
       }
     })
-  }, [positions, livePrices, intraday?.todayProfits, intraday?.todayProfitRates])
+  }, [positions, livePrices, intraday?.todayProfits])
 
   // ===== 表格排序（数据量小，直接本地排序）=====
   // 默认按市值降序（大仓位在前）
@@ -245,6 +247,10 @@ export default function Current() {
     })
     return { marketValue, profit }
   }, [rows])
+
+  // 整体当日盈亏比例 = 当日盈亏 / 当前持仓市值
+  const overallTodayProfitRate =
+    intraday?.dayProfit != null && totals.marketValue > 0 ? intraday.dayProfit / totals.marketValue : null
 
   // ===== 两个饼图：仓位占比 / 盈亏占比 =====
   const holdPieData = useMemo(
@@ -485,7 +491,7 @@ export default function Current() {
       {
         key: 'todayProfit',
         title: '今日盈亏',
-        width: 86,
+        width: 138,
         numeric: true,
         sortable: true,
         render: (r) =>
@@ -499,27 +505,12 @@ export default function Current() {
               )}
             >
               {fmtMoney(r.todayProfit)}
-            </span>
-          ),
-        rowKey: (r) => r.code,
-      },
-      {
-        key: 'todayProfitRate',
-        title: '今日盈亏比例',
-        width: 86,
-        numeric: true,
-        sortable: true,
-        render: (r) =>
-          r.todayProfitRate == null ? (
-            <span className="num text-muted">—</span>
-          ) : (
-            <span
-              className={cn(
-                'num whitespace-nowrap',
-                r.todayProfitRate > 0 ? 'text-bull' : r.todayProfitRate < 0 ? 'text-bear' : 'text-muted',
+              {r.todayProfitRate != null && (
+                <span className="ml-1 text-[11px] font-normal opacity-80">
+                  ({r.todayProfitRate > 0 ? '+' : ''}
+                  {(r.todayProfitRate * 100).toFixed(2)}%)
+                </span>
               )}
-            >
-              {(r.todayProfitRate * 100).toFixed(2)} %
             </span>
           ),
         rowKey: (r) => r.code,
@@ -731,6 +722,12 @@ export default function Current() {
               >
                 {(intraday?.dayProfit ?? 0) > 0 ? '+' : ''}
                 {fmtMoneyComma(intraday?.dayProfit ?? 0)}
+                {overallTodayProfitRate != null && (
+                  <span className="ml-2 text-[15px] font-medium opacity-85">
+                    ({overallTodayProfitRate > 0 ? '+' : ''}
+                    {(overallTodayProfitRate * 100).toFixed(2)}%)
+                  </span>
+                )}
               </div>
             </div>
             <Stat label="当前盈亏" value={fmtMoneyComma(totals.profit)} tone={totals.profit} />

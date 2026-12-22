@@ -352,7 +352,7 @@ export default function AiAnalysis() {
         <div className="mr-auto">
           <h1 className="text-lg font-semibold">AI 分析</h1>
           <div className="mt-0.5 text-[12px] text-muted">
-            日 K · 关键价位 · AI 多维分析（技术 / 基本面 / 产业链 / 财务 / 消息面 / 股东人数 / 排雷 / 舆情 / 买卖建议），自动注入半年波动、市值分层、公告新闻利空、股吧多空比例、同行业市占率对比
+            日K · 关键价位 · AI 多维分析
           </div>
         </div>
 
@@ -883,6 +883,12 @@ function RiskStrip({ risk }: { risk: AnalysisRisk }) {
         半年涨跌 <span className={cn('num font-medium', (risk.halfYearChangePct ?? 0) > 0 ? 'text-bull' : (risk.halfYearChangePct ?? 0) < 0 ? 'text-bear' : 'text-foreground')}>{fmt(risk.halfYearChangePct)}</span>
         · 最大回撤 <span className="num text-bear">{fmt(risk.maxDrawdownPct)}</span>
         · 平均振幅 <span className="num font-medium text-foreground">{risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}</span>
+      </span>
+      <span className="text-muted">
+        高开 <span className="num font-medium text-foreground">{risk.highOpenDays ?? 0}</span> / 低开{' '}
+        <span className="num font-medium text-foreground">{risk.lowOpenDays ?? 0}</span>
+        {' '}· 高开高走 {risk.highOpenHighCloseDays ?? 0} / 高开低走 {risk.highOpenLowCloseDays ?? 0} / 低开高走{' '}
+        {risk.lowOpenHighCloseDays ?? 0} / 低开低走 {risk.lowOpenLowCloseDays ?? 0}
       </span>
       <span className="text-muted">
         市值{' '}

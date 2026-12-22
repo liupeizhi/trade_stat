@@ -106,6 +106,9 @@ public class StockScreenerService {
                 "近15个交易日内出现放量突破：收盘突破前20日最高价、当日涨幅≥3%、成交量≥前5日均量1.8倍；随后1~15日缩量回调：自突破日高点回撤1.5%~15%、收盘未跌破突破日最低价且守住MA20、回调期均量≤突破日成交量65%、最新日量≤突破日80%，成交额≥2亿，排除ST和破位",
                 rule("breakoutPullback", true, "amountMin", 2, "excludeSt", true, "excludeBroken", true,
                         "sortBy", "amount", "limit", 50)));
+        out.add(preset("dragon_capture", "擒龙战法",
+                "①股价创近半年（120日）或一年（250日）新高；②MA5>MA10>MA20>MA60多头排列且股价在MA5上方；③近4日内出现放量突破大阳线（涨幅≥5%、量≥前5日均量1.8倍、收盘突破前20日高点）或向上跳空缺口；④属于当前热度前20的热门概念板块且为板块前排（龙头或板块内涨幅前10）；⑤突破后调整≤3天且收盘不破MA10；排除ST",
+                rule("dragonCapture", true, "excludeSt", true, "sortBy", "amount", "limit", 50)));
         out.add(preset("ma_turn_up", "均线走平拐头", "20日涨幅0%~15%，60日涨幅不超过25%，近5日均量较前5日增长10%~80%，距MA20 0%~8%，MA20刚走平或拐头向上，上涨/下跌量比>1.2，排除ST",
                 rule("gain20Min", 0, "gain20Max", 15, "gain60Max", 25, "vol5ChangeMin", 10, "vol5ChangeMax", 80,
                         "ma20DevMin", 0, "ma20DevMax", 8, "ma20FlatOrTurnUp", true, "upDownVolRatioMin", 1.2,
@@ -487,6 +490,22 @@ public class StockScreenerService {
             // 近期放量突破后缩量回调
             applyBreakoutPullback(f, recentBars.get(code), ma20);
 
+            // 擒龙战法：新高 + 多头 + 放量突破/缺口 + 调整≤3天不破MA10
+            boolean newHighPeriod = false;
+            Double highLatest = num(k.get("highLatest"));
+            Double hi120Prev = num(k.get("hi120Prev"));
+            Double hi250Prev = num(k.get("hi250Prev"));
+            int cnt120 = num(k.get("cnt120")) == null ? 0 : num(k.get("cnt120")).intValue();
+            int cnt250 = num(k.get("cnt250")) == null ? 0 : num(k.get("cnt250")).intValue();
+            if (cnt120 >= 100 && hi120Prev != null && highLatest != null && highLatest >= hi120Prev - 1e-6) {
+                newHighPeriod = true;
+            }
+            if (cnt250 >= 240 && hi250Prev != null && highLatest != null && highLatest >= hi250Prev - 1e-6) {
+                newHighPeriod = true;
+            }
+            f.put("newHigh120", newHighPeriod);
+            applyDragonCapture(f, recentBars.get(code), close, ma5, ma10, ma20, ma60, newHighPeriod);
+
             boolean newHigh = cnt >= 60 && hi60 != null && close >= hi60 - 1e-6;
             boolean newLow = cnt >= 60 && lo60 != null && close <= lo60 + 1e-6;
             boolean maBull = cnt >= 60 && ma5 != null && ma10 != null && ma20 != null && ma60 != null
@@ -532,8 +551,19 @@ public class StockScreenerService {
             if (Boolean.TRUE.equals(f.get("breakoutPullback"))) {
                 tags.add("突破回调");
             }
+            if (Boolean.TRUE.equals(f.get("dragonCapture"))) {
+                tags.add("擒龙战法");
+            } else if (Boolean.TRUE.equals(f.get("dragonBreakout")) && Boolean.TRUE.equals(f.get("dragonHotSector"))) {
+                tags.add("擒龙形态");
+            }
             f.put("tags", tags);
             out.add(f);
+        }
+        // 擒龙战法条件④：当前市场最热门板块（热度前20概念）+ 板块前排股（龙头或板块内涨幅前10）
+        try {
+            applyHotSectorFrontRow(out, day);
+        } catch (Exception e) {
+            log.warn("[选股器] 热门板块前排计算失败 {}", e.getMessage());
         }
         featureDay = day;
         featureAt = System.currentTimeMillis();
@@ -647,6 +677,252 @@ public class StockScreenerService {
         }
     }
 
+    /**
+     * 擒龙战法形态部分：
+     * - 近 4 个交易日内出现放量突破大阳线或向上跳空缺口；
+     * - 突破后调整天数（截至最新交易日）≤3 天，且回调收盘不破 MA10；
+     * - MA5>MA10>MA20>MA60 且收盘在 MA5 上方。
+     * 热门板块/前排股条件在 applyHotSectorFrontRow 里合并。
+     */
+    private static void applyDragonCapture(Map<String, Object> f, List<Map<String, Object>> bars,
+                                           Double close, Double ma5, Double ma10, Double ma20, Double ma60,
+                                           boolean newHighPeriod) {
+        f.put("dragonCapture", false);
+        f.put("dragonBreakout", false);
+        f.put("dragonHotSector", false);
+        f.put("newHigh120", newHighPeriod);
+        if (bars == null || bars.size() < 25 || close == null || close <= 0
+                || ma5 == null || ma10 == null || ma20 == null || ma60 == null) {
+            return;
+        }
+        double[] closes = new double[bars.size()];
+        for (int i = 0; i < bars.size(); i++) {
+            Double c = num(bars.get(i).get("close"));
+            closes[i] = c == null ? 0 : c;
+        }
+        boolean maBull = ma5 > ma10 && ma10 > ma20 && ma20 > ma60;
+        boolean aboveMa5 = close > ma5;
+        if (!newHighPeriod || !maBull || !aboveMa5) {
+            return;
+        }
+        // 近 4 日（含最新日）寻找放量突破大阳线或跳空缺口
+        int breakoutAt = -1;
+        String breakoutType = null;
+        for (int b = 0; b <= 3 && b < bars.size(); b++) {
+            if (b + 20 >= bars.size()) {
+                continue;
+            }
+            Map<String, Object> bar = bars.get(b);
+            Double o = num(bar.get("open"));
+            Double c = num(bar.get("close"));
+            Double h = num(bar.get("high"));
+            Double l = num(bar.get("low"));
+            Double v = num(bar.get("volume"));
+            Double prevC = num(bars.get(b + 1).get("close"));
+            Double prevH = num(bars.get(b + 1).get("high"));
+            if (o == null || c == null || h == null || l == null || v == null || v <= 0
+                    || prevC == null || prevC <= 0 || prevH == null) {
+                continue;
+            }
+            double prevHigh20 = Double.NEGATIVE_INFINITY;
+            for (int j = b + 1; j <= b + 20; j++) {
+                Double hh = num(bars.get(j).get("high"));
+                if (hh != null) {
+                    prevHigh20 = Math.max(prevHigh20, hh);
+                }
+            }
+            double volSum = 0;
+            int volCnt = 0;
+            for (int j = b + 1; j <= b + 5 && j < bars.size(); j++) {
+                Double vv = num(bars.get(j).get("volume"));
+                if (vv != null && vv > 0) {
+                    volSum += vv;
+                    volCnt++;
+                }
+            }
+            if (volCnt == 0) {
+                continue;
+            }
+            double volRatio = v / (volSum / volCnt);
+            double pct = (c / prevC - 1) * 100;
+            boolean bigYang = pct >= 5.0 && c > o && volRatio >= 1.8 && c > prevHigh20;
+            boolean gap = l > prevH * 1.001 && c > o && volRatio >= 1.2;
+            if (bigYang || gap) {
+                breakoutAt = b;
+                breakoutType = bigYang ? "放量突破大阳线" : "向上跳空缺口";
+                f.put("dragonBreakoutDaysAgo", b);
+                f.put("dragonBreakoutType", breakoutType);
+                f.put("dragonBreakoutPct", round(pct, 2));
+                f.put("dragonBreakoutVolRatio", round(volRatio, 2));
+                break;
+            }
+        }
+        if (breakoutAt < 0) {
+            return;
+        }
+        // 调整 ≤3 天：突破后交易日数量 = breakoutAt（0 表示今天突破）
+        if (breakoutAt > 3) {
+            return;
+        }
+        // 回调不破 MA10：最新收盘及突破后每日收盘均在各自 MA10 上方
+        boolean holdMa10 = close >= ma10;
+        for (int j = 0; j < breakoutAt && holdMa10; j++) {
+            double ma10j = avg(closes, j, 10);
+            if (ma10j > 0 && closes[j] < ma10j) {
+                holdMa10 = false;
+            }
+        }
+        if (!holdMa10) {
+            return;
+        }
+        f.put("dragonBreakout", true);
+        f.put("dragonPullbackDays", breakoutAt);
+        f.put("dragonHoldMa10", true);
+    }
+
+    private static double avg(double[] v, int from, int len) {
+        double sum = 0;
+        int cnt = 0;
+        for (int i = from; i < from + len && i < v.length; i++) {
+            if (v[i] > 0) {
+                sum += v[i];
+                cnt++;
+            }
+        }
+        return cnt > 0 ? sum / cnt : 0;
+    }
+
+    /** 当前市场热门概念（热度前 20）及其前排股（龙头或板块内涨幅前 10），合并到擒龙战法条件 */
+    private void applyHotSectorFrontRow(List<Map<String, Object>> features, String day) {
+        Map<String, Map<String, Object>> byCode = new LinkedHashMap<>();
+        for (Map<String, Object> f : features) {
+            f.put("dragonHotSector", false);
+            byCode.put(str(f.get("code")), f);
+        }
+        String conceptDay = null;
+        try {
+            conceptDay = conceptDailyMapper.maxDay();
+        } catch (Exception ignore) {
+        }
+        if (conceptDay == null || conceptDay.isEmpty()) {
+            conceptDay = day;
+        }
+        List<ConceptDaily> concepts;
+        try {
+            concepts = conceptDailyMapper.listByDay(conceptDay);
+        } catch (Exception e) {
+            return;
+        }
+        if (CollectionUtils.isEmpty(concepts)) {
+            return;
+        }
+        concepts.sort((a, b) -> Double.compare(
+                b.getHeatScore() == null ? -1e9 : b.getHeatScore().doubleValue(),
+                a.getHeatScore() == null ? -1e9 : a.getHeatScore().doubleValue()));
+        int hotN = Math.min(20, concepts.size());
+        List<ConceptDaily> hotList = concepts.subList(0, hotN);
+        Map<String, ConceptDaily> hotMap = new LinkedHashMap<>();
+        List<String> hotCodes = new ArrayList<>();
+        for (ConceptDaily c : hotList) {
+            if (c.getCode() != null) {
+                hotMap.put(c.getCode(), c);
+                hotCodes.add(c.getCode());
+            }
+        }
+        if (hotCodes.isEmpty()) {
+            return;
+        }
+        Map<String, List<ConceptMember>> membersByConcept = new LinkedHashMap<>();
+        try {
+            for (ConceptMember m : conceptMemberMapper.listByConcepts(hotCodes)) {
+                if (m.getConceptCode() == null || m.getStockCode() == null) {
+                    continue;
+                }
+                membersByConcept.computeIfAbsent(m.getConceptCode(), k -> new ArrayList<>()).add(m);
+            }
+        } catch (Exception e) {
+            return;
+        }
+        Map<String, Map<String, Object>> sectorInfo = new LinkedHashMap<>();
+        for (Map.Entry<String, List<ConceptMember>> e : membersByConcept.entrySet()) {
+            ConceptDaily cd = hotMap.get(e.getKey());
+            if (cd == null) {
+                continue;
+            }
+            List<Map<String, Object>> members = new ArrayList<>();
+            for (ConceptMember m : e.getValue()) {
+                Map<String, Object> f = byCode.get(m.getStockCode());
+                if (f != null) {
+                    members.add(f);
+                }
+            }
+            members.sort((a, b) -> {
+                double pa = num(a.get("pct")) == null ? -1e9 : num(a.get("pct"));
+                double pb = num(b.get("pct")) == null ? -1e9 : num(b.get("pct"));
+                if (pa != pb) {
+                    return Double.compare(pb, pa);
+                }
+                double aa = num(a.get("amount")) == null ? 0 : num(a.get("amount"));
+                double ab = num(b.get("amount")) == null ? 0 : num(b.get("amount"));
+                return Double.compare(ab, aa);
+            });
+            for (int i = 0; i < members.size(); i++) {
+                Map<String, Object> f = members.get(i);
+                String code = str(f.get("code"));
+                int rank = i + 1;
+                boolean leader = cd.getLeaderCode() != null && cd.getLeaderCode().equals(code);
+                boolean front = rank <= 10 || leader;
+                Map<String, Object> info = sectorInfo.get(code);
+                if (info == null) {
+                    info = new LinkedHashMap<>();
+                    info.put("front", false);
+                    info.put("bestRank", Integer.MAX_VALUE);
+                    info.put("concepts", new ArrayList<String>());
+                    sectorInfo.put(code, info);
+                }
+                if (front) {
+                    info.put("front", true);
+                    if (rank < (Integer) info.get("bestRank")) {
+                        info.put("bestRank", rank);
+                    }
+                }
+                @SuppressWarnings("unchecked")
+                List<String> names = (List<String>) info.get("concepts");
+                if (cd.getName() != null && !names.contains(cd.getName()) && names.size() < 4) {
+                    names.add(cd.getName());
+                }
+            }
+        }
+        for (Map.Entry<String, Map<String, Object>> e : sectorInfo.entrySet()) {
+            String code = e.getKey();
+            Map<String, Object> f = byCode.get(code);
+            if (f == null) {
+                continue;
+            }
+            Map<String, Object> info = e.getValue();
+            boolean front = Boolean.TRUE.equals(info.get("front"));
+            @SuppressWarnings("unchecked")
+            List<String> names = (List<String>) info.get("concepts");
+            String conceptNames = names.isEmpty() ? null : String.join(" / ", names);
+            f.put("hotConcepts", conceptNames);
+            if (front) {
+                f.put("dragonHotSector", true);
+                Object bestRank = info.get("bestRank");
+                if (bestRank instanceof Integer && (Integer) bestRank < Integer.MAX_VALUE) {
+                    f.put("dragonSectorRank", bestRank);
+                }
+            }
+            if (Boolean.TRUE.equals(f.get("dragonBreakout")) && Boolean.TRUE.equals(f.get("dragonHotSector"))) {
+                f.put("dragonCapture", true);
+                @SuppressWarnings("unchecked")
+                List<String> tags = (List<String>) f.get("tags");
+                if (tags != null && !tags.contains("擒龙战法")) {
+                    tags.add("擒龙战法");
+                }
+            }
+        }
+    }
+
     private Map<String, Object> toRow(Map<String, Object> f) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("code", f.get("code"));
@@ -675,6 +951,13 @@ public class StockScreenerService {
         row.put("breakoutRetrace", f.get("breakoutRetrace"));
         row.put("pullbackVolRatio", f.get("pullbackVolRatio"));
         row.put("breakoutPullback", f.get("breakoutPullback"));
+        row.put("dragonCapture", f.get("dragonCapture"));
+        row.put("dragonBreakoutDaysAgo", f.get("dragonBreakoutDaysAgo"));
+        row.put("dragonBreakoutType", f.get("dragonBreakoutType"));
+        row.put("dragonPullbackDays", f.get("dragonPullbackDays"));
+        row.put("dragonSectorRank", f.get("dragonSectorRank"));
+        row.put("hotConcepts", f.get("hotConcepts"));
+        row.put("newHigh120", f.get("newHigh120"));
         row.put("tags", f.get("tags"));
         if (f.get("aiReason") != null) {
             row.put("aiReason", f.get("aiReason"));
@@ -765,6 +1048,9 @@ public class StockScreenerService {
             return false;
         }
         if (Boolean.TRUE.equals(r.get("breakoutPullback")) && !Boolean.TRUE.equals(f.get("breakoutPullback"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("dragonCapture")) && !Boolean.TRUE.equals(f.get("dragonCapture"))) {
             return false;
         }
         return true;
@@ -858,7 +1144,8 @@ public class StockScreenerService {
                 }
             } else if ("maBullish".equals(k) || "newHigh60".equals(k) || "newLow60".equals(k)
                     || "excludeSt".equals(k) || "excludeBroken".equals(k) || "excludeNewLow60".equals(k)
-                    || "ma20FlatOrTurnUp".equals(k) || "breakoutPullback".equals(k)) {
+                    || "ma20FlatOrTurnUp".equals(k) || "breakoutPullback".equals(k)
+                    || "dragonCapture".equals(k)) {
                 out.put(k, Boolean.TRUE.equals(v) || "true".equalsIgnoreCase(String.valueOf(v)));
             } else if ("industry".equals(k) || "concept".equals(k) || "sortBy".equals(k)) {
                 if (v != null && !String.valueOf(v).trim().isEmpty()) {
@@ -943,6 +1230,9 @@ public class StockScreenerService {
         if (Boolean.TRUE.equals(r.get("breakoutPullback"))) {
             out.add("近期放量突破后缩量回调（守MA20）");
         }
+        if (Boolean.TRUE.equals(r.get("dragonCapture"))) {
+            out.add("擒龙战法（新高+多头+放量突破/缺口+热门板块前排+调整≤3天不破MA10）");
+        }
         if (r.get("industry") != null) {
             out.add("行业含「" + r.get("industry") + "」");
         }
@@ -1014,7 +1304,8 @@ public class StockScreenerService {
                     + "布尔字段：maBullish（均线多头 MA5>MA10>MA20>MA60）、newHigh60（创60日新高）、newLow60（创60日新低）、\n"
                     + "excludeSt（排除ST，默认 true）、excludeBroken（排除同时跌破MA20与MA60的破位股）、excludeNewLow60、"
                     + "ma20FlatOrTurnUp（MA20 刚走平或刚拐头向上）、"
-                    + "breakoutPullback（近期放量突破20日高点后缩量回调，守住MA20）。\n"
+                    + "breakoutPullback（近期放量突破20日高点后缩量回调，守住MA20）、"
+                    + "dragonCapture（擒龙战法：近半年/一年新高+均线多头在MA5上方+近4日放量突破大阳线或跳空缺口+热门板块前排+调整≤3天不破MA10）。\n"
                     + "数组字段：aboveMa（如 [\"ma5\",\"ma20\",\"ma60\"]，收盘站上这些均线）、belowMa。\n"
                     + "字符串字段：industry（所属行业包含，如 \"银行\"）、concept（所属概念包含，如 \"人工智能\"）、"
                     + "sortBy（amount/pct/turnoverRate/volRatio/totalMv/gain20/ma20Dev，默认 amount）、sortDesc（默认 true）。\n"

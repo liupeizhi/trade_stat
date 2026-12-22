@@ -167,6 +167,7 @@ function riskStripHtml(risk?: AnalysisRisk | null): string {
     `市值 ${cap}${risk.capClass ? ` · ${risk.capClass}` : ''}`,
     `<span class="${risk.broken ? 'tag-down' : 'tag-up'}">${risk.broken ? '已破位' : '未破位'}</span>`,
     `<span class="${(risk.negativeCount ?? 0) > 0 ? 'tag-warn' : 'tag-up'}">利空命中 ${risk.negativeCount ?? 0} 条</span>`,
+    `高开 <b>${risk.highOpenDays ?? 0}</b> 次 / 低开 <b>${risk.lowOpenDays ?? 0}</b> 次 · 高开高走 ${risk.highOpenHighCloseDays ?? 0} / 高开低走 ${risk.highOpenLowCloseDays ?? 0} / 低开高走 ${risk.lowOpenHighCloseDays ?? 0} / 低开低走 ${risk.lowOpenLowCloseDays ?? 0}`,
     `半年涨停约 <span class="up">${risk.limitUpDays ?? 0}</span> 天`,
   ]
   return `<div class="strip"><span class="strip-key">排雷数据</span>${parts.join(' &nbsp; ')}</div>`
@@ -778,7 +779,7 @@ function riskStripPlain(risk?: AnalysisRisk | null): string {
   const cap = risk.totalMv == null ? '—' : `${Number(risk.totalMv).toFixed(1)} 亿`
   return `排雷数据：半年 ±5% 波动 ${risk.bigMoveDays ?? 0} 次（涨 ${risk.bigUpDays ?? 0} / 跌 ${risk.bigDownDays ?? 0}）｜半年涨跌 ${fmtPct(
     risk.halfYearChangePct,
-  )}｜最大回撤 ${fmtPct(risk.maxDrawdownPct)}｜平均振幅 ${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}｜市值 ${cap}${risk.capClass ? ` ${risk.capClass}` : ''}｜${
+  )}｜最大回撤 ${fmtPct(risk.maxDrawdownPct)}｜平均振幅 ${risk.avgAmplitude == null ? '—' : `${Number(risk.avgAmplitude).toFixed(2)}%`}｜高开 ${risk.highOpenDays ?? 0} 次 / 低开 ${risk.lowOpenDays ?? 0} 次（高开高走 ${risk.highOpenHighCloseDays ?? 0} / 高开低走 ${risk.highOpenLowCloseDays ?? 0} / 低开高走 ${risk.lowOpenHighCloseDays ?? 0} / 低开低走 ${risk.lowOpenLowCloseDays ?? 0}）｜市值 ${cap}${risk.capClass ? ` ${risk.capClass}` : ''}｜${
     risk.broken ? '已破位' : '未破位'
   }｜利空命中 ${risk.negativeCount ?? 0} 条｜半年涨停约 ${risk.limitUpDays ?? 0} 天`
 }

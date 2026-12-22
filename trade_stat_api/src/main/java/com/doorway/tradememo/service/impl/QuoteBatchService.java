@@ -15,7 +15,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -57,6 +60,13 @@ public class QuoteBatchService {
     private DataSourceService dataSourceService;
 
     private final Map<String, Entry> cache = new ConcurrentHashMap<>();
+
+    /** 全市场批量拉取并行池：串行 70 批东财 ulist 要 2 分钟左右，并行后十几秒内完成 */
+    private final ExecutorService fetchPool = Executors.newFixedThreadPool(8, r -> {
+        Thread t = new Thread(r, "quote-batch");
+        t.setDaemon(true);
+        return t;
+    });
 
     /** 返回 code → 行情（price/pct/amount/turnoverRate/volRatio/high/low/open/preClose/marketCap/floatCap/quoteName） */
     public Map<String, Map<String, Object>> fetch(List<String> codes) {
@@ -114,26 +124,36 @@ public class QuoteBatchService {
 
     private Map<String, Map<String, Object>> fetchEastMoney(List<String> codes) {
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        List<CompletableFuture<Map<String, Map<String, Object>>>> futures = new ArrayList<>();
         int from = 0;
         while (from < codes.size()) {
             int to = Math.min(from + 80, codes.size());
-            String secids = secids(codes.subList(from, to));
-            boolean ok = false;
-            for (String host : EM_HOSTS) {
-                if (ok) {
-                    break;
-                }
-                for (int attempt = 1; attempt <= 2; attempt++) {
-                    Map<String, Map<String, Object>> batch = fetchEastMoneyBatch(host, secids);
-                    if (!batch.isEmpty()) {
-                        out.putAll(batch);
-                        ok = true;
-                        break;
-                    }
-                    sleep(120);
-                }
-            }
+            final List<String> sub = new ArrayList<>(codes.subList(from, to));
+            futures.add(CompletableFuture.supplyAsync(() -> fetchEastMoneyChunk(sub), fetchPool));
             from = to;
+        }
+        for (CompletableFuture<Map<String, Map<String, Object>>> f : futures) {
+            try {
+                out.putAll(f.get(30, TimeUnit.SECONDS));
+            } catch (Exception e) {
+                log.debug("[批量行情] 东财批次等待失败 {}", e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Map<String, Object>> fetchEastMoneyChunk(List<String> codes) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        String secids = secids(codes);
+        for (String host : EM_HOSTS) {
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                Map<String, Map<String, Object>> batch = fetchEastMoneyBatch(host, secids);
+                if (!batch.isEmpty()) {
+                    out.putAll(batch);
+                    return out;
+                }
+                sleep(80);
+            }
         }
         return out;
     }
@@ -197,59 +217,72 @@ public class QuoteBatchService {
 
     private Map<String, Map<String, Object>> fetchTencent(List<String> codes) {
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        List<CompletableFuture<Map<String, Map<String, Object>>>> futures = new ArrayList<>();
         int from = 0;
         while (from < codes.size()) {
             int to = Math.min(from + 50, codes.size());
-            StringBuilder q = new StringBuilder();
-            for (int i = from; i < to; i++) {
-                if (q.length() > 0) {
-                    q.append(',');
-                }
-                String code = codes.get(i);
-                // 北交所（4/8/92 开头）腾讯行情前缀是 bj，沪市 sh，其余 sz
-                String prefix = code.startsWith("6") ? "sh"
-                        : (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) ? "bj" : "sz";
-                q.append(prefix).append(code);
-            }
-            Request request = new Request.Builder()
-                    .url("https://qt.gtimg.cn/q=" + q)
-                    .header("User-Agent", UA)
-                    .get()
-                    .build();
-            try (Response resp = client.newCall(request).execute()) {
-                if (resp.isSuccessful() && resp.body() != null) {
-                    String text = new String(resp.body().bytes(), Charset.forName("GBK"));
-                    for (String line : text.split(";")) {
-                        int eq = line.indexOf('=');
-                        if (eq < 0) {
-                            continue;
-                        }
-                        String payload = line.substring(eq + 1).replace("\"", "").trim();
-                        String[] f = payload.split("~");
-                        if (f.length < 50) {
-                            continue;
-                        }
-                        Map<String, Object> m = new LinkedHashMap<>();
-                        m.put("quoteName", f[1]);
-                        m.put("price", num(f[3]));
-                        m.put("pct", num(f[32]));
-                        m.put("volume", num(f[6]) == null ? null : num(f[6]) * 100);
-                        m.put("amount", num(f[37]) == null ? null : num(f[37]) * 10000);
-                        m.put("turnoverRate", num(f[38]));
-                        m.put("volRatio", f.length > 49 ? num(f[49]) : null);
-                        m.put("high", num(f[33]));
-                        m.put("low", num(f[34]));
-                        m.put("open", num(f[5]));
-                        m.put("preClose", num(f[4]));
-                        m.put("floatCap", num(f[44]) == null ? null : num(f[44]) * 1e8);
-                        m.put("marketCap", num(f[45]) == null ? null : num(f[45]) * 1e8);
-                        out.put(f[2], m);
-                    }
-                }
-            } catch (Exception e) {
-                log.debug("[批量行情] 腾讯失败 {}", e.getMessage());
-            }
+            final List<String> sub = new ArrayList<>(codes.subList(from, to));
+            futures.add(CompletableFuture.supplyAsync(() -> fetchTencentChunk(sub), fetchPool));
             from = to;
+        }
+        for (CompletableFuture<Map<String, Map<String, Object>>> f : futures) {
+            try {
+                out.putAll(f.get(30, TimeUnit.SECONDS));
+            } catch (Exception e) {
+                log.debug("[批量行情] 腾讯批次等待失败 {}", e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Map<String, Object>> fetchTencentChunk(List<String> codes) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        StringBuilder q = new StringBuilder();
+        for (String code : codes) {
+            if (q.length() > 0) {
+                q.append(',');
+            }
+            String prefix = code.startsWith("6") ? "sh"
+                    : (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) ? "bj" : "sz";
+            q.append(prefix).append(code);
+        }
+        Request request = new Request.Builder()
+                .url("https://qt.gtimg.cn/q=" + q)
+                .header("User-Agent", UA)
+                .get()
+                .build();
+        try (Response resp = client.newCall(request).execute()) {
+            if (resp.isSuccessful() && resp.body() != null) {
+                String text = new String(resp.body().bytes(), Charset.forName("GBK"));
+                for (String line : text.split(";")) {
+                    int eq = line.indexOf('=');
+                    if (eq < 0) {
+                        continue;
+                    }
+                    String payload = line.substring(eq + 1).replace("\"", "").trim();
+                    String[] f = payload.split("~");
+                    if (f.length < 50) {
+                        continue;
+                    }
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("quoteName", f[1]);
+                    m.put("price", num(f[3]));
+                    m.put("pct", num(f[32]));
+                    m.put("volume", num(f[6]) == null ? null : num(f[6]) * 100);
+                    m.put("amount", num(f[37]) == null ? null : num(f[37]) * 10000);
+                    m.put("turnoverRate", num(f[38]));
+                    m.put("volRatio", f.length > 49 ? num(f[49]) : null);
+                    m.put("high", num(f[33]));
+                    m.put("low", num(f[34]));
+                    m.put("open", num(f[5]));
+                    m.put("preClose", num(f[4]));
+                    m.put("floatCap", num(f[44]) == null ? null : num(f[44]) * 1e8);
+                    m.put("marketCap", num(f[45]) == null ? null : num(f[45]) * 1e8);
+                    out.put(f[2], m);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[批量行情] 腾讯失败 {}", e.getMessage());
         }
         return out;
     }

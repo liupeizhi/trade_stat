@@ -19,6 +19,8 @@ const TAG_CLS: Record<string, string> = {
   'MA20拐头': 'bg-accent/12 text-accent',
   '5日量增': 'bg-bull/10 text-bull',
   突破回调: 'bg-warning/15 text-warning',
+  擒龙战法: 'bg-bull/15 text-bull',
+  擒龙形态: 'bg-accent/15 text-accent',
 }
 
 function fmtPct(v?: number | null): string {

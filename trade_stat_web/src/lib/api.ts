@@ -454,9 +454,37 @@ export interface MarketTrendDetail {
   rows: MarketTrendDetailRow[]
 }
 
+export interface MarketBreadthSide {
+  stocks: number
+  value: number
+  ratio: number
+}
+
+export interface MarketBreadthWeight {
+  covered: number
+  total: number
+  up: MarketBreadthSide
+  flat: MarketBreadthSide
+  down: MarketBreadthSide
+}
+
+export interface MarketNetValueChange {
+  covered: number
+  upIncrease: number
+  downDecrease: number
+  net: number
+  upStocks: number
+  downStocks: number
+  flatStocks: number
+  prevTotal: number
+  currentTotal: number
+  ratio: number
+}
+
 export interface MarketDashboardData {
   date: string
   time?: string
+  realtime?: boolean
   empty?: boolean
   message?: string
   availableDates?: string[]
@@ -475,6 +503,9 @@ export interface MarketDashboardData {
   }
   distribution?: Array<{ label: string; count: number }>
   amount?: { total: number; avg: number }
+  capBreadth?: MarketBreadthWeight
+  holderBreadth?: MarketBreadthWeight
+  netMarketValue?: MarketNetValueChange
   limit?: {
     up: number
     down: number
@@ -561,6 +592,13 @@ export interface ScreenerRow {
   upDownVolRatio?: number | null
   ma20State?: string | null
   breakoutPullback?: boolean
+  dragonCapture?: boolean
+  dragonBreakoutDaysAgo?: number | null
+  dragonBreakoutType?: string | null
+  dragonPullbackDays?: number | null
+  dragonSectorRank?: number | null
+  hotConcepts?: string | null
+  newHigh120?: boolean
   breakoutDaysAgo?: number | null
   breakoutPct?: number | null
   breakoutVolRatio?: number | null
@@ -903,6 +941,13 @@ export interface AnalysisRisk {
   maxUpPct?: number | null
   maxDownPct?: number | null
   avgAmplitude?: number | null
+  highOpenDays?: number
+  lowOpenDays?: number
+  flatOpenDays?: number
+  highOpenHighCloseDays?: number
+  highOpenLowCloseDays?: number
+  lowOpenHighCloseDays?: number
+  lowOpenLowCloseDays?: number
   maxDrawdownPct?: number | null
   drawdownFromHighPct?: number | null
   reboundFromLowPct?: number | null
