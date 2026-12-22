@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 人气热股：东方财富 / 同花顺 / 百度股市通 / 财联社 / 腾讯自选股 / 新浪财经。
+ * 人气热股：东方财富 / 同花顺 / 百度股市通 / 财联社 / 腾讯自选股 / 新浪财经 /
+ * 淘股吧 / 雪球 / 开盘啦 / 大智慧 / 通达信。
  *
  * - 实时抓取各平台热股榜（最多 100 只），内存缓存 60 秒；
  * - 每次抓取成功写入当天快照 hot_stock_rank；
@@ -71,6 +72,11 @@ public class HotStockService {
         PLATFORMS.add(platformDef("cls", "财联社", "财联社热门概念/行业板块领涨股 Top 100（去重）", "板块涨幅"));
         PLATFORMS.add(platformDef("tencent", "腾讯自选股", "腾讯自选股热门板块领涨股 Top 100（按板块热度排序）", "板块涨幅"));
         PLATFORMS.add(platformDef("sina", "新浪财经", "新浪财经 A 股成交热度榜 Top 100（按成交额排序）", "成交额"));
+        PLATFORMS.add(platformDef("tgb", "淘股吧", "淘股吧人气榜（1小时榜）Top 50", "人气值"));
+        PLATFORMS.add(platformDef("xueqiu", "雪球", "雪球热股榜（人气榜）", "热度"));
+        PLATFORMS.add(platformDef("kpl", "开盘啦", "开盘啦盘中人气榜 Top 50", "人气"));
+        PLATFORMS.add(platformDef("dzh", "大智慧", "大智慧热股榜 Top 100", "热度"));
+        PLATFORMS.add(platformDef("tdx", "通达信", "通达信热搜榜 Top 100", "热度"));
     }
 
     private static Map<String, Object> platformDef(String key, String name, String desc, String heatLabel) {
@@ -385,6 +391,16 @@ public class HotStockService {
                 return fetchTencent();
             case "sina":
                 return fetchSina();
+            case "tgb":
+                return fetchTgb();
+            case "xueqiu":
+                return fetchXueqiu();
+            case "kpl":
+                return fetchKpl();
+            case "dzh":
+                return fetchDzh();
+            case "tdx":
+                return fetchTdx();
             default:
                 return new ArrayList<>();
         }
@@ -713,6 +729,283 @@ public class HotStockService {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** 淘股吧人气榜（1小时榜） */
+    private List<Map<String, Object>> fetchTgb() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Request req = new Request.Builder()
+                .url("https://www.tgb.cn/new/nrnt/getNoticeStock?type=H")
+                .header("User-Agent", UA)
+                .header("Referer", "https://www.tgb.cn/new/nrnt/toPopularityBoard")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .get()
+                .build();
+        String text = execute(req);
+        if (text == null) {
+            return out;
+        }
+        JSONObject root = JSON.parseObject(text);
+        JSONArray dto = root == null ? null : root.getJSONArray("dto");
+        if (dto == null) {
+            return out;
+        }
+        int idx = 1;
+        for (int i = 0; i < dto.size() && out.size() < 50; i++) {
+            JSONObject o = dto.getJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String code = normalizeCode(o.getString("fullCode"));
+            if (code == null) {
+                continue;
+            }
+            Integer rank = o.getInteger("ranking");
+            StringBuilder concepts = new StringBuilder();
+            JSONArray gn = o.getJSONArray("gnList");
+            if (gn != null) {
+                for (int j = 0; j < gn.size(); j++) {
+                    JSONObject g = gn.getJSONObject(j);
+                    if (g == null || g.getString("gnName") == null) {
+                        continue;
+                    }
+                    if (concepts.length() > 0) {
+                        concepts.append(" / ");
+                    }
+                    concepts.append(g.getString("gnName").trim());
+                }
+            }
+            String tag = o.getString("linkingBoard");
+            String reason = o.getString("reason");
+            if (reason != null) {
+                reason = reason.replaceAll("\\s+", " ").trim();
+                if (reason.length() > 60) {
+                    reason = reason.substring(0, 60) + "…";
+                }
+                if (!reason.isEmpty()) {
+                    tag = tag == null || tag.isEmpty() ? reason : tag + " · " + reason;
+                }
+            }
+            Map<String, Object> m = item(rank == null ? idx : rank, code, o.getString("stockName"),
+                    null, null, formatNumber(o.get("popularValue")), null, null,
+                    concepts.length() == 0 ? null : concepts.toString(), tag, null);
+            out.add(m);
+            idx++;
+        }
+        enrichQuotes(out);
+        return out;
+    }
+
+    /** 雪球热股榜（通过公开匿名代理获取，雪球原接口需要登录 Cookie） */
+    private List<Map<String, Object>> fetchXueqiu() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Request req = new Request.Builder()
+                .url("http://wzslinker.top/companys/api-proxy.php?type=xueqiu&size=100&_type=10&_=1")
+                .header("User-Agent", UA)
+                .get()
+                .build();
+        String text = execute(req);
+        if (text == null) {
+            return out;
+        }
+        JSONObject root = JSON.parseObject(text);
+        JSONObject data = root == null ? null : root.getJSONObject("data");
+        JSONArray items = data == null ? null : data.getJSONArray("items");
+        if (items == null) {
+            return out;
+        }
+        int rank = 1;
+        for (int i = 0; i < items.size() && out.size() < 100; i++) {
+            JSONObject o = items.getJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String code = normalizeCode(o.getString("code") != null ? o.getString("code") : o.getString("symbol"));
+            if (code == null) {
+                continue;
+            }
+            Double value = dblVal(o.get("value"));
+            Double rawPct = dblVal(o.get("percent"));
+            Double rawPrice = dblVal(o.get("current"));
+            Map<String, Object> m = item(rank++, code, o.getString("name"),
+                    rawPrice == null || rawPrice <= 0 ? null : rawPrice,
+                    rawPct == null || rawPct == 0 ? null : rawPct,
+                    value == null || value <= 0 ? null : formatNumber(value),
+                    o.getInteger("rank_change"), null, null, null, null);
+            out.add(m);
+        }
+        enrichQuotes(out);
+        return out;
+    }
+
+    /** 开盘啦盘中人气榜 */
+    private List<Map<String, Object>> fetchKpl() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Request req = new Request.Builder()
+                .url("https://apphq.longhuvip.com/w1/api/index.php?Order=1&a=GetHotPHB&st=50&apiv=w29&Type=1&c=StockBidYiDong&PhoneOSNew=1&DeviceID=20ad85ca-becb-3bed-b3d4-30032a0f5923")
+                .header("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 14; V2178A Build/UP1A.231005.007)")
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                .get()
+                .build();
+        String text = execute(req);
+        if (text == null) {
+            return out;
+        }
+        JSONObject root = JSON.parseObject(text);
+        JSONArray list = root == null ? null : root.getJSONArray("List");
+        if (list == null) {
+            return out;
+        }
+        for (int i = 0; i < list.size() && out.size() < 50; i++) {
+            JSONArray row = list.getJSONArray(i);
+            if (row == null || row.size() < 3) {
+                continue;
+            }
+            String code = normalizeCode(row.getString(0));
+            if (code == null) {
+                continue;
+            }
+            Integer rank = row.size() >= 5 ? row.getInteger(4) : null;
+            Map<String, Object> m = item(rank == null || rank <= 0 ? out.size() + 1 : rank,
+                    code, row.getString(1), null, dblVal(row.get(2)), null, null, null, null, null, null);
+            out.add(m);
+        }
+        enrichQuotes(out);
+        return out;
+    }
+
+    /** 大智慧热股榜（imsearch 热搜榜按小时） */
+    private List<Map<String, Object>> fetchDzh() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Request req = new Request.Builder()
+                .url("https://imsearch.dzh.com.cn/stock/top?size=100&type=0&time=h")
+                .header("User-Agent", UA)
+                .header("Referer", "https://www.dzh.com.cn/")
+                .get()
+                .build();
+        String text = execute(req);
+        if (text == null) {
+            return out;
+        }
+        JSONObject root = JSON.parseObject(text);
+        JSONArray result = root == null ? null : root.getJSONArray("result");
+        if (result == null) {
+            return out;
+        }
+        int rank = 1;
+        for (int i = 0; i < result.size() && out.size() < 100; i++) {
+            JSONObject o = result.getJSONObject(i);
+            if (o == null || o.isEmpty()) {
+                continue;
+            }
+            String full = o.keySet().iterator().next();
+            String code = normalizeCode(full);
+            if (code == null) {
+                continue;
+            }
+            Double heat = dblVal(o.get(full));
+            Map<String, Object> m = item(rank++, code, null, null, null, formatNumber(heat),
+                    null, null, null, null, null);
+            out.add(m);
+        }
+        enrichQuotes(out);
+        return out;
+    }
+
+    /** 通达信热搜榜（公开代理返回的表格数据：表头 + 数据行） */
+    private List<Map<String, Object>> fetchTdx() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Request req = new Request.Builder()
+                .url("http://wzslinker.top/companys/api-proxy.php?type=tdx")
+                .header("User-Agent", UA)
+                .get()
+                .build();
+        String text = execute(req);
+        if (text == null) {
+            return out;
+        }
+        JSONArray root = JSON.parseArray(text);
+        if (root == null) {
+            return out;
+        }
+        Map<String, Integer> col = null;
+        for (int i = 0; i < root.size() && out.size() < 100; i++) {
+            JSONArray row = root.getJSONArray(i);
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            if (col == null) {
+                Map<String, Integer> maybe = new LinkedHashMap<>();
+                for (int j = 0; j < row.size(); j++) {
+                    String h = row.getString(j);
+                    if (h != null && !h.isEmpty()) {
+                        maybe.put(h, j);
+                    }
+                }
+                if (maybe.containsKey("sec_code")) {
+                    col = maybe;
+                }
+                continue;
+            }
+            String code = normalizeCode(getCell(row, col.get("sec_code")));
+            if (code == null) {
+                continue;
+            }
+            String name = getCell(row, col.get("stock_name"));
+            Double pct = dblVal(getCell(row, col.get("chg")));
+            Double price = dblVal(getCell(row, col.get("now_price")));
+            Double heat = dblVal(getCell(row, col.get("totalCount")));
+            Integer rank = null;
+            Double rk = dblVal(getCell(row, col.get("ranking")));
+            if (rk != null && rk > 0) {
+                rank = rk.intValue();
+            }
+            StringBuilder concepts = new StringBuilder();
+            String gnbk = getCell(row, col.get("gnbk"));
+            if (gnbk != null && gnbk.startsWith("[")) {
+                try {
+                    JSONArray arr = JSON.parseArray(gnbk);
+                    if (arr != null) {
+                        for (int j = 0; j < arr.size() && j < 3; j++) {
+                            JSONObject g = arr.getJSONObject(j);
+                            if (g != null && g.getString("name") != null) {
+                                if (concepts.length() > 0) {
+                                    concepts.append(" / ");
+                                }
+                                concepts.append(g.getString("name"));
+                            }
+                        }
+                    }
+                } catch (Exception ignore) {
+                }
+            }
+            String reason = getCell(row, col.get("reason"));
+            if (reason != null) {
+                reason = reason.replaceAll("\\s+", " ").trim();
+                if (reason.length() > 60) {
+                    reason = reason.substring(0, 60) + "…";
+                }
+            }
+            String board = getCell(row, col.get("riseDay"));
+            String tag = board != null && !board.isEmpty() ? board : reason;
+            if (board != null && !board.isEmpty() && reason != null && !reason.isEmpty()) {
+                tag = board + " · " + reason;
+            }
+            Map<String, Object> m = item(rank == null ? out.size() + 1 : rank, code, name,
+                    price, pct, heat == null ? null : formatNumber(heat), null, null,
+                    concepts.length() == 0 ? null : concepts.toString(), tag, null);
+            out.add(m);
+        }
+        enrichQuotes(out);
+        return out;
+    }
+
+    private static String getCell(JSONArray row, Integer index) {
+        if (row == null || index == null || index < 0 || index >= row.size()) {
+            return null;
+        }
+        String s = row.getString(index);
+        return s == null ? null : s.trim();
     }
 
     // ================================================================
