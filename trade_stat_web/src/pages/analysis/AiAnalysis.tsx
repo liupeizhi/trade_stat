@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download, Star, Maximize2, Minimize2 } from 'lucide-react'
+import { Sparkles, Loader2, Trash2, History as HistoryIcon, LineChart, Download, Star, Maximize2, Minimize2, List } from 'lucide-react'
 import { api, type AnalysisIndustryChain, type AnalysisReport, type AnalysisRisk, type AnalysisSentiment, type PriceLevel } from '@/lib/api'
 import { lookupName, useCodeMap } from '@/lib/codeMap'
 import { cn } from '@/lib/cn'
@@ -17,7 +17,7 @@ import {
   groupCount,
   groupedLevelItems,
 } from '@/components/AnalysisKChart'
-import { MarkdownRenderer } from '@/lib/markdown/MarkdownRenderer'
+import { MarkdownRenderer, extractMarkdownHeadings } from '@/lib/markdown/MarkdownRenderer'
 import { ShareholderPanel } from '@/components/ShareholderPanel'
 import { SentimentPanel } from '@/components/SentimentPanel'
 import { ReportVisuals } from '@/components/ReportVisuals'
@@ -140,6 +140,7 @@ export default function AiAnalysis() {
   const [reportMaximized, setReportMaximized] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const [activeHeading, setActiveHeading] = useState('')
 
   const levelsQuery = useQuery({
     queryKey: ['stock-levels', symbol],
@@ -279,6 +280,41 @@ export default function AiAnalysis() {
   const reportContent = task ? task.content : (viewing?.content ?? '')
   const reportTitleName = task ? name || symbol : (viewing?.name || lookupName(codeMap, viewing?.code ?? '') || viewing?.code || '')
   const reportCode = task ? symbol : viewing?.code ?? ''
+  const reportHeadings = useMemo(() => extractMarkdownHeadings(reportContent), [reportContent])
+
+  useEffect(() => {
+    if (reportHeadings.length === 0) {
+      if (activeHeading) setActiveHeading('')
+      return
+    }
+    if (!activeHeading || !reportHeadings.some((h) => h.id === activeHeading)) {
+      setActiveHeading(reportHeadings[0].id)
+    }
+  }, [reportHeadings, activeHeading])
+
+  const scrollToHeading = (id: string) => {
+    const container = bodyRef.current
+    if (!container) return
+    const el = container.querySelector<HTMLElement>(`[data-md-heading="${id}"]`)
+    if (!el) return
+    const top = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 12
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    setActiveHeading(id)
+  }
+
+  const handleReportScroll = () => {
+    const container = bodyRef.current
+    if (!container || reportHeadings.length === 0) return
+    const line = container.getBoundingClientRect().top + 28
+    let current = reportHeadings[0].id
+    for (const h of reportHeadings) {
+      const el = container.querySelector<HTMLElement>(`[data-md-heading="${h.id}"]`)
+      if (!el) continue
+      if (el.getBoundingClientRect().top <= line) current = h.id
+      else break
+    }
+    setActiveHeading((prev) => (prev === current ? prev : current))
+  }
   const reportRisk = task?.risk ?? parseJson<AnalysisRisk>(viewing?.riskJson)
   const reportSentiment = task?.sentiment ?? parseJson<AnalysisSentiment>(viewing?.sentimentJson)
   const reportIndustryChain =
@@ -686,6 +722,36 @@ export default function AiAnalysis() {
           </div>
 
           <div className="flex min-h-0 flex-1">
+            {/* 左侧：报告目录导航 */}
+            <aside className="hidden w-[184px] shrink-0 flex-col border-r border-border bg-base/15 md:flex xl:w-[204px]">
+              <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-2 text-[11.5px] font-medium text-secondary">
+                <List size={13} className="text-accent" /> 目录
+              </div>
+              <nav className="min-h-0 flex-1 overflow-y-auto p-2">
+                {reportHeadings.length === 0 ? (
+                  <div className="px-1 py-2 text-[11px] text-muted">暂无目录</div>
+                ) : (
+                  reportHeadings.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => scrollToHeading(h.id)}
+                      className={cn(
+                        'mb-0.5 block w-full rounded px-2 py-1 text-left text-[11.5px] leading-snug transition-colors',
+                        h.id === activeHeading
+                          ? 'bg-accent/15 font-medium text-accent'
+                          : 'text-secondary hover:bg-elevated hover:text-foreground',
+                      )}
+                      style={{ paddingLeft: `${Math.max(0, h.level - 3) * 10 + 8}px` }}
+                      title={h.text}
+                    >
+                      {h.text}
+                    </button>
+                  ))
+                )}
+              </nav>
+            </aside>
+
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {task?.sources && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 bg-base/20 px-4 py-1.5 text-[11px] text-muted">
@@ -728,7 +794,7 @@ export default function AiAnalysis() {
             </div>
           )}
 
-          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <div ref={bodyRef} onScroll={handleReportScroll} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             {reportCode && (
               <ReportVisuals
                 code={reportCode}

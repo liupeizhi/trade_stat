@@ -109,11 +109,33 @@ function parseTable(lines: string[], start: number): { rows: string[][]; consume
 
 // ===== 主渲染 =====
 
+export interface MarkdownHeading {
+  id: string
+  level: number
+  text: string
+}
+
+/** 提取 Markdown 标题（与 MarkdownRenderer 生成的 id 一一对应，用于左侧目录导航） */
+export function extractMarkdownHeadings(content: string): MarkdownHeading[] {
+  const lines = content.replace(/\r\n/g, '\n').split('\n')
+  const out: MarkdownHeading[] = []
+  let idx = 0
+  for (const line of lines) {
+    const m = line.trim().match(/^(#{1,4})\s+(.+)$/)
+    if (!m) continue
+    const id = `md-heading-${idx++}`
+    const text = m[2].replace(/\*\*/g, '').replace(/`/g, '').trim()
+    out.push({ id, level: m[1].length, text })
+  }
+  return out
+}
+
 export function MarkdownRenderer({ content }: { content: string }) {
   const lines = content.replace(/\r\n/g, '\n').split('\n')
   const blocks: ReactNode[] = []
   let i = 0
   let key = 0
+  let headingIdx = 0
 
   while (i < lines.length) {
     const line = lines[i]
@@ -137,9 +159,15 @@ export function MarkdownRenderer({ content }: { content: string }) {
     if (hMatch) {
       const level = hMatch[1].length
       const text = hMatch[2]
+      const headingId = `md-heading-${headingIdx++}`
       if (level >= 3) {
         blocks.push(
-          <div key={key++} className="mt-7 mb-3 flex items-center gap-2 border-b border-border/50 pb-1.5">
+          <div
+            key={key++}
+            id={headingId}
+            data-md-heading={headingId}
+            className="mt-7 mb-3 flex scroll-mt-4 items-center gap-2 border-b border-border/50 pb-1.5"
+          >
             <span className="h-3.5 w-1 shrink-0 rounded-full bg-accent" />
             <span className="text-[13.5px] font-semibold tracking-wide text-foreground">
               {renderInline(text, `h-${key}`)}
@@ -149,7 +177,12 @@ export function MarkdownRenderer({ content }: { content: string }) {
       } else {
         const sizeCls = level === 1 ? 'text-[17px] leading-7' : 'text-[15px] leading-6'
         blocks.push(
-          <div key={key++} className={`${sizeCls} mt-6 mb-3 font-semibold text-foreground flex items-center gap-1.5`}>
+          <div
+            key={key++}
+            id={headingId}
+            data-md-heading={headingId}
+            className={`${sizeCls} mt-6 mb-3 flex scroll-mt-4 items-center gap-1.5 font-semibold text-foreground`}
+          >
             {renderInline(text, `h-${key}`)}
           </div>,
         )
