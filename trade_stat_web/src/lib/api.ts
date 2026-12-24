@@ -1532,6 +1532,8 @@ export const api = {
     request<ScreenerResult>('screener/run', {
       method: 'POST',
       body: JSON.stringify(payload),
+      // 全市场特征计算 + 自然语言解析/候选股 AI 复核可能较慢，避免 30 秒默认超时
+      timeoutMs: 300_000,
     }),
 
   // 数据源管理

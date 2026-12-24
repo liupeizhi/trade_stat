@@ -341,7 +341,7 @@ public class StockScreenerService {
     // ================================================================
 
     private List<Map<String, Object>> features(String day) {
-        if (day.equals(featureDay) && System.currentTimeMillis() - featureAt < 60_000L && !featureCache.isEmpty()) {
+        if (day.equals(featureDay) && System.currentTimeMillis() - featureAt < 10 * 60_000L && !featureCache.isEmpty()) {
             return featureCache;
         }
         List<Map<String, Object>> out = new ArrayList<>();
