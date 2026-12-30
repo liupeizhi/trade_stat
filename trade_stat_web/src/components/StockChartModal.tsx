@@ -26,7 +26,7 @@ const TABS: Array<{ key: ViewMode; label: string }> = [
   { key: 'month', label: '月K' },
 ]
 
-const MA_LIST = [5, 10, 20] as const
+const MA_LIST = [5, 10, 20, 30, 60] as const
 
 /** 提醒价位（止损/止盈），用于在分时、5日图上画虚线 */
 interface AlertLevels {
@@ -45,7 +45,7 @@ export interface StockChartModalProps {
  *
  * - 分时：价格线 + 均价线 + 昨收基准线，下方成交量
  * - 5日：最近 5 个交易日的分钟线连续展示，每天固定占满一个完整交易时段
- * - 日/周/月 K：蜡烛图 + 可选 MA5/MA10/MA20，下方成交量
+ * - 日/周/月 K：蜡烛图 + 可选 MA5/MA10/MA20/MA30/MA60，下方成交量
  * - 周/月 K 由日 K 在前端聚合（开=首日开，收=末日收，高/低取极值，量额求和）
  */
 export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
@@ -54,7 +54,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
   const [watchBusy, setWatchBusy] = useState(false)
   /** 分时：null = 最新（实时），否则查看某个归档交易日 */
   const [archiveDay, setArchiveDay] = useState<string | null>(null)
-  const [ma, setMa] = useState<Record<number, boolean>>({ 5: true, 10: true, 20: true })
+  const [ma, setMa] = useState<Record<number, boolean>>({ 5: true, 10: true, 20: true, 30: true, 60: true })
   const palette = useChartTheme()
 
   // 这只股票已配置的止损/止盈价（localStorage，和「设置提醒」同一份数据）
@@ -83,6 +83,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
         toast('已加入自选', 'success')
       }
       qc.invalidateQueries({ queryKey: ['watch-status', code] })
+      qc.invalidateQueries({ queryKey: ['watch-events', code] })
       qc.invalidateQueries({ queryKey: ['watchlist'] })
     } catch (e) {
       toast(e instanceof Error ? e.message : '操作失败', 'error')
@@ -184,6 +185,13 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
     queryFn: () => api.kline(code, range.start, range.end),
     enabled: isK,
     staleTime: 5 * 60_000,
+  })
+
+  const watchEventsQuery = useQuery({
+    queryKey: ['watch-events', code],
+    queryFn: () => api.watchlistEvents(code),
+    enabled: isK,
+    staleTime: 30_000,
   })
 
   const bars: StockQuotation[] = useMemo(() => {
@@ -395,6 +403,7 @@ export function StockChartModal({ code, name, onClose }: StockChartModalProps) {
             maPeriods={maPeriods}
             label={mode === 'week' ? '周K' : mode === 'month' ? '月K' : '日K'}
             alertLevels={levels}
+            watchEvents={watchEventsQuery.data}
           />
         )}
       </div>

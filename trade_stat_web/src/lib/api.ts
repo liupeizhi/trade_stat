@@ -560,6 +560,118 @@ export interface MarketDashboardData {
   monitor?: Array<MarketStockRow & { price?: number | null; tag?: string | null }>
 }
 
+export interface ChanlunBar {
+  date: string
+  open: number
+  high: number
+  low: number
+  close: number
+  volume?: number | null
+  amount?: number | null
+}
+
+export interface ChanlunBi {
+  i: number
+  dir: 'UP' | 'DOWN' | string
+  sure: boolean
+  b: string
+  e: string
+  bv: number
+  ev: number
+}
+
+export interface ChanlunSeg {
+  i: number
+  dir: 'UP' | 'DOWN' | string
+  sure: boolean
+  b: string
+  e: string
+  zs_n: number
+}
+
+export interface ChanlunZs {
+  b: string
+  e: string
+  sure: boolean
+  zg: number
+  zd: number
+  gg: number
+  dd: number
+  bi_n: number
+}
+
+export interface ChanlunBsp {
+  d: string
+  bs: 'B' | 'S'
+  type: string
+  px: number
+  sure: boolean
+}
+
+export interface ChanlunLevel {
+  bi: ChanlunBi[]
+  seg: ChanlunSeg[]
+  zs: ChanlunZs[]
+  bsp: ChanlunBsp[]
+  pos_vs_last_zs?: string | null
+}
+
+export interface ChanlunVerdict {
+  action: string
+  for_holder: string
+  for_watcher: string
+  stop_px?: number | null
+  watch?: string[]
+}
+
+export interface ChanlunInvalidation {
+  bsp: ChanlunBsp
+  invalidation: { rule: string; px: number | null } | null
+}
+
+export interface ChanlunEngineResult {
+  contract: string
+  meta: {
+    symbol: string
+    asof: string
+    bars_day: number
+    engine: string
+    config_hash: string
+    stance: string
+  }
+  day: ChanlunLevel
+  week: ChanlunLevel
+  ma: {
+    values: Record<string, number | null>
+    state: { long: boolean; entangled: boolean } | null
+  }
+  signals: {
+    fresh_bsp: ChanlunBsp[]
+    week_day_confluence: Array<{ week: ChanlunBsp; day: ChanlunBsp }>
+    actionable_date?: string
+  }
+  verdict: ChanlunVerdict
+  invalidations: ChanlunInvalidation[]
+  summary: {
+    day: string
+    week: string
+    signal: string
+    ma?: string
+    verdict: string
+  }
+  caveats: string[]
+}
+
+export interface ChanlunResult {
+  code: string
+  name: string
+  symbol: string
+  asof?: string | null
+  bars: ChanlunBar[]
+  result: ChanlunEngineResult
+  totalBars: number
+}
+
 export interface DashboardLayoutItem {
   i: string
   w: number
@@ -592,6 +704,11 @@ export interface ScreenerRow {
   upDownVolRatio?: number | null
   ma20State?: string | null
   breakoutPullback?: boolean
+  coreStrategy?: boolean
+  amountRatio?: number | null
+  high20Ratio?: number | null
+  specialBoard?: boolean
+  limitTrade?: boolean
   dragonCapture?: boolean
   dragonBreakoutDaysAgo?: number | null
   dragonBreakoutType?: string | null
@@ -670,6 +787,14 @@ export interface WatchlistItem {
   preClose?: number | null
   marketCap?: number | null
   floatCap?: number | null
+}
+
+export interface WatchlistEvent {
+  code: string
+  type: 'ADD' | 'REMOVE' | string
+  label: string
+  date: string
+  time: string
 }
 
 export interface WatchlistPayload {
@@ -1523,6 +1648,11 @@ export const api = {
 
   // 选股器
   screenerPresets: () => request<ScreenerPreset[]>('screener/presets'),
+  saveScreenerPresetOrder: (order: string[]) =>
+    request<string[]>('screener/preset_order', {
+      method: 'POST',
+      body: JSON.stringify({ order }),
+    }),
   screenerRun: (payload: {
     presetId?: string
     query?: string
@@ -1546,6 +1676,10 @@ export const api = {
   testDataSource: (key: string) =>
     request<DataSourceTestResult>(`data_sources/${encodeURIComponent(key)}/test`, { method: 'POST' }),
 
+  // 缠论解股
+  chanlunAnalyze: (code: string) =>
+    request<ChanlunResult>(`chanlun/analyze?code=${encodeURIComponent(code)}`, { timeoutMs: 60_000 }),
+
   // 人气热股
   hotStockPlatforms: () => request<HotStockPlatform[]>('hot_stock/platforms'),
   hotStocks: (platform: string, refresh = false) =>
@@ -1561,6 +1695,8 @@ export const api = {
   // 自选股
   watchlist: () => request<WatchlistPayload>('watchlist'),
   watchStatus: (code: string) => request<boolean>(`watchlist/status?code=${encodeURIComponent(code)}`),
+  watchlistEvents: (code: string) =>
+    request<WatchlistEvent[]>(`watchlist/events?code=${encodeURIComponent(code)}`),
   addWatch: (code: string, name?: string | null) =>
     request<boolean>('watchlist', { method: 'POST', body: JSON.stringify({ code, name }) }),
   removeWatch: (code: string) =>

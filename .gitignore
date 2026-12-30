@@ -46,3 +46,7 @@ codegraph-full.json
 backups/
 trade_stat_api/trade_files/**/*.sql
 trade_stat_api/trade_files/*.sql
+
+# Python
+__pycache__/
+*.pyc

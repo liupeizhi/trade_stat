@@ -6,8 +6,10 @@ import com.alibaba.fastjson.JSONObject;
 import com.doorway.tradememo.domain.IndustryMember;
 import com.doorway.tradememo.domain.StockInfo;
 import com.doorway.tradememo.domain.StockWatchlist;
+import com.doorway.tradememo.domain.StockWatchlistHistory;
 import com.doorway.tradememo.mapper.StockInfoMapper;
 import com.doorway.tradememo.mapper.StockWatchlistMapper;
+import com.doorway.tradememo.mapper.StockWatchlistHistoryMapper;
 import com.doorway.tradememo.mapper.IndustryMemberMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
@@ -18,7 +20,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
 
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +53,9 @@ public class WatchlistService {
 
     @Autowired
     private StockWatchlistMapper watchlistMapper;
+
+    @Autowired
+    private StockWatchlistHistoryMapper historyMapper;
 
     @Autowired
     private StockInfoMapper stockInfoMapper;
@@ -114,7 +122,12 @@ public class WatchlistService {
         if (code == null || code.trim().isEmpty()) {
             return false;
         }
-        watchlistMapper.upsert(code.trim(), name == null ? null : name.trim());
+        String c = code.trim();
+        boolean existed = watchlistMapper.get(c) != null;
+        watchlistMapper.upsert(c, name == null ? null : name.trim());
+        if (!existed) {
+            recordHistory(c, "ADD");
+        }
         return true;
     }
 
@@ -124,7 +137,43 @@ public class WatchlistService {
             return;
         }
         String c = code.trim();
+        boolean existed = watchlistMapper.get(c) != null;
         watchlistMapper.upsertHeld(c, resolveName(c));
+        if (!existed) {
+            recordHistory(c, "ADD");
+        }
+    }
+
+    private void recordHistory(String code, String type) {
+        try {
+            historyMapper.insert(code, type, new Date());
+        } catch (Exception e) {
+            log.warn("[自选股] 记录历史事件失败 code={} type={} {}", code, type, e.getMessage());
+        }
+    }
+
+    /** 自选股加入/删除历史（用于日K线标记） */
+    public List<Map<String, Object>> events(String code) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (code == null || code.trim().isEmpty()) {
+            return out;
+        }
+        List<StockWatchlistHistory> rows = historyMapper.listByCode(code.trim());
+        DateTimeFormatter dt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
+        DateTimeFormatter day = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.of("Asia/Shanghai"));
+        for (StockWatchlistHistory h : rows) {
+            if (h == null || h.getEventTime() == null || h.getEventType() == null) {
+                continue;
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("code", h.getCode());
+            m.put("type", h.getEventType());
+            m.put("label", "ADD".equalsIgnoreCase(h.getEventType()) ? "加自选" : "删自选");
+            m.put("date", day.format(h.getEventTime().toInstant()));
+            m.put("time", dt.format(h.getEventTime().toInstant()));
+            out.add(m);
+        }
+        return out;
     }
 
     /** 存量历史清仓一次性补入自选（幂等） */
@@ -144,7 +193,16 @@ public class WatchlistService {
     }
 
     public boolean remove(String code) {
-        return watchlistMapper.delete(code) > 0;
+        if (code == null || code.trim().isEmpty()) {
+            return false;
+        }
+        String c = code.trim();
+        boolean existed = watchlistMapper.get(c) != null;
+        int n = watchlistMapper.delete(c);
+        if (n > 0 && existed) {
+            recordHistory(c, "REMOVE");
+        }
+        return n > 0;
     }
 
     public boolean contains(String code) {

@@ -53,6 +53,7 @@ public interface StockDailyKlineMapper {
             + " avg(case when rn <= 20 then close end) ma20,"
             + " avg(case when rn <= 60 then close end) ma60,"
             + " max(case when rn <= 60 then high end) hi60,"
+            + " max(case when rn <= 20 then high end) hi20,"
             + " min(case when rn <= 60 then low end) lo60,"
             + " max(case when rn = 6 then close end) close5,"
             + " max(case when rn = 21 then close end) close20,"
@@ -83,6 +84,16 @@ public interface StockDailyKlineMapper {
             + "  and day > date_sub(#{day}, interval 200 day) and volume > 0) y"
             + " where rn <= 10 group by code")
     List<Map<String, Object>> screenVolumeAverage(@Param("day") String day);
+
+    /** 选股器：当日成交额 / 此前 5 个交易日均额（不含当日） */
+    @Select("select code,"
+            + " avg(case when rn between 2 and 6 then amount end) amountPrev5"
+            + " from (select code, amount,"
+            + "  row_number() over (partition by code order by day desc) rn"
+            + "  from stock_daily_kline where day <= #{day}"
+            + "  and day > date_sub(#{day}, interval 60 day)) y"
+            + " where rn <= 6 group by code")
+    List<Map<String, Object>> screenAmountAverage(@Param("day") String day);
 
     /** 选股器：每只股票最近 40 根日K（倒序，最新在前），用于「放量突破后缩量回调」形态识别 */
     @Select("select code, day, open, high, low, close, volume from ("

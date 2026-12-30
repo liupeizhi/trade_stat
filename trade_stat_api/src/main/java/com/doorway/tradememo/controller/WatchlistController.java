@@ -7,6 +7,7 @@ import io.swagger.annotations.ApiOperation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -30,6 +31,12 @@ public class WatchlistController {
     @GetMapping("/status")
     public CommonResponse<Boolean> status(@RequestParam("code") String code) {
         return new CommonResponse<>(watchlistService.contains(code));
+    }
+
+    @ApiOperation(value = "自选股加入/删除历史（K线标记）")
+    @GetMapping("/events")
+    public CommonResponse<List<Map<String, Object>>> events(@RequestParam("code") String code) {
+        return new CommonResponse<>(watchlistService.events(code));
     }
 
     @ApiOperation(value = "加入自选")

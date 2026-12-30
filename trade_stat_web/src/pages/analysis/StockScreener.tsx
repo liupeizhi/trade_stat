@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Filter, Loader2, Sparkles } from 'lucide-react'
+import { Filter, GripVertical, Loader2, Sparkles } from 'lucide-react'
 import { api, type ScreenerPreset, type ScreenerResult, type ScreenerRow } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
@@ -20,6 +20,7 @@ const TAG_CLS: Record<string, string> = {
   '5日量增': 'bg-bull/10 text-bull',
   突破回调: 'bg-warning/15 text-warning',
   擒龙战法: 'bg-bull/15 text-bull',
+  核心策略: 'bg-bull/15 text-bull',
   擒龙形态: 'bg-accent/15 text-accent',
 }
 
@@ -70,7 +71,29 @@ export default function StockScreener() {
   const [result, setResult] = useState<ScreenerResult | null>(null)
   const [chart, setChart] = useState<{ code: string; name?: string } | null>(null)
 
-  const presets = presetsQuery.data ?? []
+  const [presets, setPresets] = useState<ScreenerPreset[]>([])
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (presetsQuery.data) setPresets(presetsQuery.data)
+  }, [presetsQuery.data])
+
+  const reorderPresets = async (from: number, to: number) => {
+    if (from === to) return
+    const prev = presets
+    const next = [...presets]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    setPresets(next)
+    try {
+      await api.saveScreenerPresetOrder(next.map((p) => p.id))
+      toast('预置条件顺序已保存', 'success')
+    } catch (e) {
+      setPresets(prev)
+      toast(e instanceof Error ? e.message : '保存顺序失败', 'error')
+    }
+  }
 
   const execute = async (payload: {
     presetId?: string
@@ -168,7 +191,7 @@ export default function StockScreener() {
       <div>
         <div className="mb-2 flex items-center gap-2">
           <span className="text-[12.5px] font-medium">预置条件</span>
-          <span className="text-[11px] text-muted">点击卡片直接按该条件筛选全市场</span>
+          <span className="text-[11px] text-muted">点击卡片直接筛选 · 拖拽左侧手柄调整顺序（自动保存）</span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {presetsQuery.isLoading ? (
@@ -176,26 +199,70 @@ export default function StockScreener() {
           ) : presetsQuery.isError ? (
             <div className="col-span-full py-6 text-center text-[12px] text-bear">预置条件加载失败</div>
           ) : (
-            presets.map((p) => (
-              <button
+            presets.map((p, idx) => (
+              <div
                 key={p.id}
-                onClick={() => runPreset(p)}
-                disabled={loading}
+                role="button"
+                tabIndex={0}
+                onClick={() => { if (!loading) runPreset(p) }}
+                onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !loading) { e.preventDefault(); runPreset(p) } }}
+                onDragOver={(e) => {
+                  if (dragIdx === null) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  if (dragOverIdx !== idx) setDragOverIdx(idx)
+                }}
+                onDragLeave={() => {
+                  if (dragOverIdx === idx) setDragOverIdx(null)
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const from = dragIdx
+                  setDragIdx(null)
+                  setDragOverIdx(null)
+                  if (from !== null) void reorderPresets(from, idx)
+                }}
                 className={cn(
-                  'rounded-card border bg-surface px-3 py-2.5 text-left transition-colors disabled:opacity-60',
-                  activePreset === p.id
-                    ? 'border-accent/60 bg-accent/5'
-                    : 'border-border hover:border-accent/40 hover:bg-elevated/40',
+                  'flex cursor-pointer items-start gap-2 rounded-card border bg-surface px-2.5 py-2.5 text-left transition-colors',
+                  loading && 'pointer-events-none opacity-60',
+                  dragIdx === idx
+                    ? 'border-accent/60 bg-accent/5 opacity-70'
+                    : dragOverIdx === idx && dragIdx !== null
+                      ? 'border-accent/60 bg-accent/5'
+                      : activePreset === p.id
+                        ? 'border-accent/60 bg-accent/5'
+                        : 'border-border hover:border-accent/40 hover:bg-elevated/40',
                 )}
               >
-                <div className="flex items-center gap-2">
-                  <span className={cn('text-[12.5px] font-medium', activePreset === p.id ? 'text-accent' : 'text-foreground')}>
-                    {p.name}
-                  </span>
-                  <span className="ml-auto text-[10px] text-muted">{p.ruleSummary?.length ?? 0} 条规则</span>
+                <button
+                  type="button"
+                  draggable
+                  onClick={(e) => e.stopPropagation()}
+                  onDragStart={(e) => {
+                    setDragIdx(idx)
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', String(idx))
+                  }}
+                  onDragEnd={() => {
+                    setDragIdx(null)
+                    setDragOverIdx(null)
+                  }}
+                  className="mt-0.5 inline-flex h-5 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted transition-colors hover:bg-elevated hover:text-foreground active:cursor-grabbing"
+                  title="拖拽调整顺序"
+                  aria-label="拖拽调整顺序"
+                >
+                  <GripVertical size={13} />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className={cn('text-[12.5px] font-medium', activePreset === p.id ? 'text-accent' : 'text-foreground')}>
+                      {p.name}
+                    </span>
+                    <span className="ml-auto text-[10px] text-muted">{p.ruleSummary?.length ?? 0} 条规则</span>
+                  </div>
+                  <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted">{p.description}</div>
                 </div>
-                <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted">{p.description}</div>
-              </button>
+              </div>
             ))
           )}
         </div>

@@ -3,6 +3,7 @@ package com.doorway.tradememo.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.alibaba.fastjson.TypeReference;
 import com.doorway.tradememo.domain.AiSetting;
 import com.doorway.tradememo.domain.ConceptDaily;
 import com.doorway.tradememo.domain.ConceptMember;
@@ -13,9 +14,12 @@ import com.doorway.tradememo.mapper.ConceptDailyMapper;
 import com.doorway.tradememo.mapper.ConceptMemberMapper;
 import com.doorway.tradememo.mapper.IndustryMemberMapper;
 import com.doorway.tradememo.mapper.MarketDashboardMapper;
+import com.doorway.tradememo.mapper.DashboardSettingMapper;
 import com.doorway.tradememo.mapper.MarketUniverseMapper;
 import com.doorway.tradememo.mapper.StockDailyKlineMapper;
 import com.doorway.tradememo.mapper.StockDailyMetricMapper;
+import com.doorway.tradememo.mapper.StockCorporateActionMapper;
+import com.doorway.tradememo.mapper.ScreenerFeatureCacheMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -27,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -68,6 +73,9 @@ public class StockScreenerService {
     private MarketDashboardMapper dashboardMapper;
 
     @Autowired
+    private DashboardSettingMapper settingMapper;
+
+    @Autowired
     private IndustryMemberMapper industryMemberMapper;
 
     @Autowired
@@ -77,11 +85,22 @@ public class StockScreenerService {
     private ConceptMemberMapper conceptMemberMapper;
 
     @Autowired
+    private StockCorporateActionMapper corporateActionMapper;
+
+    @Autowired
+    private ScreenerFeatureCacheMapper featureCacheMapper;
+
+    @Autowired
     private AiSettingService aiSettingService;
 
     private volatile String featureDay;
     private volatile long featureAt;
     private volatile List<Map<String, Object>> featureCache = new ArrayList<>();
+
+    /** 近期重大风险公告股票集合缓存（10 分钟） */
+    private volatile String riskAnnDay;
+    private volatile long riskAnnAt;
+    private volatile Set<String> riskAnnCodes = new HashSet<>();
 
     // ================================================================
     // 预置条件
@@ -109,6 +128,17 @@ public class StockScreenerService {
         out.add(preset("dragon_capture", "擒龙战法",
                 "①股价创近半年（120日）或一年（250日）新高；②MA5>MA10>MA20>MA60多头排列且股价在MA5上方；③近4日内出现放量突破大阳线（涨幅≥5%、量≥前5日均量1.8倍、收盘突破前20日高点）或向上跳空缺口；④属于当前热度前20的热门概念板块且为板块前排（龙头或板块内涨幅前10）；⑤突破后调整≤3天且收盘不破MA10；排除ST",
                 rule("dragonCapture", true, "excludeSt", true, "sortBy", "amount", "limit", 50)));
+        out.add(preset("core_strategy", "核心策略",
+                "在已进入上涨趋势、短期涨幅偏热的股票中寻找机会：①趋势确认：收盘价>MA60 且 MA20>MA60；②正乖离：MA20 乖离 +8%~+25% 或 MA60 乖离 +5%~+20%；③放量：当日成交额≥此前 5 日均额 1.3 倍；④高位：收盘价≥近 20 日最高价 95%；过滤 ST、特殊板块（创业板/科创板/北交所/B股）、股价<5 元、成交额<2 亿、财报窗口（1/4/7/8/10 月）、除权除息期（除权日前后 5 天）、涨跌停、近期重大风险公告",
+                rule("coreStrategy", true,
+                        "coreMa20DevMin", 8, "coreMa20DevMax", 25,
+                        "coreMa60DevMin", 5, "coreMa60DevMax", 20,
+                        "coreAmountRatioMin", 1.3, "coreHigh20RatioMin", 95,
+                        "excludeSt", true, "excludeSpecialBoard", true,
+                        "priceMin", 5, "amountMin", 2,
+                        "excludeEarningsWindow", true, "excludeExDividend", true,
+                        "excludeLimit", true, "excludeRiskAnnouncement", true,
+                        "sortBy", "amount", "limit", 50)));
         out.add(preset("ma_turn_up", "均线走平拐头", "20日涨幅0%~15%，60日涨幅不超过25%，近5日均量较前5日增长10%~80%，距MA20 0%~8%，MA20刚走平或拐头向上，上涨/下跌量比>1.2，排除ST",
                 rule("gain20Min", 0, "gain20Max", 15, "gain60Max", 25, "vol5ChangeMin", 10, "vol5ChangeMax", 80,
                         "ma20DevMin", 0, "ma20DevMax", 8, "ma20FlatOrTurnUp", true, "upDownVolRatioMin", 1.2,
@@ -135,7 +165,67 @@ public class StockScreenerService {
         for (Map<String, Object> p : out) {
             p.put("ruleSummary", summarizeRules((Map<String, Object>) p.get("rules")));
         }
+        applySavedPresetOrder(out);
         return out;
+    }
+
+    private static final String PRESET_ORDER_KEY = "screener_preset_order";
+
+    private void applySavedPresetOrder(List<Map<String, Object>> presets) {
+        try {
+            String raw = settingMapper.get(PRESET_ORDER_KEY);
+            if (raw == null || raw.trim().isEmpty()) {
+                return;
+            }
+            JSONArray order = JSON.parseArray(raw);
+            if (order == null || order.isEmpty()) {
+                return;
+            }
+            Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+            for (Map<String, Object> p : presets) {
+                byId.put(String.valueOf(p.get("id")), p);
+            }
+            List<Map<String, Object>> ordered = new ArrayList<>();
+            Set<String> used = new HashSet<>();
+            for (int i = 0; i < order.size(); i++) {
+                String id = order.getString(i);
+                if (id != null && byId.containsKey(id) && used.add(id)) {
+                    ordered.add(byId.get(id));
+                }
+            }
+            for (Map<String, Object> p : presets) {
+                if (used.add(String.valueOf(p.get("id")))) {
+                    ordered.add(p);
+                }
+            }
+            presets.clear();
+            presets.addAll(ordered);
+        } catch (Exception e) {
+            log.debug("[选股器] 读取预置条件顺序失败 {}", e.getMessage());
+        }
+    }
+
+    /** 保存预置条件显示顺序（未知/缺失的预置条件会自动追加到末尾） */
+    public List<String> savePresetOrder(List<String> order) {
+        List<String> all = new ArrayList<>();
+        for (Map<String, Object> p : presets()) {
+            all.add(String.valueOf(p.get("id")));
+        }
+        List<String> normalized = new ArrayList<>();
+        if (order != null) {
+            for (String raw : order) {
+                if (raw != null && all.contains(raw) && !normalized.contains(raw)) {
+                    normalized.add(raw);
+                }
+            }
+        }
+        for (String id : all) {
+            if (!normalized.contains(id)) {
+                normalized.add(id);
+            }
+        }
+        settingMapper.save(PRESET_ORDER_KEY, JSON.toJSONString(normalized));
+        return normalized;
     }
 
     private static Map<String, Object> preset(String id, String name, String desc, Map<String, Object> rules) {
@@ -340,10 +430,82 @@ public class StockScreenerService {
     // 全市场特征
     // ================================================================
 
+    /**
+     * 全市场特征读取顺序：
+     * 1. 内存缓存（同一天内直接复用，直到手动刷新/跨日）；
+     * 2. 持久化日缓存 screener_feature_snapshot（任务管理 / 收盘任务预先计算）；
+     * 3. 无缓存时实时构建并落库，后续请求直接命中缓存。
+     */
     private List<Map<String, Object>> features(String day) {
-        if (day.equals(featureDay) && System.currentTimeMillis() - featureAt < 10 * 60_000L && !featureCache.isEmpty()) {
+        if (day.equals(featureDay) && !featureCache.isEmpty()) {
             return featureCache;
         }
+        try {
+            String json = featureCacheMapper.getData(day);
+            if (json != null && json.length() > 10) {
+                List<Map<String, Object>> loaded = JSON.parseObject(json,
+                        new TypeReference<List<Map<String, Object>>>() {});
+                if (loaded != null && !loaded.isEmpty()) {
+                    featureDay = day;
+                    featureAt = System.currentTimeMillis();
+                    featureCache = loaded;
+                    log.info("[选股器] 命中特征缓存 day={} 条数={}", day, loaded.size());
+                    return loaded;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[选股器] 读取特征缓存失败 day={} {}", day, e.getMessage());
+        }
+        List<Map<String, Object>> built = buildFeatures(day);
+        saveFeatureSnapshot(day, built);
+        featureDay = day;
+        featureAt = System.currentTimeMillis();
+        featureCache = built;
+        return built;
+    }
+
+    private void saveFeatureSnapshot(String day, List<Map<String, Object>> features) {
+        if (features == null || features.isEmpty()) {
+            return;
+        }
+        long t = System.currentTimeMillis();
+        try {
+            featureCacheMapper.save(day, JSON.toJSONString(features));
+            log.info("[选股器] 特征缓存已落库 day={} 条数={} 耗时={}ms",
+                    day, features.size(), System.currentTimeMillis() - t);
+        } catch (Exception e) {
+            log.warn("[选股器] 特征缓存落库失败 day={} {}", day, e.getMessage());
+        }
+    }
+
+    /** 手动/定时刷新特征缓存（绕过内存与数据库缓存重新计算并保存） */
+    public Map<String, Object> refreshCache() {
+        long start = System.currentTimeMillis();
+        String day = dashboardMapper.latestDay();
+        if (day == null || day.isEmpty()) {
+            day = klineMapper.maxDay();
+        }
+        if (day == null || day.isEmpty()) {
+            throw new IllegalArgumentException("暂无全市场日K/指标数据，无法刷新选股器缓存");
+        }
+        List<Map<String, Object>> built = buildFeatures(day);
+        saveFeatureSnapshot(day, built);
+        featureDay = day;
+        featureAt = System.currentTimeMillis();
+        featureCache = built;
+        try {
+            featureCacheMapper.deleteBefore(LocalDate.parse(day).minusDays(30).toString());
+        } catch (Exception ignore) {
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("day", day);
+        out.put("count", built.size());
+        out.put("cacheRows", built.size());
+        out.put("durationMs", System.currentTimeMillis() - start);
+        return out;
+    }
+
+    private List<Map<String, Object>> buildFeatures(String day) {
         List<Map<String, Object>> out = new ArrayList<>();
         Map<String, Map<String, Object>> kline = new LinkedHashMap<>();
         for (Map<String, Object> r : klineMapper.screenFeatures(day)) {
@@ -395,6 +557,26 @@ public class StockScreenerService {
         } catch (Exception e) {
             log.warn("[选股器] 近期K线查询失败 {}", e.getMessage());
         }
+        Map<String, Map<String, Object>> amountAvg = new LinkedHashMap<>();
+        try {
+            for (Map<String, Object> r : klineMapper.screenAmountAverage(day)) {
+                Object c = r.get("code");
+                if (c != null) {
+                    amountAvg.put(String.valueOf(c), r);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[选股器] 成交额均额查询失败 {}", e.getMessage());
+        }
+        Set<String> exDivCodes = new HashSet<>();
+        try {
+            LocalDate ld = LocalDate.parse(day);
+            exDivCodes.addAll(corporateActionMapper.codesBetween(ld.minusDays(5).toString(), ld.plusDays(5).toString()));
+        } catch (Exception e) {
+            log.debug("[选股器] 除权除息过滤加载失败 {}", e.getMessage());
+        }
+        Set<String> riskCodes = riskAnnouncementCodes(day);
+        boolean earningsWindow = isEarningsWindow(day);
         Map<String, String> industries = new LinkedHashMap<>();
         try {
             for (IndustryMember im : industryMemberMapper.listAll()) {
@@ -446,6 +628,30 @@ public class StockScreenerService {
             f.put("ma20Dev", cnt >= 20 && ma20 != null && ma20 > 0 ? round((close / ma20 - 1) * 100, 2) : null);
             f.put("ma60Dev", cnt >= 60 && ma60 != null && ma60 > 0 ? round((close / ma60 - 1) * 100, 2) : null);
             f.put("dd60", cnt >= 60 && hi60 != null && hi60 > 0 ? round((close / hi60 - 1) * 100, 2) : null);
+
+            // 核心策略特征：成交额放量比 / 20日高位比 / 特殊板块 / 除权除息 / 财报窗口 / 涨跌停 / 风险公告
+            Map<String, Object> av = amountAvg.get(code);
+            Double amountPrev5 = av == null ? null : num(av.get("amountPrev5"));
+            Double amountRatio = amountPrev5 != null && amountPrev5 > 0 ? round(amountYuan / amountPrev5, 3) : null;
+            f.put("amountRatio", amountRatio);
+            Double hi20 = num(k.get("hi20"));
+            Double high20Ratio = hi20 != null && hi20 > 0 ? round(close / hi20 * 100, 2) : null;
+            f.put("high20Ratio", high20Ratio);
+            boolean specialBoard = isSpecialBoard(code);
+            f.put("specialBoard", specialBoard);
+            f.put("exDividend", exDivCodes.contains(code));
+            f.put("earningsWindow", earningsWindow);
+            f.put("riskAnnouncement", riskCodes.contains(code));
+            Double pctVal = mt == null || mt.getPct() == null ? null : mt.getPct().doubleValue();
+            f.put("limitTrade", isLimitTrade(code, name, pctVal));
+            boolean coreTrend = cnt >= 60 && ma60 != null && ma20 != null && close > ma60 && ma20 > ma60;
+            Double m20dev = num(f.get("ma20Dev"));
+            Double m60dev = num(f.get("ma60Dev"));
+            boolean coreBias = (m20dev != null && m20dev >= 8 && m20dev <= 25)
+                    || (m60dev != null && m60dev >= 5 && m60dev <= 20);
+            boolean coreVolume = amountRatio != null && amountRatio >= 1.3;
+            boolean coreHigh = high20Ratio != null && high20Ratio >= 95;
+            f.put("coreStrategy", coreTrend && coreBias && coreVolume && coreHigh);
 
             // MA20 状态：刚走平 / 刚拐头向上 / 上行 / 下行
             Double ma20Prev = num(k.get("ma20Prev"));
@@ -556,6 +762,9 @@ public class StockScreenerService {
             } else if (Boolean.TRUE.equals(f.get("dragonBreakout")) && Boolean.TRUE.equals(f.get("dragonHotSector"))) {
                 tags.add("擒龙形态");
             }
+            if (Boolean.TRUE.equals(f.get("coreStrategy"))) {
+                tags.add("核心策略");
+            }
             f.put("tags", tags);
             out.add(f);
         }
@@ -565,9 +774,6 @@ public class StockScreenerService {
         } catch (Exception e) {
             log.warn("[选股器] 热门板块前排计算失败 {}", e.getMessage());
         }
-        featureDay = day;
-        featureAt = System.currentTimeMillis();
-        featureCache = out;
         return out;
     }
 
@@ -923,6 +1129,153 @@ public class StockScreenerService {
         }
     }
 
+    private static boolean isSpecialBoard(String code) {
+        if (code == null) {
+            return false;
+        }
+        return code.startsWith("300") || code.startsWith("301")
+                || code.startsWith("688") || code.startsWith("689")
+                || code.startsWith("8") || code.startsWith("4") || code.startsWith("92")
+                || code.startsWith("900") || code.startsWith("200");
+    }
+
+    /** 财报披露窗口：1 月业绩预告、4 月年报/一季报、7-8 月半年报、10 月三季报 */
+    private static boolean isEarningsWindow(String day) {
+        try {
+            int month = LocalDate.parse(day).getMonthValue();
+            return month == 1 || month == 4 || month == 7 || month == 8 || month == 10;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isLimitTrade(String code, String name, Double pct) {
+        if (pct == null) {
+            return false;
+        }
+        boolean st = name != null && name.toUpperCase().contains("ST");
+        double limit = st ? 4.8
+                : (code != null && (code.startsWith("300") || code.startsWith("301")
+                || code.startsWith("688") || code.startsWith("689"))) ? 19.8
+                : (code != null && (code.startsWith("4") || code.startsWith("8") || code.startsWith("92"))) ? 29.8 : 9.8;
+        return pct >= limit || pct <= -limit;
+    }
+
+    /** 近期全市场公告中命中重大风险关键词的股票（用于核心策略风险公告过滤） */
+    private Set<String> riskAnnouncementCodes(String day) {
+        long now = System.currentTimeMillis();
+        if (day != null && day.equals(riskAnnDay) && now - riskAnnAt < 10 * 60_000L) {
+            return riskAnnCodes;
+        }
+        Set<String> out = new HashSet<>();
+        String[] keywords = {"立案", "调查", "处罚", "罚款", "监管", "警示", "问询", "违规", "退市",
+                "风险提示", "预亏", "亏损", "减持", "质押", "冻结", "诉讼", "仲裁", "被执行", "逾期", "终止上市", "重大风险"};
+        String since = LocalDate.now().minusDays(7).toString();
+        try {
+            for (int page = 1; page <= 4; page++) {
+                String url = "https://np-anotice-stock.eastmoney.com/api/security/ann"
+                        + "?sr=-1&page_size=100&page_index=" + page + "&ann_type=A&client_source=web&f_node=0";
+                Request req = new Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "Mozilla/5.0")
+                        .header("Referer", "https://data.eastmoney.com/")
+                        .get()
+                        .build();
+                JSONObject root = null;
+                try (Response resp = client.newCall(req).execute()) {
+                    if (resp.isSuccessful() && resp.body() != null) {
+                        root = JSON.parseObject(resp.body().string());
+                    }
+                } catch (Exception e) {
+                    log.debug("[选股器] 风险公告第{}页请求失败 {}", page, e.getMessage());
+                }
+                if (root == null) {
+                    break;
+                }
+                JSONObject data = root.getJSONObject("data");
+                JSONArray list = data == null ? null : data.getJSONArray("list");
+                if (list == null || list.isEmpty()) {
+                    break;
+                }
+                for (int i = 0; i < list.size(); i++) {
+                    JSONObject o = list.getJSONObject(i);
+                    if (o == null) {
+                        continue;
+                    }
+                    String noticeDate = o.getString("notice_date");
+                    if (noticeDate != null && noticeDate.length() >= 10 && noticeDate.substring(0, 10).compareTo(since) < 0) {
+                        continue;
+                    }
+                    String title = o.getString("title_ch") != null ? o.getString("title_ch") : o.getString("title");
+                    if (title == null) {
+                        continue;
+                    }
+                    boolean hit = false;
+                    for (String k : keywords) {
+                        if (title.contains(k)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (!hit) {
+                        continue;
+                    }
+                    JSONArray codes = o.getJSONArray("codes");
+                    if (codes == null) {
+                        continue;
+                    }
+                    for (int j = 0; j < codes.size(); j++) {
+                        JSONObject c = codes.getJSONObject(j);
+                        String sc = c == null ? null : c.getString("stock_code");
+                        if (sc != null && sc.matches("\\d{6}")) {
+                            out.add(sc);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[选股器] 风险公告扫描失败 {}", e.getMessage());
+        }
+        riskAnnDay = day;
+        riskAnnAt = System.currentTimeMillis();
+        riskAnnCodes = out;
+        return out;
+    }
+
+    private boolean matchesCoreStrategy(Map<String, Object> f, JSONObject r) {
+        Double price = num(f.get("price"));
+        Double ma20 = num(f.get("ma20"));
+        Double ma60 = num(f.get("ma60"));
+        if (price == null || ma20 == null || ma60 == null) {
+            return false;
+        }
+        if (!(price > ma60 && ma20 > ma60)) {
+            return false;
+        }
+        double m20Min = valOrDefault(r.get("coreMa20DevMin"), 8);
+        double m20Max = valOrDefault(r.get("coreMa20DevMax"), 25);
+        double m60Min = valOrDefault(r.get("coreMa60DevMin"), 5);
+        double m60Max = valOrDefault(r.get("coreMa60DevMax"), 20);
+        Double ma20Dev = num(f.get("ma20Dev"));
+        Double ma60Dev = num(f.get("ma60Dev"));
+        boolean biasOk = (ma20Dev != null && ma20Dev >= m20Min && ma20Dev <= m20Max)
+                || (ma60Dev != null && ma60Dev >= m60Min && ma60Dev <= m60Max);
+        if (!biasOk) {
+            return false;
+        }
+        Double amountRatio = num(f.get("amountRatio"));
+        if (amountRatio == null || amountRatio < valOrDefault(r.get("coreAmountRatioMin"), 1.3)) {
+            return false;
+        }
+        Double high20Ratio = num(f.get("high20Ratio"));
+        return high20Ratio != null && high20Ratio >= valOrDefault(r.get("coreHigh20RatioMin"), 95);
+    }
+
+    private static double valOrDefault(Object v, double def) {
+        Double d = num(v);
+        return d == null ? def : d;
+    }
+
     private Map<String, Object> toRow(Map<String, Object> f) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("code", f.get("code"));
@@ -958,6 +1311,11 @@ public class StockScreenerService {
         row.put("dragonSectorRank", f.get("dragonSectorRank"));
         row.put("hotConcepts", f.get("hotConcepts"));
         row.put("newHigh120", f.get("newHigh120"));
+        row.put("amountRatio", f.get("amountRatio"));
+        row.put("high20Ratio", f.get("high20Ratio"));
+        row.put("specialBoard", f.get("specialBoard"));
+        row.put("limitTrade", f.get("limitTrade"));
+        row.put("coreStrategy", f.get("coreStrategy"));
         row.put("tags", f.get("tags"));
         if (f.get("aiReason") != null) {
             row.put("aiReason", f.get("aiReason"));
@@ -979,6 +1337,24 @@ public class StockScreenerService {
             return false;
         }
         if (Boolean.TRUE.equals(r.get("excludeNewLow60")) && Boolean.TRUE.equals(f.get("newLow60"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeSpecialBoard")) && Boolean.TRUE.equals(f.get("specialBoard"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeEarningsWindow")) && Boolean.TRUE.equals(f.get("earningsWindow"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeExDividend")) && Boolean.TRUE.equals(f.get("exDividend"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeLimit")) && Boolean.TRUE.equals(f.get("limitTrade"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("excludeRiskAnnouncement")) && Boolean.TRUE.equals(f.get("riskAnnouncement"))) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(r.get("coreStrategy")) && !matchesCoreStrategy(f, r)) {
             return false;
         }
         if (industry != null && !industry.trim().isEmpty()) {
@@ -1145,7 +1521,10 @@ public class StockScreenerService {
             } else if ("maBullish".equals(k) || "newHigh60".equals(k) || "newLow60".equals(k)
                     || "excludeSt".equals(k) || "excludeBroken".equals(k) || "excludeNewLow60".equals(k)
                     || "ma20FlatOrTurnUp".equals(k) || "breakoutPullback".equals(k)
-                    || "dragonCapture".equals(k)) {
+                    || "dragonCapture".equals(k) || "coreStrategy".equals(k)
+                    || "excludeSpecialBoard".equals(k) || "excludeEarningsWindow".equals(k)
+                    || "excludeExDividend".equals(k) || "excludeLimit".equals(k)
+                    || "excludeRiskAnnouncement".equals(k)) {
                 out.put(k, Boolean.TRUE.equals(v) || "true".equalsIgnoreCase(String.valueOf(v)));
             } else if ("industry".equals(k) || "concept".equals(k) || "sortBy".equals(k)) {
                 if (v != null && !String.valueOf(v).trim().isEmpty()) {
@@ -1233,6 +1612,24 @@ public class StockScreenerService {
         if (Boolean.TRUE.equals(r.get("dragonCapture"))) {
             out.add("擒龙战法（新高+多头+放量突破/缺口+热门板块前排+调整≤3天不破MA10）");
         }
+        if (Boolean.TRUE.equals(r.get("coreStrategy"))) {
+            out.add("核心策略（趋势+正乖离+放量+高位）");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeSpecialBoard"))) {
+            out.add("排除创业板/科创板/北交所/B股");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeEarningsWindow"))) {
+            out.add("排除财报窗口");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeExDividend"))) {
+            out.add("排除除权除息期");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeLimit"))) {
+            out.add("排除涨跌停");
+        }
+        if (Boolean.TRUE.equals(r.get("excludeRiskAnnouncement"))) {
+            out.add("排除重大风险公告");
+        }
         if (r.get("industry") != null) {
             out.add("行业含「" + r.get("industry") + "」");
         }
@@ -1305,7 +1702,10 @@ public class StockScreenerService {
                     + "excludeSt（排除ST，默认 true）、excludeBroken（排除同时跌破MA20与MA60的破位股）、excludeNewLow60、"
                     + "ma20FlatOrTurnUp（MA20 刚走平或刚拐头向上）、"
                     + "breakoutPullback（近期放量突破20日高点后缩量回调，守住MA20）、"
-                    + "dragonCapture（擒龙战法：近半年/一年新高+均线多头在MA5上方+近4日放量突破大阳线或跳空缺口+热门板块前排+调整≤3天不破MA10）。\n"
+                    + "dragonCapture（擒龙战法：近半年/一年新高+均线多头在MA5上方+近4日放量突破大阳线或跳空缺口+热门板块前排+调整≤3天不破MA10）、"
+                    + "coreStrategy（核心策略：收盘>MA60且MA20>MA60、MA20或MA60正乖离达标、成交额≥前5日均额1.3倍、收盘≥20日高点95%），"
+                    + "excludeSpecialBoard（排除创业板/科创板/北交所/B股）、excludeEarningsWindow（排除财报窗口）、"
+                    + "excludeExDividend（排除除权除息期）、excludeLimit（排除涨跌停）、excludeRiskAnnouncement（排除近期重大风险公告）。\n"
                     + "数组字段：aboveMa（如 [\"ma5\",\"ma20\",\"ma60\"]，收盘站上这些均线）、belowMa。\n"
                     + "字符串字段：industry（所属行业包含，如 \"银行\"）、concept（所属概念包含，如 \"人工智能\"）、"
                     + "sortBy（amount/pct/turnoverRate/volRatio/totalMv/gain20/ma20Dev，默认 amount）、sortDesc（默认 true）。\n"

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { EChartsOption } from 'echarts'
-import type { PriceLevel, StockLevels } from '@/lib/api'
+import type { PriceLevel, StockLevels, WatchlistEvent } from '@/lib/api'
 import { useChartTheme } from '@/lib/colors'
 import { EChart } from '@/components/EChart'
 import { kdj, macd } from '@/lib/indicators'
@@ -18,6 +18,8 @@ export interface AnalysisKChartProps {
   /** 默认视窗：只显示最近 N 根（默认 250 ≈ 一年交易日），可拖滑块回看更早 */
   defaultWindow?: number
   height?: number
+  /** 自选股加入/删除历史（竖向虚线标记） */
+  watchEvents?: WatchlistEvent[]
 }
 
 export interface LevelGroupMeta {
@@ -140,11 +142,12 @@ const PANEL_WEIGHT: Record<Panel, number> = { price: 6, volume: 1.1, macd: 1.6, 
 export function AnalysisKChart({
   levels,
   groups,
-  maPeriods = [5, 10, 20, 60],
+  maPeriods = [5, 10, 20, 30, 60],
   showMacd = false,
   showKdj = false,
   defaultWindow = 250,
   height = 480,
+  watchEvents,
 }: AnalysisKChartProps) {
   const palette = useChartTheme()
 
@@ -192,7 +195,7 @@ export function AnalysisKChart({
       .map((period) => {
         const data = levels.ma?.[`ma${period}`]
         if (!data) return null
-        const colorIndex = [5, 10, 20, 60].indexOf(period)
+        const colorIndex = [5, 10, 20, 30, 60].indexOf(period)
         return {
           name: `MA${period}`,
           type: 'line' as const,
@@ -230,6 +233,25 @@ export function AnalysisKChart({
         })
       }
     }
+
+    // 自选股加入/删除竖向标记线
+    const barDateSet = new Set(dates)
+    ;(watchEvents ?? []).forEach((ev) => {
+      if (!ev.date || !barDateSet.has(ev.date)) return
+      const add = ev.type === 'ADD'
+      const color = add ? palette.accent : palette.series[2]
+      markData.push({
+        xAxis: ev.date,
+        label: {
+          show: true,
+          formatter: `${add ? '加自选' : '删自选'} ${ev.date.slice(5)}`,
+          color,
+          fontSize: 9,
+          position: 'insideEndTop',
+        },
+        lineStyle: { color, type: 'dashed', width: 1, opacity: 0.75 },
+      })
+    })
 
     // 带状指标 → 曲线
     const curveSeries: Array<Record<string, unknown>> = []
@@ -360,7 +382,7 @@ export function AnalysisKChart({
             .map((period) => {
               const v = levels.ma?.[`ma${period}`]?.[idx]
               if (v == null || !Number.isFinite(v)) return ''
-              const colorIndex = [5, 10, 20, 60].indexOf(period)
+              const colorIndex = [5, 10, 20, 30, 60].indexOf(period)
               return `<span style="color:${palette.series[(colorIndex < 0 ? 0 : colorIndex) % palette.series.length]}">MA${period} ${v.toFixed(2)}</span>`
             })
             .filter(Boolean)
@@ -549,7 +571,7 @@ export function AnalysisKChart({
         ...(kdjSeries as object[]),
       ],
     }
-  }, [levels, groups, maPeriods, showMacd, showKdj, defaultWindow, palette, height])
+  }, [levels, groups, maPeriods, showMacd, showKdj, defaultWindow, palette, height, watchEvents])
 
   return <EChart option={option} height={height} />
 }

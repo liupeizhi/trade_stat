@@ -2,14 +2,14 @@ import { useEffect, useRef } from 'react'
 import * as echarts from 'echarts'
 import { useChartTheme } from '@/lib/colors'
 import { pointColor } from '@/lib/tradePoints'
-import type { StockQuotation, TradePoint } from '@/lib/api'
+import type { StockQuotation, TradePoint, WatchlistEvent } from '@/lib/api'
 
 export interface KLineChartProps {
   data: StockQuotation[]
   height?: number
   /** 是否显示成交量副图 */
   showVolume?: boolean
-  /** 显示的均线周期，默认 [5, 10, 20]；传 [] 表示不画均线 */
+  /** 显示的均线周期，默认 [5, 10, 20, 30, 60]；传 [] 表示不画均线 */
   maPeriods?: number[]
   /** 主图系列名（日K / 周K / 月K） */
   label?: string
@@ -17,6 +17,8 @@ export interface KLineChartProps {
   points?: TradePoint[]
   /** 止损/止盈提醒价（水平虚线，仅 K 线图显示） */
   alertLevels?: { stopLoss?: number | null; takeProfit?: number | null }
+  /** 自选股加入/删除历史（竖向虚线标记） */
+  watchEvents?: WatchlistEvent[]
   /** 点击买卖点标记时回调（参数为被点中的点，含当日成交明细） */
   onPointClick?: (point: TradePoint) => void
   className?: string
@@ -60,17 +62,18 @@ function buildMarkPoints(
 /**
  * 日 K 线图（ECharts candlestick）
  *
- * 上：蜡烛图 + MA5/MA10/MA20
+ * 上：蜡烛图 + MA5/MA10/MA20/MA30/MA60
  * 下：成交量柱状图
  */
 export function KLineChart({
   data,
   height = 420,
   showVolume = true,
-  maPeriods = [5, 10, 20],
+  maPeriods = [5, 10, 20, 30, 60],
   label = '日K',
   points,
   alertLevels,
+  watchEvents,
   onPointClick,
   className,
 }: KLineChartProps) {
@@ -143,6 +146,26 @@ export function KLineChart({
 
     // 均线只算一次：series 和 tooltip 共用
     const maSeries = maPeriods.map((n) => ({ n, values: ma(n) }))
+
+    // 自选股加入/删除竖向标记线
+    const dateSet = new Set(dates)
+    const watchMarkLineData: Array<Record<string, unknown>> = []
+    ;(watchEvents ?? []).forEach((ev) => {
+      if (!ev.date || !dateSet.has(ev.date)) return
+      const add = ev.type === 'ADD'
+      const color = add ? palette.accent : palette.series[2]
+      watchMarkLineData.push({
+        xAxis: ev.date,
+        label: {
+          show: true,
+          formatter: `${add ? '加自选' : '删自选'} ${ev.date.slice(5)}`,
+          color,
+          fontSize: 9,
+          position: 'insideEndTop',
+        },
+        lineStyle: { color, type: 'dashed', width: 1, opacity: 0.75 },
+      })
+    })
 
     // 止损 / 止盈水平虚线（只画在 K 线图上）
     const alertMarkLineData: Array<Record<string, unknown>> = []
@@ -302,13 +325,13 @@ export function KLineChart({
               borderColor: palette.up,
               borderColor0: palette.down,
             },
-            markLine: alertMarkLineData.length
+            markLine: alertMarkLineData.length || watchMarkLineData.length
               ? {
                   symbol: 'none',
                   silent: true,
                   label: { fontSize: 10 },
                   lineStyle: { type: 'dashed', width: 1 },
-                  data: alertMarkLineData,
+                  data: [...alertMarkLineData, ...watchMarkLineData],
                 }
               : undefined,
             markPoint: points?.length
@@ -354,7 +377,7 @@ export function KLineChart({
       },
       true,
     )
-  }, [data, height, showVolume, maPeriods, label, palette, points, alertLevels])
+  }, [data, height, showVolume, maPeriods, label, palette, points, alertLevels, watchEvents])
 
   return (
     <div

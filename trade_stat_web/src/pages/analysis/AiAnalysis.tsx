@@ -128,7 +128,7 @@ export default function AiAnalysis() {
   const [symbol, setSymbol] = useState('')
   const [focus, setFocus] = useState('')
   const [groups, setGroups] = useState<string[]>(['sr', 'pivot'])
-  const [maPeriods, setMaPeriods] = useState<number[]>([5, 10, 20, 60])
+  const [maPeriods, setMaPeriods] = useState<number[]>([5, 10, 20, 30, 60])
   const [showMacd, setShowMacd] = useState(false)
   const [showKdj, setShowKdj] = useState(false)
   const [task, setTask] = useState<Task | null>(null)
@@ -155,6 +155,13 @@ export default function AiAnalysis() {
     queryFn: () => api.corporateActions(symbol, 60),
     enabled: !!symbol,
     staleTime: 60 * 60_000,
+  })
+
+  const watchEventsQuery = useQuery({
+    queryKey: ['watch-events', symbol],
+    queryFn: () => api.watchlistEvents(symbol),
+    enabled: !!symbol,
+    staleTime: 30_000,
   })
   const todayStr = dayjs().format('YYYY-MM-DD')
   const recentAction = (actionsQuery.data ?? []).find((a) => a.exDate <= todayStr)
@@ -201,6 +208,7 @@ export default function AiAnalysis() {
         toast('已加入自选', 'success')
       }
       qc.invalidateQueries({ queryKey: ['watch-status', symbol] })
+      qc.invalidateQueries({ queryKey: ['watch-events', symbol] })
       qc.invalidateQueries({ queryKey: ['watchlist'] })
     } catch (e) {
       toast(e instanceof Error ? e.message : '操作失败', 'error')
@@ -504,7 +512,7 @@ export default function AiAnalysis() {
             {/* 均线 / MACD / KDJ 开关 */}
             <div className="mb-3 flex flex-wrap items-center gap-1.5 px-1">
               <span className="mr-1 text-[11.5px] text-muted">均线</span>
-              {[5, 10, 20, 60].map((p) => {
+              {[5, 10, 20, 30, 60].map((p) => {
                 const on = maPeriods.includes(p)
                 return (
                   <button
@@ -562,6 +570,7 @@ export default function AiAnalysis() {
                   showKdj={showKdj}
                   defaultWindow={250}
                   height={480 + (showMacd ? 100 : 0) + (showKdj ? 100 : 0)}
+                  watchEvents={watchEventsQuery.data}
                 />
                 {/* 下方信息随开关同步：按指标分组展示 */}
                 {(() => {

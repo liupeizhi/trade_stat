@@ -44,6 +44,12 @@ export function KLineModal({ code, name, start, end, pointsSource, onClose }: KL
     queryFn: () => api.kline(code, range.start, range.end),
   })
 
+  const { data: watchEvents } = useQuery({
+    queryKey: ['watch-events', code],
+    queryFn: () => api.watchlistEvents(code),
+    staleTime: 30_000,
+  })
+
   // 买卖点：按来源分别请求，并把首个买点标记为建仓（O）
   const { data: rawPoints } = useQuery({
     queryKey:
@@ -93,6 +99,7 @@ export function KLineModal({ code, name, start, end, pointsSource, onClose }: KL
         toast('已加入自选', 'success')
       }
       qc.invalidateQueries({ queryKey: ['watch-status', code] })
+      qc.invalidateQueries({ queryKey: ['watch-events', code] })
       qc.invalidateQueries({ queryKey: ['watchlist'] })
     } catch (e) {
       toast(e instanceof Error ? e.message : '操作失败', 'error')
@@ -171,6 +178,7 @@ export function KLineModal({ code, name, start, end, pointsSource, onClose }: KL
             <KLineChart
               data={data}
               points={points}
+              watchEvents={watchEvents}
               height={520}
               onPointClick={(p) => setActivePoint(p)}
             />

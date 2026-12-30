@@ -315,6 +315,7 @@ public class StockAnalysisService {
         ma.put("ma5", toList(sma(close, 5)));
         ma.put("ma10", toList(sma(close, 10)));
         ma.put("ma20", toList(ma20));
+        ma.put("ma30", toList(sma(close, 30)));
         ma.put("ma60", toList(ma60));
 
         out.put("levels", levels);

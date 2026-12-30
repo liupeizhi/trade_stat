@@ -97,6 +97,7 @@ export default function Watchlist() {
       await api.addWatch(code, lookupName(codeMap, code))
       qc.invalidateQueries({ queryKey: ['watchlist'] })
       qc.invalidateQueries({ queryKey: ['watch-status', code] })
+      qc.invalidateQueries({ queryKey: ['watch-events', code] })
       toast('已加入自选', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : '加入失败', 'error')
@@ -110,6 +111,7 @@ export default function Watchlist() {
       await api.removeWatch(code)
       qc.invalidateQueries({ queryKey: ['watchlist'] })
       qc.invalidateQueries({ queryKey: ['watch-status', code] })
+      qc.invalidateQueries({ queryKey: ['watch-events', code] })
       toast('已移出自选', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : '移出失败', 'error')

@@ -21,6 +21,10 @@ public interface StockCorporateActionMapper {
             + " from stock_corporate_action where code=#{code} order by ex_date desc limit #{limit}")
     List<StockCorporateAction> listByCode(@Param("code") String code, @Param("limit") int limit);
 
+    /** 指定日期区间内的除权除息股票代码（过滤除权除息窗口用） */
+    @Select("select distinct code from stock_corporate_action where ex_date between #{from} and #{to}")
+    List<String> codesBetween(@Param("from") String from, @Param("to") String to);
+
     /** 指定日期之后的事件 */
     @Select("select code, ex_date, cash_div_per10, bonus_ratio_per10, plan_profile, report_date, detected_time"
             + " from stock_corporate_action where code=#{code} and ex_date >= #{from} order by ex_date desc")
