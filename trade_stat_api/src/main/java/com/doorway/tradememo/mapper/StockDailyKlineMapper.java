@@ -128,6 +128,26 @@ public interface StockDailyKlineMapper {
                                               @Param("fromDay") String fromDay,
                                               @Param("endDay") String endDay);
 
+    /** 用成分股日K计算行业某日个股涨幅（供行业分析按行业聚合） */
+    @Select("select * from ("
+            + " select m.industry_code as industry_code, m.industry_name as industry_name,"
+            + "  m.stock_code as stock_code, m.stock_name as stock_name,"
+            + "  s.day as day, s.amount as amount,"
+            + "  (s.close / lag(s.close) over (partition by s.code order by s.day) - 1) * 100 as pct"
+            + " from (select code, day, close, amount from stock_daily_kline"
+            + "  where day between date_sub(#{day}, interval 20 day) and #{day}) s"
+            + " join industry_member m on m.stock_code = s.code"
+            + ") t where t.day = #{day} and t.pct is not null")
+    List<Map<String, Object>> industryMemberPctByDay(@Param("day") String day);
+
+    /** 已有日K数据的交易日（倒序） */
+    @Select("select distinct day from stock_daily_kline order by day desc limit #{limit}")
+    List<String> recentDays(@Param("limit") int limit);
+
+    /** 不晚于指定日期的最近一个有日K数据的交易日 */
+    @Select("select max(day) from stock_daily_kline where day <= #{day}")
+    String maxDayOnOrBefore(@Param("day") String day);
+
     /** 单只股票区间日K（用于补齐 stock_condition 缺失的最近日线） */
     @Select("select code, day, open, high, low, close, volume, amount from stock_daily_kline"
             + " where code=#{code} and day between #{start} and #{end} order by day")

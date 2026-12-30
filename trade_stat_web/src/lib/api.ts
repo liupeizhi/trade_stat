@@ -888,6 +888,24 @@ export interface ConceptRpsResult {
   conceptCount: number
 }
 
+export type IndustryOverviewItem = ConceptOverviewItem
+
+export interface IndustryOverview {
+  time: string
+  date?: string
+  total: number
+  breadth: { up: number; down: number; flat: number }
+  industries: IndustryOverviewItem[]
+  availableDates?: string[]
+  fallbackFrom?: string | null
+}
+
+export interface IndustryRpsResult {
+  dates: string[]
+  columns: Record<string, Array<[string, number]>>
+  industryCount: number
+}
+
 export interface ConceptOverview {
   time: string
   date?: string
@@ -1715,6 +1733,21 @@ export const api = {
   conceptStocks: (code: string, sort: 'pct' | 'amount' | 'turnover' = 'pct', page = 1, pageSize = 30) => {
     const q = new URLSearchParams({ code, sort, page: String(page), pageSize: String(pageSize) })
     return request<ConceptStocksResult>(`concept_analysis/stocks?${q.toString()}`)
+  },
+
+  // 行业分析
+  industryOverview: (date?: string | null, refresh = false) => {
+    const q = new URLSearchParams()
+    if (date) q.set('date', date)
+    if (refresh) q.set('refresh', '1')
+    const qs = q.toString()
+    return request<IndustryOverview>(`industry_analysis/overview${qs ? `?${qs}` : ''}`)
+  },
+  industryDates: (limit = 120) => request<string[]>(`industry_analysis/dates?limit=${limit}`),
+  industryRps: (days = 12) => request<IndustryRpsResult>(`industry_analysis/rps?days=${days}`),
+  industryStocks: (code: string, sort: 'pct' | 'amount' | 'turnover' = 'pct', page = 1, pageSize = 30) => {
+    const q = new URLSearchParams({ code, sort, page: String(page), pageSize: String(pageSize) })
+    return request<ConceptStocksResult>(`industry_analysis/stocks?${q.toString()}`)
   },
 
   // 连板梯队

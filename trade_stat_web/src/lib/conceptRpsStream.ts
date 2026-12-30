@@ -9,9 +9,11 @@ export async function streamRpsAnalyze(opts: {
   days: number
   focus?: string
   signal?: AbortSignal
+  kind?: 'concept' | 'industry'
   onEvent: (e: RpsEvent) => void
 }): Promise<void> {
-  const res = await fetch('/api/concept_analysis/rps/analyze', {
+  const path = opts.kind === 'industry' ? '/api/industry_analysis/rps/analyze' : '/api/concept_analysis/rps/analyze'
+  const res = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ days: opts.days, focus: opts.focus ?? '' }),

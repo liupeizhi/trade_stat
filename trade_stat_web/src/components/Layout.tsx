@@ -26,6 +26,7 @@ import {
   Filter,
   Gauge,
   CandlestickChart,
+  Building2,
 } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -49,6 +50,7 @@ const NAV = [
       { to: '/analysis/limit-ladder', label: '连板梯队', icon: Flame },
       { to: '/analysis/hot-stocks', label: '人气热股', icon: TrendingUp },
       { to: '/analysis/concept', label: '概念分析', icon: Layers },
+      { to: '/analysis/industry', label: '行业分析', icon: Building2 },
       { to: '/analysis/screener', label: '选股器', icon: Filter },
     ],
   },

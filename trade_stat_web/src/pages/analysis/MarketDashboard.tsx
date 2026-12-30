@@ -265,6 +265,8 @@ export default function MarketDashboard() {
           <RankWidget
             title="行业热度"
             rank={data.industryRank}
+            link="/analysis/industry"
+            linkTitle="打开行业分析页面"
             onStock={openStock}
             onGroup={(item) => setIndustry({ code: item.code, name: item.name })}
           />

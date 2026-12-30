@@ -37,7 +37,14 @@ function rankColor(rank: number, total: number): string {
   return 'text-accent'
 }
 
-export function RpsRotationModal({ onClose }: { onClose: () => void }) {
+export function RpsRotationModal({
+  onClose,
+  kind = 'concept',
+}: {
+  onClose: () => void
+  kind?: 'concept' | 'industry'
+}) {
+  const entity = kind === 'industry' ? '行业' : '概念'
   const [days, setDays] = useState(12)
   const [reversed, setReversed] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
@@ -50,14 +57,21 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
   const analysisRef = useRef<HTMLDivElement>(null)
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['concept-rps', days],
-    queryFn: () => api.conceptRps(days),
+    queryKey: [`${kind}-rps`, days],
+    queryFn: async () => {
+      if (kind === 'industry') {
+        const r = await api.industryRps(days)
+        return { dates: r.dates, columns: r.columns, count: r.industryCount }
+      }
+      const r = await api.conceptRps(days)
+      return { dates: r.dates, columns: r.columns, count: r.conceptCount }
+    },
     staleTime: 2 * 60_000,
   })
 
   const dates = data?.dates ?? []
   const columns = data?.columns ?? {}
-  const conceptCount = data?.conceptCount ?? 0
+  const itemCount = data?.count ?? 0
 
   const rowCount = useMemo(
     () => dates.reduce((m, d) => Math.max(m, columns[d]?.length ?? 0), 0),
@@ -109,6 +123,7 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
       await streamRpsAnalyze({
         days,
         focus,
+        kind,
         signal: controller.signal,
         onEvent: (ev) => {
           if (ev.type === 'meta') setAnalysisMeta(ev.summary ?? '')
@@ -131,15 +146,15 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
         abortRef.current?.abort()
         onClose()
       }}
-      ariaLabel="概念涨幅轮动"
+      ariaLabel={`${entity}涨幅轮动`}
       overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       panelClassName="flex h-[88vh] w-[94vw] max-w-[1200px] flex-col rounded-dialog border border-border bg-surface p-0"
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2.5">
         <Repeat size={15} className="text-accent" />
-        <span className="text-sm font-medium">概念涨幅轮动</span>
+        <span className="text-sm font-medium">{entity}涨幅轮动</span>
         <span className="text-[11px] text-muted">
-          {conceptCount > 0 ? `${dates.length} 天 · ${conceptCount} 个概念` : '暂无数据'}
+          {itemCount > 0 ? `${dates.length} 天 · ${itemCount} 个${entity}` : '暂无数据'}
         </span>
         <button
           onClick={() => {
@@ -194,7 +209,7 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
             </div>
           ) : (
             <div className="px-4 py-3 text-center text-[11px] text-muted">
-              点击「生成分析」，AI 会从主线研判 / 新晋强势 / 退潮预警 / 轮动节奏等角度解读最近 {days} 天的概念轮动
+              点击「生成分析」，AI 会从主线研判 / 新晋强势 / 退潮预警 / 轮动节奏等角度解读最近 {days} 天的{entity}轮动
             </div>
           )}
         </div>
@@ -230,7 +245,7 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
             取消追踪「{selected}」
           </button>
         )}
-        <span className="ml-auto text-[10.5px] text-muted">每列按当日涨幅排序 · 点击单元格追踪概念排名变化</span>
+        <span className="ml-auto text-[10.5px] text-muted">每列按当日涨幅排序 · 点击单元格追踪{entity}排名变化</span>
       </div>
 
       {/* 矩阵 */}
@@ -241,8 +256,8 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
           </div>
         ) : isError || rowCount === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px] text-muted">
-            <div>暂无概念历史数据</div>
-            <div className="text-[11px]">请先在概念分析页补档，或等待每日快照积累</div>
+            <div>暂无{entity}历史数据</div>
+            <div className="text-[11px]">请先在{entity}分析页补档，或等待每日快照积累</div>
           </div>
         ) : (
           <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-auto">
@@ -273,7 +288,7 @@ export function RpsRotationModal({ onClose }: { onClose: () => void }) {
                       <td key={i} className="whitespace-nowrap px-2 py-1 text-center">
                         {cell ? (
                           <div className="flex flex-col items-center gap-0.5 leading-tight">
-                            <span className={cn('num text-[11px] font-medium', rankColor(cell.rank, conceptCount))}>
+                            <span className={cn('num text-[11px] font-medium', rankColor(cell.rank, itemCount))}>
                               #{cell.rank}
                             </span>
                             <span className={cn('num text-[10px]', cell.pct > 0 ? 'text-bull' : cell.pct < 0 ? 'text-bear' : 'text-muted')}>
