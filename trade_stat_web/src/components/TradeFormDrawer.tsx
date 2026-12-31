@@ -246,7 +246,11 @@ export function TradeFormDrawer({ open, side, initial, onClose, onSuccess }: Tra
       </Field>
 
       {/* 价格 */}
-      <Field label="价格" required hint={priceLoading ? '正在获取该股最新价…' : undefined}>
+      <Field
+        label="价格"
+        required
+        hint={priceLoading ? '正在获取该股最新价…' : '提交时校验该时间点真实价格（时间 ±1 分钟，价格 ±1%）'}
+      >
         <NumberInput
           value={form.price}
           onChange={(v) => setForm((f) => withDefaultFees({ ...f, price: v }))}

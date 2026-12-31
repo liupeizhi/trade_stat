@@ -68,6 +68,9 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
     @Autowired
     private IStockQuotationService quotationService;
 
+    @Autowired
+    private TradePriceValidator tradePriceValidator;
+
     @PostConstruct
     public void postConstruct() {
 //        tradeEventSource.addEventListener(tradeListener);
@@ -212,6 +215,9 @@ public class TradeDetailServiceImpl implements ITradeDetailService {
         if (existing != null) {
             throw new ServiceException(ErrorCodeEnum.DUPLICATE_RECORD);
         }
+
+        // 校验成交价格与交易时间点真实价格一致（时间 ±1 分钟、价格 ±1%）
+        tradePriceValidator.validate(t.getCode(), t.getTradeTime(), t.getPrice());
 
         t.setId(id);
         t.setCreatedTime(new Date());

@@ -140,6 +140,11 @@ public interface StockDailyKlineMapper {
             + ") t where t.day = #{day} and t.pct is not null")
     List<Map<String, Object>> industryMemberPctByDay(@Param("day") String day);
 
+    /** 单只股票某日日K（交易价格校验兜底用） */
+    @Select("select code, day, open, high, low, close, volume, amount from stock_daily_kline"
+            + " where code=#{code} and day=#{day} limit 1")
+    Map<String, Object> dayBar(@Param("code") String code, @Param("day") String day);
+
     /** 已有日K数据的交易日（倒序） */
     @Select("select distinct day from stock_daily_kline order by day desc limit #{limit}")
     List<String> recentDays(@Param("limit") int limit);
